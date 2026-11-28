@@ -950,25 +950,12 @@ impl Engine {
             return;
         }
         let detected_at = Instant::now();
-        let pcm: Vec<i16> = {
+        {
             let st = self.st.lock().unwrap();
             if st.busy || st.live.is_some() {
                 self.wake_primary_busy.store(false, Ordering::SeqCst);
                 return;
             }
-            let take = (RATE * 175 / 100).min(st.ring.len()); // последние 1.75 с (слово целиком)
-            let skip = st.ring.len().saturating_sub(take);
-            st.ring.iter().skip(skip).copied().collect()
-        };
-        let p_lvl = peak(&pcm);
-        if pcm.len() < RATE / 2 || p_lvl < 140.0 {
-            log::info!("wake-verify: отклонил тихий всплеск (oww={prob:.2}, peak={p_lvl:.0})");
-            self.wake_primary_busy.store(false, Ordering::SeqCst);
-            return;
-        }
-        let mut raw = Vec::with_capacity(pcm.len() * 2);
-        for s in pcm {
-            raw.extend_from_slice(&s.to_le_bytes());
         }
         let (lang, listener_phrase, candidates) = self.collect_wake_candidates();
         let e = self.clone();
@@ -981,6 +968,27 @@ impl Engine {
                 }
             }
             let _guard = BusyGuard(flag);
+            // OWW часто пробивает порог на предпоследнем слоге («А-я-на…» до «-ми»).
+            // Ждём 160 мс (меньше FOLLOW_ON_GAP=260 мс, итоговая задержка не растёт), чтобы слово полностью легло в ring.
+            tokio::time::sleep(Duration::from_millis(160)).await;
+            let pcm: Vec<i16> = {
+                let st = e.st.lock().unwrap();
+                if st.busy || st.live.is_some() {
+                    return;
+                }
+                let take = (RATE * 185 / 100).min(st.ring.len()); // последние 1.85 с (слово целиком + хвост)
+                let skip = st.ring.len().saturating_sub(take);
+                st.ring.iter().skip(skip).copied().collect()
+            };
+            let p_lvl = peak(&pcm);
+            if pcm.len() < RATE / 2 || p_lvl < 140.0 {
+                log::info!("wake-verify: отклонил тихий всплеск (oww={prob:.2}, peak={p_lvl:.0})");
+                return;
+            }
+            let mut raw = Vec::with_capacity(pcm.len() * 2);
+            for s in pcm {
+                raw.extend_from_slice(&s.to_le_bytes());
+            }
             let srv = crate::tools::local_voice_url(&e.host);
             let lang_q = if lang.trim().is_empty() { "ru" } else { lang.trim() };
             let url = format!("{srv}/stt/wake-check?model=gigaam-v3&lang={lang_q}");
@@ -1002,6 +1010,7 @@ impl Engine {
                     log::info!("wake-verify: {why} — отклонил неуверенное срабатывание (oww={prob:.2})");
                 }
             };
+            let t_req = Instant::now();
             let resp = match crate::net::direct()
                 .post(&url)
                 .header("Content-Type", "application/octet-stream")
@@ -1024,16 +1033,16 @@ impl Engine {
                 fail_open("некорректный JSON");
                 return;
             };
-            let elapsed_ms = detected_at.elapsed().as_millis();
+            let stt_ms = t_req.elapsed().as_millis();
             let text = val["text"].as_str().unwrap_or("").trim();
             if text.is_empty() {
-                log::info!("wake-verify: отклонил не-речевое срабатывание (oww={prob:.2}, шум/тишина, {elapsed_ms} мс)");
+                log::info!("wake-verify: отклонил не-речевое срабатывание (oww={prob:.2}, шум/тишина, {stt_ms} мс)");
                 return;
             }
             let (matched, matched_pid) =
                 Self::match_wake_transcript(text, &candidates, &listener_phrase, hit_tag.as_deref());
             if !matched {
-                log::info!("wake-verify: отклонил ложное срабатывание (oww={prob:.2}, услышано «{text}», {elapsed_ms} мс)");
+                log::info!("wake-verify: отклонил ложное срабатывание (oww={prob:.2}, услышано «{text}», {stt_ms} мс)");
                 return;
             }
             if e.talking() {
@@ -1047,10 +1056,10 @@ impl Engine {
                 if cur != pid
                     && let Some((_, prof, _)) = e.switch_active_profile_silent(pid)
                 {
-                    log::info!("wake-verify: вызван персонаж «{}» («{text}», oww={prob:.2}, {elapsed_ms} мс)", prof.name);
+                    log::info!("wake-verify: вызван персонаж «{}» («{text}», oww={prob:.2}, {stt_ms} мс)", prof.name);
                 }
             }
-            log::info!("wake-verify: подтверждено «{text}» (oww={prob:.2}, {elapsed_ms} мс)");
+            log::info!("wake-verify: подтверждено «{text}» (oww={prob:.2}, {stt_ms} мс)");
             e.trigger_verified("слово", prob.max(0.95), detected_at);
         });
     }
@@ -1065,23 +1074,12 @@ impl Engine {
             return;
         }
         let detected_at = Instant::now();
-        let pcm: Vec<i16> = {
+        {
             let st = self.st.lock().unwrap();
             if st.busy || st.live.is_some() {
                 self.wake_verify_busy.store(false, Ordering::SeqCst);
                 return;
             }
-            let take = (RATE * 175 / 100).min(st.ring.len()); // последние 1.75 с
-            let skip = st.ring.len().saturating_sub(take);
-            st.ring.iter().skip(skip).copied().collect()
-        };
-        if pcm.len() < RATE / 2 || peak(&pcm) < 180.0 {
-            self.wake_verify_busy.store(false, Ordering::SeqCst);
-            return;
-        }
-        let mut raw = Vec::with_capacity(pcm.len() * 2);
-        for s in pcm {
-            raw.extend_from_slice(&s.to_le_bytes());
         }
         let (lang, listener_phrase, candidates) = self.collect_wake_candidates();
         let e = self.clone();
@@ -1094,6 +1092,27 @@ impl Engine {
                 }
             }
             let _guard = BusyGuard(flag);
+            // Даём 120 мс на дозвучивание хвоста слова (плюс 80 мс задержки borderline_pending = 200 мс)
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            if e.wake_primary_busy.load(Ordering::SeqCst) {
+                return;
+            }
+            let pcm: Vec<i16> = {
+                let st = e.st.lock().unwrap();
+                if st.busy || st.live.is_some() {
+                    return;
+                }
+                let take = (RATE * 185 / 100).min(st.ring.len()); // последние 1.85 с
+                let skip = st.ring.len().saturating_sub(take);
+                st.ring.iter().skip(skip).copied().collect()
+            };
+            if pcm.len() < RATE / 2 || peak(&pcm) < 180.0 {
+                return;
+            }
+            let mut raw = Vec::with_capacity(pcm.len() * 2);
+            for s in pcm {
+                raw.extend_from_slice(&s.to_le_bytes());
+            }
             let srv = crate::tools::local_voice_url(&e.host);
             let lang_q = if lang.trim().is_empty() { "ru" } else { lang.trim() };
             let url = format!("{srv}/stt/wake-check?model=gigaam-v3&lang={lang_q}");
