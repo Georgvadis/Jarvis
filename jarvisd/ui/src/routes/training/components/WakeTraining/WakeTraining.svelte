@@ -153,7 +153,7 @@
       await api("DELETE", PROFILES + "/" + encodeURIComponent(profile.id));
       if (signal.aborted) return;
       results.delete(profile.id);
-      await refresh();
+      await Promise.all([refresh(), reload()]);
       toast("Модель удалена");
     });
   }
@@ -297,7 +297,6 @@
             {#each savedCustom as profile (profile.id)}
               {@const res = results.get(profile.id)}
               {@const linked = assignedTo(profile.id)}
-              {@const inUse = profile.id === data.selected || linked.length > 0}
               <div class={styles.savedRow}>
                 <div class={styles.savedMeta}>
                   <b class={styles.savedPhrase}>{profile.phrase}</b>
@@ -319,19 +318,17 @@
                       {@html icon("mic")} Проверить
                     </button>
                   {/if}
-                  {#if !inUse}
-                    {#if confirmRemoveId === profile.id}
-                      <button class="ib danger" type="button" disabled={!!busy} aria-label="Подтвердить удаление" onclick={() => removeProfile(profile)}>
-                        {@html icon("check")}
-                      </button>
-                      <button class="ib" type="button" disabled={!!busy} aria-label="Отмена" onclick={() => { confirmRemoveId = ""; }}>
-                        {@html icon("x")}
-                      </button>
-                    {:else}
-                      <button class="ib danger" type="button" disabled={!!busy} title="Удалить модель" aria-label="Удалить модель" onclick={() => { confirmRemoveId = profile.id; }}>
-                        {@html icon("trash")}
-                      </button>
-                    {/if}
+                  {#if confirmRemoveId === profile.id}
+                    <button class="ib danger" type="button" disabled={!!busy} aria-label="Подтвердить удаление" onclick={() => removeProfile(profile)}>
+                      {@html icon("check")}
+                    </button>
+                    <button class="ib" type="button" disabled={!!busy} aria-label="Отмена" onclick={() => { confirmRemoveId = ""; }}>
+                      {@html icon("x")}
+                    </button>
+                  {:else}
+                    <button class="ib danger" type="button" disabled={!!busy} title="Удалить модель" aria-label="Удалить модель" onclick={() => { confirmRemoveId = profile.id; }}>
+                      {@html icon("trash")}
+                    </button>
                   {/if}
                 </div>
               </div>

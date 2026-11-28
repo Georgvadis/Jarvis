@@ -180,12 +180,26 @@ pub fn select(data: &Path, id: &str, store: &Store) -> Result<(), String> {
 }
 
 pub fn remove(data: &Path, id: &str, store: &Store) -> Result<(), String> {
-    if store.with(|s| s.wake_profile == id || s.profiles.iter().any(|p| p.wake_profile == id)) {
-        return Err("Сначала отвяжите это слово активации от колонки или ассистента".into());
+    let target = path(data, id)?;
+    if !target.is_file() {
+        return Err("Модель этой фразы не найдена".into());
     }
-    match fs::remove_file(path(data, id)?) {
+    store
+        .update(|s| -> std::io::Result<()> {
+            if s.wake_profile == id {
+                s.wake_profile.clear();
+            }
+            for p in &mut s.profiles {
+                if p.wake_profile == id {
+                    p.wake_profile.clear();
+                }
+            }
+            Ok(())
+        })
+        .map_err(|e| e.to_string())?;
+    match fs::remove_file(&target) {
         Ok(()) => Ok(()),
-        Err(e) if e.kind() == ErrorKind::NotFound => Err("Модель этой фразы не найдена".into()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e.to_string()),
     }
 }
@@ -219,12 +233,12 @@ mod tests {
         assert_eq!(listener.phrase(), DEFAULT_PHRASE);
         assert!(listener.take_reload(&root, &store, true).is_some());
         assert_eq!(listener.phrase(), "Привет Орион");
-        assert!(remove(&root, &first.id, &store).is_err());
-        select(&root, "", &store).unwrap();
+        // Удаление активной модели автоматически отвязывает её от колонки и профилей.
+        remove(&root, &first.id, &store).unwrap();
+        assert!(store.with(|s| s.wake_profile.is_empty()));
         listener.request_reload();
         assert!(listener.take_reload(&root, &store, true).is_some());
         assert_eq!(listener.phrase(), DEFAULT_PHRASE);
-        remove(&root, &first.id, &store).unwrap();
         assert_eq!(list(&root).len(), 1);
         assert_eq!(fs::read(root.join("wake.bin")).unwrap(), builtin);
         fs::remove_dir_all(root).unwrap();

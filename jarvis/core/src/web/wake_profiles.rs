@@ -100,11 +100,14 @@ pub async fn remove(State(app): State<App>, Path(id): Path<String>) -> Response 
     let guard = app.wake_update.clone().lock_owned().await;
     let path = app.data_dir.clone();
     let store = app.store.clone();
+    let listener = app.engine.listener.clone();
     let plugins = app.plugins.clone();
     let result = tokio::task::spawn_blocking(move || {
         let _guard = guard;
         if !plugins.wake_training() { return Err(DISABLED.into()); }
-        wake_profiles::remove(&path, &id, &store)
+        wake_profiles::remove(&path, &id, &store)?;
+        listener.request_reload();
+        Ok::<(), String>(())
     })
     .await;
     match result {
