@@ -6,7 +6,7 @@
 
 use crate::settings::LedSettings;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, VecDeque},
     f64::consts::PI,
     fs::OpenOptions,
     io::Write,
@@ -254,6 +254,8 @@ struct St {
     bright_pct: i64,
     clock_k: f64,
     emotion: FaceEmotion,
+    cues: VecDeque<(Instant, FaceEmotion, Option<Rgbw>)>,
+    clock_shielded: bool,
     off: bool,
     stopped: bool,
     chans: Vec<Chan>,
@@ -289,8 +291,24 @@ pub struct Leds {
 
 impl Drop for Leds {
     fn drop(&mut self) {
-        self.inner.st.lock().unwrap().stopped = true;
+        let mut st = self.inner.st.lock().unwrap();
+        st.stopped = true;
+        st.sync_clock_shield();
         self.inner.wake.notify_all();
+    }
+}
+
+fn unmount_path_quiet(path: &Path) {
+    if !path.starts_with("/sys/") {
+        return;
+    }
+    if let Ok(c_path) = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()) {
+        for _ in 0..4 {
+            let rc = unsafe { libc::umount2(c_path.as_ptr(), libc::MNT_DETACH) };
+            if rc != 0 {
+                break;
+            }
+        }
     }
 }
 
@@ -340,6 +358,49 @@ fn current_trigger(raw: &str) -> &str {
 impl St {
     fn available(&self) -> bool {
         !self.chans.is_empty() || !self.clock.is_empty()
+    }
+
+    /// Перекрывает sysfs-пути сегментов табло заглушкой `/tmp/jarvisd/clock_sink` через `MS_BIND`,
+    /// пока передним экраном управляет Джарвис (собственные часы или лицо), сохраняя живыми уже открытые
+    /// реальные fd в `Chan.file`: записи от `maind` («стоп» / `idle.scled`) уходят в RAM-заглушку без мерцания на I2C.
+    fn sync_clock_shield(&mut self) {
+        let want = !self.stopped && (self.own_clock_active || self.mode != Mode::Off || self.clock_override);
+        if self.clock.is_empty() || !self.clock.iter().all(|c| c.path.starts_with("/sys/") && c.file.is_some()) {
+            return;
+        }
+        if want && !self.clock_shielded {
+            let dir = Path::new("/tmp/jarvisd");
+            let sink = dir.join("clock_sink");
+            if std::fs::create_dir_all(dir).is_ok()
+                && std::fs::write(&sink, "0\n").is_ok()
+                && let Ok(src_c) = std::ffi::CString::new(sink.as_os_str().as_encoded_bytes())
+            {
+                let mut mounted_any = false;
+                for c in &self.clock {
+                    unmount_path_quiet(&c.path);
+                    if let Ok(dst_c) = std::ffi::CString::new(c.path.as_os_str().as_encoded_bytes()) {
+                        let rc = unsafe {
+                            libc::mount(
+                                src_c.as_ptr(),
+                                dst_c.as_ptr(),
+                                std::ptr::null(),
+                                libc::MS_BIND,
+                                std::ptr::null(),
+                            )
+                        };
+                        if rc == 0 {
+                            mounted_any = true;
+                        }
+                    }
+                }
+                self.clock_shielded = mounted_any;
+            }
+        } else if !want && self.clock_shielded {
+            for c in &self.clock {
+                unmount_path_quiet(&c.path);
+            }
+            self.clock_shielded = false;
+        }
     }
 
     fn take_triggers(&mut self) {
@@ -694,6 +755,18 @@ impl St {
         if self.mode == Mode::Off {
             return;
         }
+        let now = Instant::now();
+        while let Some(&(at, _, _)) = self.cues.front() {
+            if now < at {
+                break;
+            }
+            if let Some((_, emo, col)) = self.cues.pop_front() {
+                self.emotion = emo;
+                if let Some(rgbw) = col {
+                    self.palette.set(Mode::Speaking, rgbw);
+                }
+            }
+        }
         self.level = self.level * 0.58 + self.target * 0.42;
         self.target *= 0.48;
         // Дополнительное сглаживание для рта на табло — убирает резкое мерцание
@@ -725,7 +798,7 @@ impl St {
             let k = self.clock_k;
 
             // Точный детектор перезаписи от maind (idle.scled / alice_*.scled / штатные часы) без слепых перезаписей:
-            // проверяем до 3 опорных сегментов за кадр (яркий глаз, dh и degree — вся анимация Алисы трогает degree).
+            // когда активен bind-shield, probe почти всегда стабилен, а при снятом щите страхует от промаргивания.
             let lit_overwrote = self
                 .clock
                 .iter()
@@ -784,8 +857,10 @@ impl Leds {
                 max = 255;
             }
             let bp = e.join("brightness");
-            let file = Chan::open_sysfs(&bp);
             if let Some(i) = name.rfind("clock") {
+                // Снимаем возможную старую bind-заглушку до открытия реального inode sysfs-драйвера
+                unmount_path_quiet(&bp);
+                let file = Chan::open_sysfs(&bp);
                 clock.push(Chan {
                     path: bp,
                     color: name[i + 5..].into(),
@@ -800,6 +875,7 @@ impl Leds {
                 });
                 continue;
             }
+            let file = Chan::open_sysfs(&bp);
             let key = name.replacen(color, "", 1);
             let n = groups.len();
             let group = *groups.entry(key).or_insert(n);
@@ -824,6 +900,8 @@ impl Leds {
                 bright_pct: init.brightness,
                 clock_k: 0.0,
                 emotion: FaceEmotion::Neutral,
+                cues: VecDeque::new(),
+                clock_shielded: false,
                 off: !init.enabled,
                 stopped: false,
                 chans,
@@ -912,6 +990,37 @@ impl Leds {
         }
     }
 
+    /// Запланировать смену эмоции лица и цвета кольца точно к моменту воспроизведения предложения `at`.
+    pub fn cue_emotion(self: &Arc<Self>, at: Instant, emotion: FaceEmotion, hex: Option<&str>) {
+        let s = (self.inner.source)();
+        if !s.enabled {
+            return;
+        }
+        let mut st = self.inner.st.lock().unwrap();
+        if st.off || !st.available() {
+            return;
+        }
+        st.bright_pct = s.brightness;
+        let col = hex.map(|h| color_rgbw(h, s.brightness));
+        if at <= Instant::now() + Duration::from_millis(20) {
+            st.emotion = emotion;
+            if let Some(rgbw) = col {
+                st.palette.set(Mode::Speaking, rgbw);
+            }
+        } else {
+            let pos = st.cues.iter().position(|(t, _, _)| *t > at).unwrap_or(st.cues.len());
+            st.cues.insert(pos, (at, emotion, col));
+        }
+        if st.mode != Mode::Off {
+            self.inner.wake.notify_one();
+        }
+    }
+
+    /// Сбросить отложенные смены эмоций (при перебивании или новом ответе).
+    pub fn clear_cues(&self) {
+        self.inner.st.lock().unwrap().cues.clear();
+    }
+
     /// Цвета и яркость из настроек.
     pub fn configure(&self, s: &LedSettings) {
         {
@@ -951,6 +1060,7 @@ impl Leds {
 
     /// Временная смена оттенка текущего режима (например, для эмоций в речи): уважает выключенную подсветку
     /// и ночную яркость и не обрывает свечение коротким таймером `until` посреди длинного ответа.
+    #[allow(dead_code)]
     pub fn set_temp_color(self: &Arc<Self>, mode: Mode, hex: &str) {
         let s = (self.inner.source)();
         if !s.enabled {
@@ -1103,6 +1213,7 @@ impl Leds {
                         break;
                     }
                     st.own_clock_active = enabled;
+                    st.sync_clock_shield();
 
                     if enabled && (idle_key != Some(key) || st.clock.iter().any(|c| c.clock_idle < 0)) {
                         const DIGIT: [u8; 10] = [
@@ -1194,12 +1305,14 @@ impl Leds {
                     c.last = -1;
                 }
             }
+            st.sync_clock_shield();
             return;
         };
         if st.mode != Mode::Off {
             return;
         }
         st.clock_override = true;
+        st.sync_clock_shield();
         let ratio = brightness_ratio.clamp(0.05, 1.0);
         for c in st.clock.iter_mut() {
             let b = c.color.as_bytes();
@@ -1247,6 +1360,7 @@ impl Inner {
             st.hear_t = 0.0;
             st.mouth = 0.0;
             st.emotion = FaceEmotion::Neutral;
+            st.cues.clear();
             st.clock_k = 0.0;
             let now = Instant::now();
             st.since = now;
@@ -1256,12 +1370,15 @@ impl Inner {
                 c.last = -1;
             }
             st.take_triggers();
-        } else if st.mode == Mode::Speaking && mode == Mode::Listening {
+        } else if st.mode == Mode::Speaking && mode != Mode::Speaking {
             st.emotion = FaceEmotion::Neutral;
+            st.cues.clear();
         }
         st.mode = mode;
+        st.sync_clock_shield();
         if mode == Mode::Off {
             st.emotion = FaceEmotion::Neutral;
+            st.cues.clear();
             let St { chans, clock, saved, own_clock_active, .. } = &mut *st;
             for c in chans.iter_mut() {
                 // Для каналов со штатным триггером ядра (ledfb-logo на Мини 3, led_ring_fb на Лайт 2)
@@ -1357,6 +1474,66 @@ mod tests {
     }
 
     #[test]
+    fn cue_emotion_updates_face_and_clears_on_interrupt() {
+        let now = Instant::now();
+        let inner = Arc::new(Inner {
+            st: Mutex::new(St {
+                palette: default_palette(),
+                bright_pct: 55,
+                clock_k: 0.0,
+                emotion: FaceEmotion::Neutral,
+                cues: VecDeque::new(),
+                clock_shielded: false,
+                off: false,
+                stopped: false,
+                chans: vec![],
+                clock: vec![Chan {
+                    path: PathBuf::from("/tmp/nonexistent-cue-test"),
+                    color: "a0".into(),
+                    color_idx: 3,
+                    max: 255,
+                    group: 0,
+                    last: -1,
+                    cur: 0.0,
+                    clock_idle: -1,
+                    file: None,
+                    trig: String::new(),
+                }],
+                saved: HashMap::new(),
+                mode: Mode::Speaking,
+                until: None,
+                groups: 0,
+                since: now,
+                wake_at: now,
+                level: 0.0,
+                target: 0.0,
+                mouth: 0.0,
+                hear: 0.0,
+                hear_t: 0.0,
+                frames: 0,
+                lvl_at: now,
+                phase: Mode::Speaking,
+                clock_override: false,
+                own_clock_active: false,
+            }),
+            wake: Condvar::new(),
+            source: Box::new(crate::settings::default_led),
+        });
+        let leds = Arc::new(Leds {
+            inner: inner.clone(),
+            clock_flash_gen: AtomicU64::new(0),
+        });
+        let t_future = Instant::now() + Duration::from_secs(60);
+        leds.cue_emotion(Instant::now(), FaceEmotion::Happy, Some("#22c55e"));
+        assert_eq!(inner.st.lock().unwrap().emotion, FaceEmotion::Happy);
+        leds.cue_emotion(t_future, FaceEmotion::Wink, None);
+        assert_eq!(inner.st.lock().unwrap().cues.len(), 1);
+        leds.clear_cues();
+        assert!(inner.st.lock().unwrap().cues.is_empty());
+        inner.st.lock().unwrap().stopped = true;
+    }
+
+    #[test]
     fn mode_transitions_preserve_animation_timeline_and_smooth_segments() {
         let dir = std::env::temp_dir().join(format!("jarvis-led-smooth-{}", crate::settings::rand_hex(6)));
         let clock_a0 = dir.join("plum_white_clockA0");
@@ -1373,6 +1550,8 @@ mod tests {
                 bright_pct: 55,
                 clock_k: 0.0,
                 emotion: FaceEmotion::Neutral,
+                cues: VecDeque::new(),
+                clock_shielded: false,
                 off: false,
                 stopped: false,
                 chans: vec![],
@@ -1456,6 +1635,8 @@ mod tests {
                 bright_pct: 55,
                 clock_k: 0.0,
                 emotion: FaceEmotion::Neutral,
+                cues: VecDeque::new(),
+                clock_shielded: false,
                 off: false,
                 stopped: false,
                 chans: vec![

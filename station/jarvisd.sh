@@ -43,6 +43,13 @@ stop() {
     running "$LOOP" && kill "$(cat "$LOOP")" 2>/dev/null
     running "$PID" && kill "$(cat "$PID")" 2>/dev/null
     rm -f "$LOOP" "$PID"
+    clock_unmount
+}
+
+clock_unmount() {
+    awk '$2 ~ /^\/sys\/.*leds\/.*clock.*\/brightness$/ { print $2 }' /proc/mounts 2>/dev/null | while read -r m; do
+        umount -l "$m" 2>/dev/null || umount "$m" 2>/dev/null || true
+    done
 }
 
 mic_state() {
@@ -86,6 +93,7 @@ status)
     ;;
 uninstall)
     stop
+    clock_unmount
     touch "$D/disabled"
     while mounted "$LAUNCH"; do umount "$LAUNCH" || break; done
     mount -o remount,rw / 2>/dev/null

@@ -25,6 +25,44 @@ struct Context {
     pending_user_text: Arc<Mutex<String>>,
     active_turn_pcm: Arc<Mutex<Option<Vec<i16>>>>,
     has_spoken_turn: Arc<AtomicBool>,
+    play_cursor: Arc<Mutex<Option<std::time::Instant>>>,
+}
+
+impl Context {
+    /// Сдвигает курсор планируемого воспроизведения вперёд (при отправке аудио или паузы) и ставит эмоцию лица
+    /// ровно на момент старта воспроизведения этого фрагмента, чтобы длинные/многофразовые ответы не опережали звук.
+    fn schedule_emotion(&self, emotion: crate::led::FaceEmotion, led_color: Option<&'static str>, samples_24k: usize) {
+        let now = std::time::Instant::now();
+        let start_at = {
+            let mut cur = self.play_cursor.lock().unwrap();
+            let at = match *cur {
+                Some(t) if t > now => t,
+                _ => now,
+            };
+            *cur = Some(at + Duration::from_secs_f64(samples_24k as f64 / 24000.0));
+            at
+        };
+        if let Some(leds) = &self.tools.leds {
+            leds.cue_emotion(start_at, emotion, led_color);
+        }
+    }
+
+    fn advance_silence(&self, samples_24k: usize) {
+        let now = std::time::Instant::now();
+        let mut cur = self.play_cursor.lock().unwrap();
+        let base = match *cur {
+            Some(t) if t > now => t,
+            _ => now,
+        };
+        *cur = Some(base + Duration::from_secs_f64(samples_24k as f64 / 24000.0));
+    }
+
+    fn reset_play_cursor(&self) {
+        *self.play_cursor.lock().unwrap() = None;
+        if let Some(leds) = &self.tools.leds {
+            leds.clear_cues();
+        }
+    }
 }
 impl Classic {
     pub fn open(rt:&tokio::runtime::Handle,host:Arc<Host>,tools:Arc<Tools>,journal:Arc<Journal>,settings:Settings,profile:Profile,instructions:String,phrase:String)->Arc<Self>{
@@ -58,7 +96,7 @@ impl Classic {
             }
         }
         let me=Arc::new(Self{dialog:Dialog::new(journal,"классический",model),frames,say,out:Mutex::new(Some(out)),audio:Mutex::new(Some(audio)),closed:AtomicBool::new(false),generation:AtomicU64::new(0),interrupted:AtomicBool::new(false),stop:tokio::sync::Notify::new(),last_failure:Mutex::new(None)});
-        let actor=me.clone();let context=Arc::new(Context{host,tools,settings,profile,instructions,phrase,history:Arc::new(Mutex::new(initial_history)),gemini_pool,proxy,pending_user_text:Arc::new(Mutex::default()),active_turn_pcm:Arc::new(Mutex::default()),has_spoken_turn:Arc::new(AtomicBool::new(false))});
+        let actor=me.clone();let context=Arc::new(Context{host,tools,settings,profile,instructions,phrase,history:Arc::new(Mutex::new(initial_history)),gemini_pool,proxy,pending_user_text:Arc::new(Mutex::default()),active_turn_pcm:Arc::new(Mutex::default()),has_spoken_turn:Arc::new(AtomicBool::new(false)),play_cursor:Arc::new(Mutex::default())});
         rt.spawn(async move {
             let mut vad=Capture::new(context.settings.vad_threshold, context.settings.vad_silence_ms);let mut tasks=tokio::task::JoinSet::new();
             let mut ws_stt: Option<WsSttHandle> = None;
@@ -68,6 +106,7 @@ impl Classic {
                 Some(text)=messages.recv()=>{
                     ws_stt = None;
                     tasks.abort_all();let generation=actor.generation.fetch_add(1,Ordering::SeqCst)+1;
+                    context.reset_play_cursor();
                     let me=actor.clone();let context=context.clone();
                     actor.dialog.working(1);
                     tasks.spawn(async move{me.speak(&context,&text,generation,false).await});
@@ -97,6 +136,7 @@ impl Classic {
                         context.has_spoken_turn.store(false,Ordering::SeqCst);
                         context.pending_user_text.lock().unwrap().clear();
                         *context.active_turn_pcm.lock().unwrap() = None;
+                        context.reset_play_cursor();
                     }
                     if let Some(utt_pcm)=vad.feed(&pcm){
                         let ws_rx = ws_stt.take().map(|h| {
@@ -112,6 +152,7 @@ impl Classic {
                                 actor.interrupted.store(true, Ordering::SeqCst);
                                 context.pending_user_text.lock().unwrap().clear();
                                 *context.active_turn_pcm.lock().unwrap() = None;
+                                context.reset_play_cursor();
                             }
                         }
                         let generation = actor.generation.fetch_add(1, Ordering::SeqCst) + 1;
@@ -147,6 +188,7 @@ impl Classic {
         generation: u64,
         ws_stt_rx: Option<tokio::sync::oneshot::Receiver<Result<String, String>>>,
     ) -> Result<(), String> {
+        context.reset_play_cursor();
         let (pcm, had_prev_pcm) = {
             let mut slot = context.active_turn_pcm.lock().unwrap();
             let had_prev = slot.is_some();
@@ -344,6 +386,7 @@ impl Classic {
                         pending_user_text: context.pending_user_text.clone(),
                         active_turn_pcm: context.active_turn_pcm.clone(),
                         has_spoken_turn: context.has_spoken_turn.clone(),
+                        play_cursor: context.play_cursor.clone(),
                     }));
                 }
             }
@@ -654,7 +697,8 @@ impl Classic {
             let can_stream_chatgpt = llm_provider == "chatgpt"
                 && crate::chatgpt::signed_in(&context.settings.chatgpt)
                 && matches!(active_mode, SpecialMode::Normal | SpecialMode::Chat);
-            let needs_tools = matches!(active_mode, SpecialMode::Normal | SpecialMode::Chat);
+            let needs_tools = matches!(active_mode, SpecialMode::Normal | SpecialMode::Chat)
+                && !is_pure_social_or_face_turn(command);
             let ((extra, defs), prefetched_auth) = tokio::join!(
                 async {
                     if needs_tools {
@@ -680,7 +724,7 @@ impl Classic {
             } else if is_whisper {
                 "\n[Хозяин говорит шёпотом — ответь максимально коротко, тихо и спокойно.]"
             } else if context.settings.expressive_mode {
-                "\n[При уместности можешь начинать фразу тегом эмоции [happy], [sarcastic], [curious], [wink], [whisper], [excited], [sad] или вставить короткий эффект [sfx:chime], [sfx:bell], [sfx:sigh], [sfx:thunder], [sfx:magic], но не злоупотребляй.]"
+                "\n[Помни про своё LED-личико с глазками на переднем табло: ставь уместные теги [happy], [wink], [sarcastic], [curious], [excited], [surprised], [sad], [angry], [whisper], [calm] перед предложениями, чтобы менять мимику глаз и цвет кольца, либо редкие эффекты [sfx:chime], [sfx:bell], [sfx:sigh], [sfx:magic].]"
             } else {
                 ""
             };
@@ -692,19 +736,9 @@ impl Classic {
                 whisper_hint,
             );
             let t_llm0 = std::time::Instant::now();
-            // Быстрый локальный роутер (Ollama на домашнем GPU): для короткого повседневного smalltalk
-            // отвечает за ~0.5 с без облака; при отказе/таймауте мгновенно идёт в основной облачный LLM.
-            let fast_local_reply = if active_mode == SpecialMode::Normal
-                && !is_bedtime
-                && llm_provider != "ollama"
-            {
-                crate::llm::try_fast_local_reply(&context.host, &context.settings, &context.instructions, &history, text).await
-            } else {
-                None
-            };
-            let streamed_reply = if let Some(r) = fast_local_reply {
-                Some(r)
-            } else if let Some(auth) = prefetched_auth {
+            // Идём сразу в основной потоковый LLM без блокирующего ожидания локального Ollama;
+            // при сбое облака ask_with_history_detail_pool сам переключится на локальный Ollama.
+            let streamed_reply = if let Some(auth) = prefetched_auth {
                 let (delta_tx, delta_rx) = mpsc::unbounded_channel::<String>();
                 let me_s = self.clone();
                 let ctx_s = context.clone();
@@ -896,13 +930,14 @@ impl Classic {
         ref_id: &str,
         model: &str,
         text: &str,
+        mul: f32,
         generation: u64,
         led_color: Option<&'static str>,
         face_emotion: crate::led::FaceEmotion,
         t_tts0: std::time::Instant,
         recorded_timing: &AtomicBool,
     ) -> Result<bool, String> {
-        const PREBUFFER_SAMPLES: usize = 8400; // 350 мс анти-джиттер буфер при 24 кГц
+        const PREBUFFER_SAMPLES: usize = 6000; // 250 мс анти-джиттер буфер при 24 кГц
         let client = fish_http_client(context.proxy.as_deref())?;
         let payload = json!({
             "text": text,
@@ -930,6 +965,16 @@ impl Classic {
         let mut buf: Vec<i16> = Vec::with_capacity(6400);
         let mut all_samples: Vec<i16> = if cache_eligible { Vec::with_capacity(24000 * 4) } else { Vec::new() };
         let mut started_stream = false;
+        let mut stream_start: Option<std::time::Instant> = None;
+        let mut streamed_samples = 0usize;
+        let scale_sample = (mul - 1.0).abs() > 0.02;
+        let scale = |s: i16| -> i16 {
+            if scale_sample {
+                ((s as f32) * mul).clamp(-32767.0, 32767.0) as i16
+            } else {
+                s
+            }
+        };
 
         loop {
             let chunk = match resp.chunk().await {
@@ -951,7 +996,7 @@ impl Classic {
             if let Some(prev) = carry.take() {
                 if let Some(&b1) = bytes.first() {
                     let s = i16::from_le_bytes([prev, b1]);
-                    buf.push(s);
+                    buf.push(scale(s));
                     if cache_eligible && all_samples.len() <= 24000 * 6 {
                         all_samples.push(s);
                     }
@@ -963,7 +1008,7 @@ impl Classic {
             let rest = &bytes[idx..];
             for pair in rest.chunks_exact(2) {
                 let s = i16::from_le_bytes([pair[0], pair[1]]);
-                buf.push(s);
+                buf.push(scale(s));
                 if cache_eligible && all_samples.len() <= 24000 * 6 {
                     all_samples.push(s);
                 }
@@ -977,15 +1022,23 @@ impl Classic {
                 if !recorded_timing.swap(true, Ordering::SeqCst) {
                     self.dialog.set_timings(None, None, Some(t_tts0.elapsed().as_millis() as u64));
                 }
-                if let Some(leds) = &context.tools.leds {
-                    leds.set_emotion(face_emotion);
-                    if let Some(c) = led_color {
-                        leds.set_temp_color(crate::led::Mode::Speaking, c);
+                let start_at = {
+                    let now = std::time::Instant::now();
+                    let cur = context.play_cursor.lock().unwrap();
+                    match *cur {
+                        Some(t) if t > now => t,
+                        _ => now,
                     }
+                };
+                stream_start = Some(start_at);
+                if let Some(leds) = &context.tools.leds {
+                    leds.cue_emotion(start_at, face_emotion, led_color);
                 }
+                streamed_samples += buf.len();
                 self.send_pcm_samples_ctx(Some(context), &buf, generation).await?;
                 buf.clear();
             } else if started_stream && buf.len() >= 1200 {
+                streamed_samples += buf.len();
                 self.send_pcm_samples_ctx(Some(context), &buf, generation).await?;
                 buf.clear();
             }
@@ -997,14 +1050,25 @@ impl Classic {
                 if !recorded_timing.swap(true, Ordering::SeqCst) {
                     self.dialog.set_timings(None, None, Some(t_tts0.elapsed().as_millis() as u64));
                 }
-                if let Some(leds) = &context.tools.leds {
-                    leds.set_emotion(face_emotion);
-                    if let Some(c) = led_color {
-                        leds.set_temp_color(crate::led::Mode::Speaking, c);
+                let start_at = {
+                    let now = std::time::Instant::now();
+                    let cur = context.play_cursor.lock().unwrap();
+                    match *cur {
+                        Some(t) if t > now => t,
+                        _ => now,
                     }
+                };
+                stream_start = Some(start_at);
+                if let Some(leds) = &context.tools.leds {
+                    leds.cue_emotion(start_at, face_emotion, led_color);
                 }
             }
+            streamed_samples += buf.len();
             self.send_pcm_samples_ctx(Some(context), &buf, generation).await?;
+        }
+        if let Some(start_at) = stream_start && streamed_samples > 0 {
+            let mut cur = context.play_cursor.lock().unwrap();
+            *cur = Some(start_at + Duration::from_secs_f64(streamed_samples as f64 / 24000.0));
         }
         if started_stream && let Some(ref key) = cache_key && !all_samples.is_empty() && all_samples.len() <= 24000 * 6 {
             tts_cache_put(key, &all_samples);
@@ -1019,6 +1083,7 @@ impl Classic {
         voice: &str,
         emotion: Option<&str>,
         text: &str,
+        mul: f32,
         generation: u64,
         led_color: Option<&'static str>,
         face_emotion: crate::led::FaceEmotion,
@@ -1057,6 +1122,9 @@ impl Classic {
         let mut carry: Option<u8> = None;
         let mut buf: Vec<i16> = Vec::with_capacity(6400);
         let mut started_stream = false;
+        let mut stream_start: Option<std::time::Instant> = None;
+        let mut streamed_samples = 0usize;
+        let scale_sample = (mul - 1.0).abs() > 0.02;
         loop {
             let chunk = match resp.chunk().await {
                 Ok(Some(c)) => c,
@@ -1095,14 +1163,26 @@ impl Classic {
                     if !recorded_timing.swap(true, Ordering::SeqCst) {
                         self.dialog.set_timings(None, None, Some(t_tts0.elapsed().as_millis() as u64));
                     }
-                    if let Some(leds) = &context.tools.leds {
-                        leds.set_emotion(face_emotion);
-                        if let Some(c) = led_color {
-                            leds.set_temp_color(crate::led::Mode::Speaking, c);
+                    let start_at = {
+                        let now = std::time::Instant::now();
+                        let cur = context.play_cursor.lock().unwrap();
+                        match *cur {
+                            Some(t) if t > now => t,
+                            _ => now,
                         }
+                    };
+                    stream_start = Some(start_at);
+                    if let Some(leds) = &context.tools.leds {
+                        leds.cue_emotion(start_at, face_emotion, led_color);
                     }
                 }
-                let out = resample_pcm(&buf, src_rate, 24000);
+                let mut out = resample_pcm(&buf, src_rate, 24000);
+                if scale_sample {
+                    for s in &mut out {
+                        *s = ((*s as f32) * mul).clamp(-32767.0, 32767.0) as i16;
+                    }
+                }
+                streamed_samples += out.len();
                 self.send_pcm_samples_ctx(Some(context), &out, generation).await?;
                 buf.clear();
             }
@@ -1113,15 +1193,31 @@ impl Classic {
                 if !recorded_timing.swap(true, Ordering::SeqCst) {
                     self.dialog.set_timings(None, None, Some(t_tts0.elapsed().as_millis() as u64));
                 }
-                if let Some(leds) = &context.tools.leds {
-                    leds.set_emotion(face_emotion);
-                    if let Some(c) = led_color {
-                        leds.set_temp_color(crate::led::Mode::Speaking, c);
+                let start_at = {
+                    let now = std::time::Instant::now();
+                    let cur = context.play_cursor.lock().unwrap();
+                    match *cur {
+                        Some(t) if t > now => t,
+                        _ => now,
                     }
+                };
+                stream_start = Some(start_at);
+                if let Some(leds) = &context.tools.leds {
+                    leds.cue_emotion(start_at, face_emotion, led_color);
                 }
             }
-            let out = resample_pcm(&buf, src_rate, 24000);
+            let mut out = resample_pcm(&buf, src_rate, 24000);
+            if scale_sample {
+                for s in &mut out {
+                    *s = ((*s as f32) * mul).clamp(-32767.0, 32767.0) as i16;
+                }
+            }
+            streamed_samples += out.len();
             self.send_pcm_samples_ctx(Some(context), &out, generation).await?;
+        }
+        if let Some(start_at) = stream_start && streamed_samples > 0 {
+            let mut cur = context.play_cursor.lock().unwrap();
+            *cur = Some(start_at + Duration::from_secs_f64(streamed_samples as f64 / 24000.0));
         }
         Ok(started_stream)
     }
@@ -1140,31 +1236,31 @@ impl Classic {
         t_tts0: std::time::Instant,
         recorded_timing: &AtomicBool,
     ) -> Result<bool, String> {
-        if (speed - 1.0).abs() > 0.02 || (mul - 1.0).abs() > 0.02 {
+        if (speed - 1.0).abs() > 0.02 {
             return Ok(false);
         }
         let provider = context.profile.effective_tts_engine();
         if provider == "local-rvc-voice" {
             let voice = effective_tts_voice(&context.profile);
             return self
-                .stream_local_qwen_live(context, voice, emo_ref, sentence, generation, led_color, face_emotion, t_tts0, recorded_timing)
+                .stream_local_qwen_live(context, voice, emo_ref, sentence, mul, generation, led_color, face_emotion, t_tts0, recorded_timing)
                 .await;
         }
-        if emo_ref.is_some() || provider != "fish-audio-tts" {
+        if provider != "fish-audio-tts" {
             return Ok(false);
         }
         let voice = effective_tts_voice(&context.profile);
         let Some((api_key, ref_id, fish_model)) = fish_audio_params(context, voice, &context.profile.tts_model) else {
             return Ok(false);
         };
-        if sentence.chars().count() <= 60 {
+        if sentence.chars().count() <= 60 && emo_ref.is_none() && (mul - 1.0).abs() <= 0.02 {
             let key = tts_cache_key("fish-audio-tts", &ref_id, &fish_model, "", sentence);
             if tts_cache_get(&key).is_some() {
                 return Ok(false);
             }
         }
         match self
-            .stream_fish_tts_live(context, &api_key, &ref_id, &fish_model, sentence, generation, led_color, face_emotion, t_tts0, recorded_timing)
+            .stream_fish_tts_live(context, &api_key, &ref_id, &fish_model, sentence, mul, generation, led_color, face_emotion, t_tts0, recorded_timing)
             .await
         {
             Ok(true) => Ok(true),
@@ -1172,7 +1268,7 @@ impl Classic {
             Err(first_err) => {
                 log::warn!("TTS stream «fish-audio-tts»: повтор после сбоя ({first_err})");
                 tokio::time::sleep(Duration::from_millis(350)).await;
-                self.stream_fish_tts_live(context, &api_key, &ref_id, &fish_model, sentence, generation, led_color, face_emotion, t_tts0, recorded_timing)
+                self.stream_fish_tts_live(context, &api_key, &ref_id, &fish_model, sentence, mul, generation, led_color, face_emotion, t_tts0, recorded_timing)
                     .await
             }
         }
@@ -1288,12 +1384,7 @@ impl Classic {
                     }
                 }
                 StreamAudioOp::Pcm { samples, led_color, emotion } => {
-                    if let Some(leds) = &context.tools.leds {
-                        leds.set_emotion(emotion);
-                        if let Some(c) = led_color {
-                            leds.set_temp_color(crate::led::Mode::Speaking, c);
-                        }
-                    }
+                    context.schedule_emotion(emotion, led_color, samples.len());
                     self.send_pcm_samples_ctx(Some(context), &samples, generation).await?;
                     played_pcm = true;
                 }
@@ -1452,9 +1543,11 @@ impl Classic {
                         }
                         let need = if started_audio { 1200 } else { PREBUFFER_SAMPLES };
                         if pcm_buf.len() >= need {
-                            if !started_audio && let Some(leds) = &context.tools.leds {
+                            if !started_audio {
                                 let emo = first_emotion.lock().unwrap().unwrap_or(crate::led::FaceEmotion::Neutral);
-                                leds.set_emotion(emo);
+                                context.schedule_emotion(emo, None, pcm_buf.len());
+                            } else {
+                                context.advance_silence(pcm_buf.len());
                             }
                             started_audio = true;
                             if !recorded_timing {
@@ -1480,9 +1573,11 @@ impl Classic {
         }
         writer.abort();
         if !pcm_buf.is_empty() && !self.closed.load(Ordering::SeqCst) && self.generation.load(Ordering::SeqCst) == generation {
-            if !started_audio && let Some(leds) = &context.tools.leds {
+            if !started_audio {
                 let emo = first_emotion.lock().unwrap().unwrap_or(crate::led::FaceEmotion::Neutral);
-                leds.set_emotion(emo);
+                context.schedule_emotion(emo, None, pcm_buf.len());
+            } else {
+                context.advance_silence(pcm_buf.len());
             }
             started_audio = true;
             if !recorded_timing {
@@ -1492,6 +1587,7 @@ impl Classic {
         }
         if started_audio {
             let tail = vec![0i16; 5760]; // 240 мс хвост тишины для ALSA
+            context.advance_silence(tail.len());
             let _ = self.send_pcm_samples(&tail, generation).await;
             Ok(1)
         } else {
@@ -1613,6 +1709,7 @@ impl Classic {
                         if outcome.streamed_any || played_ops {
                             spoken += 1;
                             let pause = vec![0i16; 3600]; // 150 мс пауза между фразами
+                            context.advance_silence(pause.len());
                             let _ = self.send_pcm_samples(&pause, generation).await;
                         }
                     }
@@ -1667,6 +1764,7 @@ impl Classic {
                     spoken += 1;
                     if !in_flight.is_empty() || !pending.is_empty() {
                         let pause = vec![0i16; 3600]; // 150 мс пауза между фразами
+                        context.advance_silence(pause.len());
                         let _ = self.send_pcm_samples(&pause, generation).await;
                     }
                 }
@@ -1674,6 +1772,7 @@ impl Classic {
         }
         if spoken > 0 {
             let tail = vec![0i16; 5760]; // 240 мс хвост тишины для ALSA
+            context.advance_silence(tail.len());
             let _ = self.send_pcm_samples(&tail, generation).await;
         }
         Ok(spoken)
@@ -1712,6 +1811,7 @@ impl Classic {
                 }
                 crate::sfx::Segment::Sfx(name) => {
                     if let Some(pcm) = crate::sfx::generate_sfx(&name) {
+                        context.advance_silence(pcm.len());
                         self.send_pcm_samples_ctx(Some(context), &pcm, generation).await?;
                     }
                 }
@@ -1727,9 +1827,6 @@ impl Classic {
                     let led_color = emo_ref
                         .and_then(crate::sfx::emotion_led_color)
                         .or_else(|| (!spk_color.is_empty()).then_some(spk_color));
-                    if let Some(leds) = &context.tools.leds && let Some(c) = led_color {
-                        leds.set_temp_color(crate::led::Mode::Speaking, c);
-                    }
 
                     let emo_owned = emotion.clone();
                     let speed = (context.profile.tts_speed * emo_speed * spk_speed).clamp(0.75, 1.35);
@@ -1755,6 +1852,7 @@ impl Classic {
                                 start_idx = 1;
                                 if sentences.len() > 1 {
                                     let pause = vec![0i16; 2880];
+                                    context.advance_silence(pause.len());
                                     let _ = self.send_pcm_samples(&pause, generation).await;
                                 }
                             }
@@ -1793,15 +1891,18 @@ impl Classic {
                                         let em = emo_owned.clone();
                                         next_fut = Some(tokio::spawn(async move { me.synthesize_one(&ctx, &s_next, em.as_deref()).await }));
                                     }
-                                    if let Some(leds) = &context.tools.leds {
-                                        leds.set_emotion(resolve_face_emotion(emo_ref, &sentences[i], whisper));
-                                    }
+                                    context.schedule_emotion(
+                                        resolve_face_emotion(emo_ref, &sentences[i], whisper),
+                                        led_color,
+                                        samples.len(),
+                                    );
                                     if let Err(e) = self.send_pcm_samples_ctx(Some(context), &samples, generation).await {
                                         if let Some(h) = next_fut.take() { h.abort(); }
                                         return Err(e);
                                     }
                                     if i + 1 < sentences.len() {
                                         let pause = vec![0i16; 2880];
+                                        context.advance_silence(pause.len());
                                         let _ = self.send_pcm_samples(&pause, generation).await;
                                     }
                                 }
@@ -1846,9 +1947,11 @@ impl Classic {
                             let em = emo_owned.clone();
                             next_fut = Some(tokio::spawn(async move { me.synthesize_one(&ctx, &s_next, em.as_deref()).await }));
                         }
-                        if let Some(leds) = &context.tools.leds {
-                            leds.set_emotion(resolve_face_emotion(emo_ref, &sentences[i], whisper));
-                        }
+                        context.schedule_emotion(
+                            resolve_face_emotion(emo_ref, &sentences[i], whisper),
+                            led_color,
+                            samples.len(),
+                        );
                         if let Err(e) = self.send_pcm_samples_ctx(Some(context), &samples, generation).await {
                             if let Some(h) = next_fut.take() { h.abort(); }
                             return Err(e);
@@ -1856,6 +1959,7 @@ impl Classic {
                         if i + 1 < sentences.len() {
                             // Небольшая естественная пауза между предложениями (120 мс при 24 кГц)
                             let pause = vec![0i16; 2880];
+                            context.advance_silence(pause.len());
                             let _ = self.send_pcm_samples(&pause, generation).await;
                         }
                     }
@@ -1865,6 +1969,7 @@ impl Classic {
         if add_tail {
             // Мягкий хвост тишины (240 мс при 24 кГц), чтобы ALSA не съедала последний слог
             let tail = vec![0i16; 5760];
+            context.advance_silence(tail.len());
             let _ = self.send_pcm_samples(&tail, generation).await;
         }
         Ok(())
@@ -2936,6 +3041,32 @@ fn resolve_face_emotion(emo_tag: Option<&str>, sentence: &str, whisper: bool) ->
         .unwrap_or_else(|| crate::led::FaceEmotion::infer(sentence, false))
 }
 
+/// Возвращает true для коротких приветствий, благодарностей и прямых запросов мимики/эмоций,
+/// чтобы не перегружать облачный LLM списком из 22 JSON-инструментов и отвечать быстрее.
+fn is_pure_social_or_face_turn(command: &str) -> bool {
+    let trimmed = command.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 55 {
+        return false;
+    }
+    let low = trimmed.to_lowercase().replace('ё', "е");
+    const ACTION_KEYWORDS: &[&str] = &[
+        "включи", "выключи", "поставь", "найди", "сколько", "погод", "таймер", "будильник",
+        "громк", "тише", "музык", "песн", "заметк", "список", "экран", "телеграм", "напомни",
+        "запомни", "сценари", "режим", "игр", "книг", "новост", "курс ", "доллар",
+    ];
+    if ACTION_KEYWORDS.iter().any(|k| low.contains(k)) {
+        return false;
+    }
+    const SOCIAL_OR_FACE: &[&str] = &[
+        "привет", "здравствуй", "доброе утро", "добрый вечер", "добрый день", "как дела",
+        "как ты", "что делаешь", "спасибо", "благодарю", "молодец", "умница", "улыбн",
+        "улыба", "подмиг", "нахмур", "покажи эмоц", "какие эмоц", "покажи удивлен",
+        "покажи груст", "покажи злост", "сострой рожиц", "сострой глазк",
+        "у тебя есть лицо", "кто ты",
+    ];
+    SOCIAL_OR_FACE.iter().any(|k| low.contains(k))
+}
+
 struct StreamChunkOutcome {
     ops: Vec<StreamAudioOp>,
     streamed_any: bool,
@@ -3180,6 +3311,17 @@ fn wav(pcm:&[i16])->Vec<u8>{
         let items = journal.items(5);
         assert_eq!(items.last().unwrap().answer, expected);
     }
+    #[test]
+    fn pure_social_and_face_turns_skip_tools_unless_action_requested() {
+        assert!(is_pure_social_or_face_turn("Привет!"));
+        assert!(is_pure_social_or_face_turn("Улыбнись, пожалуйста"));
+        assert!(is_pure_social_or_face_turn("Покажи какие эмоции умеешь"));
+        assert!(is_pure_social_or_face_turn("А ты вообще улыбаешься?"));
+        assert!(!is_pure_social_or_face_turn("Привет, включи музыку"));
+        assert!(!is_pure_social_or_face_turn("Какая сейчас погода?"));
+        assert!(!is_pure_social_or_face_turn("Поставь таймер на 5 минут"));
+    }
+
     #[cfg(feature="lua")]
     #[tokio::test]
     async fn classic_pipeline_runs_lua_stt_llm_with_history_and_tts(){
@@ -3200,7 +3342,7 @@ fn wav(pcm:&[i16])->Vec<u8>{
         let profile=Profile{mode:"classic".into(),engine:"classic".into(),stt_engine:"my-stt".into(),stt_model:"whisper-x".into(),llm_engine:"my-llm".into(),llm_model:"custom-m".into(),tts_engine:"my-tts".into(),tts_voice:"v1".into(),..Default::default()};
         let sess=Classic::open(&tokio::runtime::Handle::current(),host.clone(),tools.clone(),journal.clone(),Settings::default(),profile.clone(),"inst".into(),"Джарвис".into());
         let rx=sess.take_audio().unwrap();
-        let ctx=Arc::new(Context{host:host.clone(),tools,settings:Settings::default(),profile,instructions:"inst".into(),phrase:"Джарвис".into(),history:Arc::new(Mutex::new(Vec::new())),gemini_pool:None,proxy:None,pending_user_text:Arc::new(Mutex::default()),active_turn_pcm:Arc::new(Mutex::default()),has_spoken_turn:Arc::new(AtomicBool::new(false))});
+        let ctx=Arc::new(Context{host:host.clone(),tools,settings:Settings::default(),profile,instructions:"inst".into(),phrase:"Джарвис".into(),history:Arc::new(Mutex::new(Vec::new())),gemini_pool:None,proxy:None,pending_user_text:Arc::new(Mutex::default()),active_turn_pcm:Arc::new(Mutex::default()),has_spoken_turn:Arc::new(AtomicBool::new(false)),play_cursor:Arc::new(Mutex::default())});
         let recv_speech = || loop {
             let chunk = rx.recv_timeout(Duration::from_secs(2)).unwrap();
             if chunk.iter().any(|&v| v != 0) {

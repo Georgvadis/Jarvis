@@ -310,6 +310,7 @@ static LOCAL_FAST_HEALTH: std::sync::LazyLock<std::sync::Mutex<Option<(std::time
 
 /// Подходит ли реплика для сверхбыстрого локального роутера (Ollama на домашнем GPU):
 /// только короткие повседневные фразы/команды, не требующие веб-поиска, творческих историй или глубокого анализа.
+#[allow(dead_code)]
 pub fn is_fast_local_eligible(text: &str) -> bool {
     let trimmed = text.trim();
     let chars = trimmed.chars().count();
@@ -333,6 +334,25 @@ pub fn is_fast_local_eligible(text: &str) -> bool {
         return false;
     }
     true
+}
+
+pub fn is_small_ollama_model(name: &str) -> bool {
+    let low = name.trim().to_lowercase();
+    let mut found_size = false;
+    for raw_tok in low.split(|c: char| matches!(c, ':' | '-' | '_' | '/' | ' ')) {
+        let tok = raw_tok.trim();
+        let tok = tok.strip_prefix('a').filter(|rest| rest.ends_with('b')).unwrap_or(tok);
+        if let Some(num_str) = tok.strip_suffix('b')
+            && !num_str.is_empty()
+            && let Ok(b) = num_str.parse::<f32>()
+        {
+            found_size = true;
+            if b > 4.5 {
+                return false;
+            }
+        }
+    }
+    found_size || low.contains("mini") || low.contains("nano")
 }
 
 async fn fast_local_model_if_healthy(host: &Host, configured_model: &str) -> Option<String> {
@@ -367,10 +387,10 @@ async fn fast_local_model_if_healthy(host: &Host, configured_model: &str) -> Opt
         }
         return None;
     }
-    // Для быстрого роутера предпочитаем лёгкую модель (2b–4b), если установлена, иначе выбранную пользователем
+    // Для быстрого роутера/фолбэка берём только компактную модель (<= 4.5B), не затрагивая 26B+ MoE с суффиксом «a4b».
     let chosen = models
         .iter()
-        .find(|m| m.contains("2b") || m.contains("3b") || m.contains("4b") || m.contains("mini"))
+        .find(|m| is_small_ollama_model(m))
         .cloned()
         .or_else(|| {
             let pref = configured_model.trim();
@@ -390,6 +410,7 @@ async fn fast_local_model_if_healthy(host: &Host, configured_model: &str) -> Opt
 
 /// Попытка быстрого ответа через локальную Ollama (таймаут 4.5 с, без инструментов) для короткого smalltalk;
 /// при недоступности, задержке или неуверенности мгновенно возвращает None → основной облачный LLM.
+#[allow(dead_code)]
 pub async fn try_fast_local_reply(
     host: &Host,
     s: &Settings,
@@ -453,7 +474,12 @@ pub async fn ask_local_ollama(
     messages.push(json!({"role": "user", "content": text}));
 
     let mut music_turn = crate::music::MusicTurnTracker::default();
-    let model = model_override.trim();
+    let preferred_small = if model_override.trim().is_empty() {
+        fast_local_model_if_healthy(host, "").await.unwrap_or_default()
+    } else {
+        model_override.trim().to_string()
+    };
+    let model = preferred_small.as_str();
 
     for _ in 0..4 {
         let mut payload = json!({
@@ -796,7 +822,17 @@ fn decode(id:&str,response:&Value)->Result<(String,Vec<Call>),String>{
     }
     if calls.len()>32{return Err("Модель вернула слишком много инструментов".into());}Ok((answer,calls))
 }
-#[cfg(test)]mod tests{use super::*;#[test]fn decodes_provider_tool_calls_without_speaking_thoughts(){
+#[cfg(test)]mod tests{use super::*;
+    #[test]
+    fn is_small_ollama_model_checks_parameter_size() {
+        assert!(is_small_ollama_model("qwen3.5:2b"));
+        assert!(is_small_ollama_model("qwen2.5:3b-instruct"));
+        assert!(is_small_ollama_model("phi4-mini:latest"));
+        assert!(!is_small_ollama_model("gemma4-26b-a4b:latest"));
+        assert!(!is_small_ollama_model("qwen3:14b"));
+    }
+
+    #[test]fn decodes_provider_tool_calls_without_speaking_thoughts(){
     let (answer,calls)=decode("gemini",&json!({"candidates":[{"content":{"parts":[{"text":"private","thought":true},{"text":"Ответ"},{"functionCall":{"name":"test","args":{"a":1},"id":"x"}}]}}]})).unwrap();assert_eq!(answer,"Ответ");assert_eq!(calls[0].name,"test");assert_eq!(calls[0].arguments,"{\"a\":1}");
     let (_,calls)=decode("openai",&json!({"output":[{"type":"function_call","name":"x","arguments":"{}","call_id":"id"}]})).unwrap();assert_eq!(calls[0].id,"id");
 }
