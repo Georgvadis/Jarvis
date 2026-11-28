@@ -614,13 +614,16 @@ fn matches_single_wake_target(norm_transcript: &str, tokens: &[&str], target: &s
             }
         }
     }
-    for w in &cands {
+    for (idx, w) in cands.iter().enumerate() {
         let wlen = w.chars().count();
         if w == t {
             return true;
         }
         if tlen <= 3 {
-            // Односложные слова (например, «Рюк»): строгая проверка, чтобы не ловить шум/слова из ТВ.
+            // Односложные слова (например, «Рюк»):
+            // 1) точная форма / падеж / звонкость в конце («Рюк», «Рюка», «Рюг») — в любой фразе;
+            // 2) частые фонетические замены русского ASR для редких коротких имён («Брюк», «Люк», «Крюк») —
+            //    только в коротком обращении (≤ 4 слов, в начале фразы), т.к. OWW уже подтвердил акустику.
             if w.starts_with(t) && wlen <= tlen + 1 {
                 return true;
             }
@@ -629,6 +632,20 @@ fn matches_single_wake_target(norm_transcript: &str, tokens: &[&str], target: &s
                 let tp: Vec<char> = t.chars().take(2).collect();
                 if wp == tp && acoustic_distance(w, t) <= 4 {
                     return true;
+                }
+            }
+            let short_call = tokens.len() <= 4 && idx < 2;
+            if short_call {
+                // «Брюк» / «Крюк» (одна согласная перед «рюк») или «Люк» (замена р↔л, ad <= 4)
+                if wlen == tlen + 1 && w.ends_with(t) {
+                    return true;
+                }
+                if wlen == tlen && acoustic_distance(w, t) <= 4 {
+                    let wt: Vec<char> = w.chars().skip(1).collect();
+                    let tt: Vec<char> = t.chars().skip(1).collect();
+                    if wt == tt {
+                        return true;
+                    }
                 }
             }
         } else if tlen == 4 {
@@ -710,7 +727,18 @@ mod tests {
                 "expected positive match for Аянами: {ok:?}"
             );
         }
-        for ok in ["Рюк.", "Рюк, расскажи", "Рюка", "Рюг", "Эй рюк"] {
+        for ok in [
+            "Рюк.",
+            "Рюк, расскажи",
+            "Рюка",
+            "Рюг",
+            "Эй рюк",
+            "Брюк.",
+            "Люк.",
+            "Брюк. Брюк.",
+            "Эй, люк",
+            "Брюк, включи музыку",
+        ] {
             assert!(
                 matches_wake_verification(ok, "Рюк", "Рюк"),
                 "expected positive match for Рюк: {ok:?}"
@@ -745,11 +773,12 @@ mod tests {
             "Аля уразве",
             "Руки",
             "Рюкзак",
-            "Трюк",
             "Звук",
             "Цунами",
             "Динамик",
             "Ананас",
+            "Я открыл люк в машине на улице",
+            "Он купил себе новые брюки вчера вечером",
         ] {
             assert!(
                 !matches_wake_verification(bad, "Аянами", "Аянами"),

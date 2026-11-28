@@ -1006,7 +1006,7 @@ impl Engine {
                 .post(&url)
                 .header("Content-Type", "application/octet-stream")
                 .body(raw)
-                .timeout(Duration::from_millis(380))
+                .timeout(Duration::from_millis(700))
                 .send()
                 .await
             {
@@ -1101,7 +1101,7 @@ impl Engine {
                 .post(&url)
                 .header("Content-Type", "application/octet-stream")
                 .body(raw)
-                .timeout(Duration::from_millis(380))
+                .timeout(Duration::from_millis(700))
                 .send()
                 .await
             else {
@@ -1119,7 +1119,11 @@ impl Engine {
             }
             let (matched, matched_pid) =
                 Self::match_wake_transcript(text, &candidates, &listener_phrase, border_tag.as_deref());
-            if !matched || e.talking() {
+            if !matched {
+                log::info!("2-stage wake: отклонил «{text}» (oww={border_prob:.2})");
+                return;
+            }
+            if e.talking() || e.wake_primary_busy.load(Ordering::SeqCst) {
                 return;
             }
             let target_pid = matched_pid.or(border_tag);

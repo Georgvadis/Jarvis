@@ -10,7 +10,7 @@ use crate::{Bin, dot, gemm2, gemm4, gemv};
 const CUSTOM_HEAD_FRACS: [f32; 10] = [0.80, 0.74, 0.68, 0.61, 0.54, 0.46, 0.38, 0.30, 0.22, 0.14];
 const WAKE_COOLDOWN_FRAMES: u32 = 14; // 1.12 с (было 1.68 с)
 const RESET_COOLDOWN_FRAMES: u32 = 6; // 0.48 с после закрытия диалога (было 0.96 с)
-const BORDERLINE_COOLDOWN_FRAMES: u32 = 22; // ~1.76 с между пограничными проверками
+const BORDERLINE_COOLDOWN_FRAMES: u32 = 14; // ~1.12 с между пограничными проверками
 
 fn logit(p: f32) -> f32 {
     let p = p.clamp(1e-5, 1.0 - 1e-5);
@@ -227,6 +227,7 @@ pub struct Oww {
     peak: f32,
     pub last_wake_prob: f32,
     borderline_cooldown: u32,
+    borderline_pending: Option<f32>,
     borderline: Option<f32>,
     fft: crate::Rfft,
     frame_buf: Vec<f32>,
@@ -402,6 +403,7 @@ impl Oww {
             peak: 0.0,
             last_wake_prob: 0.0,
             borderline_cooldown: 0,
+            borderline_pending: None,
             borderline: None,
             fft: crate::Rfft::new(NFFT),
             frame_buf: vec![0.0; NFFT],
@@ -572,10 +574,17 @@ impl Oww {
             // ждём 1 кадр (80 мс) на подтверждение и пик слова
             self.pending = 1;
             self.peak = p;
+            self.borderline_pending = None;
             self.borderline = None;
-        } else if self.borderline_cooldown == 0 && p >= (thr - 0.12).max(0.45) {
-            self.borderline = Some(p);
-            self.borderline_cooldown = BORDERLINE_COOLDOWN_FRAMES;
+        } else if let Some(prev_bp) = self.borderline_pending.take() {
+            // Через 1 кадр (80 мс) слово дозвучало и не переросло в primary hit — отправляем на GigaAM-v3.
+            if self.borderline_cooldown == 0 {
+                self.borderline = Some(prev_bp.max(p));
+                self.borderline_cooldown = BORDERLINE_COOLDOWN_FRAMES;
+            }
+        } else if self.borderline_cooldown == 0 && p >= (thr - 0.15).max(0.45) {
+            // Откладываем на 1 кадр (80 мс): если следующий кадр пробьёт thr, уйдёт как primary без дубля.
+            self.borderline_pending = Some(p);
         }
         false
     }
@@ -592,8 +601,9 @@ impl crate::Wake for Oww {
         // сеть потоковая: сброс контекста давал ~2,5 с «глухоты»; подавляем лишь повторный оклик
         self.cooldown = RESET_COOLDOWN_FRAMES;
         self.pending = 0;
+        self.borderline_pending = None;
         self.borderline = None;
-        self.borderline_cooldown = 14;
+        self.borderline_cooldown = RESET_COOLDOWN_FRAMES;
     }
 
     fn last_prob(&self) -> f32 {
@@ -755,6 +765,7 @@ pub struct OwwMulti {
     last_wake_prob: f32,
     last_hit_tag: Option<String>,
     borderline_cooldown: u32,
+    borderline_pending: Option<(Option<String>, f32)>,
     borderline: Option<(Option<String>, f32)>,
 }
 
@@ -793,6 +804,7 @@ impl OwwMulti {
             last_wake_prob: 0.0,
             last_hit_tag: None,
             borderline_cooldown: 0,
+            borderline_pending: None,
             borderline: None,
         })
     }
@@ -823,25 +835,39 @@ impl OwwMulti {
                 if best_hit.as_ref().is_none_or(|(_, prev)| wp > *prev) {
                     best_hit = Some((head.tag.clone(), wp));
                 }
-            } else if can_border && p < thr && p >= (thr - 0.12).max(0.45) {
+            } else if can_border && p < thr && p >= (thr - 0.15).max(0.45) {
                 if best_border.as_ref().is_none_or(|(_, prev)| p > *prev) {
                     best_border = Some((head.tag.clone(), p));
                 }
             }
         }
         self.last_prob = max_p;
+        let any_pending_primary = self.heads.iter().any(|h| h.pending > 0);
         if let Some((tag, wp)) = best_hit {
             self.last_wake_prob = wp;
             self.last_hit_tag = Some(tag);
+            self.borderline_pending = None;
             self.borderline = None;
             true
+        } else if any_pending_primary {
+            // Основная голова уже пробила порог и ждёт кадр подтверждения — не шлём преждевременный borderline.
+            self.borderline_pending = None;
+            false
         } else {
-            if self.borderline_cooldown == 0
+            if let Some((prev_tag, prev_bp)) = self.borderline_pending.take() {
+                if self.borderline_cooldown == 0 {
+                    let out = match best_border {
+                        Some((tag, bp)) if bp > prev_bp => ((!tag.is_empty()).then_some(tag), bp),
+                        _ => (prev_tag, prev_bp),
+                    };
+                    self.borderline = Some(out);
+                    self.borderline_cooldown = BORDERLINE_COOLDOWN_FRAMES;
+                }
+            } else if self.borderline_cooldown == 0
                 && let Some((tag, bp)) = best_border
             {
                 let tag_opt = (!tag.is_empty()).then_some(tag);
-                self.borderline = Some((tag_opt, bp));
-                self.borderline_cooldown = BORDERLINE_COOLDOWN_FRAMES;
+                self.borderline_pending = Some((tag_opt, bp));
             }
             false
         }
@@ -868,8 +894,9 @@ impl crate::Wake for OwwMulti {
             head.cooldown = RESET_COOLDOWN_FRAMES;
             head.pending = 0;
         }
+        self.borderline_pending = None;
         self.borderline = None;
-        self.borderline_cooldown = 14;
+        self.borderline_cooldown = RESET_COOLDOWN_FRAMES;
     }
 
     fn last_prob(&self) -> f32 {
