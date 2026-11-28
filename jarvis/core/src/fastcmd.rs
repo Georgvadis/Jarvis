@@ -493,9 +493,278 @@ pub fn command_after_lost_name(text: &str) -> Option<String> {
     (home_like(&rest) || STOP.is_match(&rest)).then(|| format!("джарвис {rest}"))
 }
 
+fn is_ru_vowel(c: char) -> bool {
+    matches!(c, 'а' | 'е' | 'и' | 'о' | 'у' | 'ы' | 'э' | 'ю' | 'я' | 'й' | 'a' | 'e' | 'i' | 'o' | 'u' | 'y')
+}
+
+fn is_similar_phoneme(a: char, b: char) -> bool {
+    if a == b {
+        return true;
+    }
+    let (x, y) = if a < b { (a, b) } else { (b, a) };
+    matches!(
+        (x, y),
+        ('а', 'о')
+            | ('а', 'э')
+            | ('а', 'я')
+            | ('э', 'я')
+            | ('и', 'ы')
+            | ('е', 'и')
+            | ('е', 'э')
+            | ('и', 'й')
+            | ('у', 'ю')
+            | ('б', 'п')
+            | ('м', 'п')
+            | ('б', 'м')
+            | ('д', 'т')
+            | ('д', 'н')
+            | ('н', 'т')
+            | ('г', 'к')
+            | ('к', 'х')
+            | ('г', 'х')
+            | ('в', 'ф')
+            | ('з', 'с')
+            | ('ж', 'ш')
+            | ('ч', 'ш')
+            | ('л', 'р')
+            | ('й', 'я')
+    )
+}
+
+/// Взвешенное фонетическое расстояние (×10) для верификации слова активации по выводу GigaAM-v3.
+fn acoustic_distance(a: &str, b: &str) -> usize {
+    let ra: Vec<char> = a.chars().collect();
+    let rb: Vec<char> = b.chars().collect();
+    let mut prev = Vec::with_capacity(rb.len() + 1);
+    prev.push(0);
+    for &ch in &rb {
+        let last = *prev.last().unwrap();
+        prev.push(last + if is_ru_vowel(ch) { 5 } else { 8 });
+    }
+    for &ca in &ra {
+        let mut cur = Vec::with_capacity(rb.len() + 1);
+        cur.push(prev[0] + if is_ru_vowel(ca) { 5 } else { 8 });
+        for (j, &cb) in rb.iter().enumerate() {
+            let sub = if ca == cb {
+                0
+            } else if is_similar_phoneme(ca, cb) {
+                4
+            } else {
+                10
+            };
+            let ins = cur[j] + if is_ru_vowel(cb) { 5 } else { 8 };
+            let del = prev[j + 1] + if is_ru_vowel(ca) { 5 } else { 8 };
+            cur.push((prev[j] + sub).min(ins).min(del));
+        }
+        prev = cur;
+    }
+    prev[rb.len()]
+}
+
+fn wake_starts_compat(w: &str, target: &str) -> bool {
+    let mut wc = w.chars();
+    let mut tc = target.chars();
+    let (Some(w0), Some(t0)) = (wc.next(), tc.next()) else {
+        return false;
+    };
+    if is_similar_phoneme(w0, t0) {
+        return true;
+    }
+    // Допускаем выпадение первого гласного в длинном имени из двух гласных подряд («Аянами» → «Янами»),
+    // но не допускаем обрезание всего первого слога («Аянами» ↛ «нами» из фразы «с нами»).
+    if target.chars().count() >= 5 && is_ru_vowel(t0) {
+        if let Some(t1) = tc.next()
+            && is_similar_phoneme(w0, t1)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn matches_single_wake_target(norm_transcript: &str, tokens: &[&str], target: &str) -> bool {
+    let t = norm_text(target);
+    if norm_transcript.is_empty() || t.is_empty() {
+        return false;
+    }
+    let t_words: Vec<&str> = t.split_whitespace().collect();
+    if t_words.len() > 1 {
+        if norm_transcript.contains(&t) {
+            return true;
+        }
+        return t_words
+            .iter()
+            .filter(|w| w.chars().count() >= 3)
+            .all(|tw| matches_single_wake_target(norm_transcript, tokens, tw));
+    }
+    let t = t_words[0];
+    if t == "джарвис" {
+        return tokens.iter().any(|w| name_like(w));
+    }
+    let tlen = t.chars().count();
+    let mut cands: Vec<String> = tokens.iter().map(|s| (*s).to_string()).collect();
+    for k in 2..=3 {
+        if tokens.len() >= k {
+            for win in tokens.windows(k) {
+                let joined = win.concat();
+                let jlen = joined.chars().count();
+                if jlen + 1 >= tlen && jlen <= tlen + 2 {
+                    cands.push(joined);
+                }
+            }
+        }
+    }
+    for w in &cands {
+        let wlen = w.chars().count();
+        if w == t {
+            return true;
+        }
+        if tlen <= 3 {
+            // Односложные слова (например, «Рюк»): строгая проверка, чтобы не ловить шум/слова из ТВ.
+            if w.starts_with(t) && wlen <= tlen + 1 {
+                return true;
+            }
+            if wlen == tlen {
+                let wp: Vec<char> = w.chars().take(2).collect();
+                let tp: Vec<char> = t.chars().take(2).collect();
+                if wp == tp && acoustic_distance(w, t) <= 4 {
+                    return true;
+                }
+            }
+        } else if tlen == 4 {
+            if w.starts_with(t) && wlen <= tlen + 1 {
+                return true;
+            }
+            if (3..=5).contains(&wlen) && wake_starts_compat(w, t) && edit_distance(w, t) <= 1 {
+                return true;
+            }
+        } else {
+            // Многосложные имена («Аянами»): допускаем характерный фонетический дрейф русского ASR
+            // («Айдами», «Энапи», «Янами», «Айнами»), но отвергаем обычные русские слова («с нами», «цунами»).
+            if w.starts_with(t) && wlen <= tlen + 2 {
+                return true;
+            }
+            if wlen + 1 >= tlen && wlen <= tlen + 2 && wake_starts_compat(w, t) {
+                if edit_distance(w, t) <= 1 {
+                    return true;
+                }
+                let max_ad = if tlen >= 6 { 14 } else { 10 };
+                if acoustic_distance(w, t) <= max_ad {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Строгая фонетическая верификация полного фрагмента wake-word (~1.75 с) по расшифровке GigaAM-v3.
+/// Принимает реальный зов (включая редкие аниме/иностранные имена с фонетическим дрейфом ASR),
+/// но надёжно отбрасывает шум, тишину и случайную речь из телевизора.
+pub fn matches_wake_verification(text: &str, phrase: &str, profile_name: &str) -> bool {
+    let norm = norm_text(text);
+    if norm.is_empty() {
+        return false;
+    }
+    let tokens: Vec<&str> = norm.split_whitespace().collect();
+    if tokens.is_empty() {
+        return false;
+    }
+    for raw in [phrase, profile_name] {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        // Multi-WakeWord может хранить "Аянами / Рюк" — проверяем каждую фразу отдельно
+        for part in trimmed.split('/') {
+            let p = part.trim();
+            if !p.is_empty() && matches_single_wake_target(&norm, &tokens, p) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wake_verification_accepts_real_calls_and_rejects_tv_false_triggers() {
+        for ok in [
+            "Аянами.",
+            "Аянами, включи музыку",
+            "Эй, Аянами",
+            "Янами",
+            "Айнами",
+            "Айдами.",
+            "Энапи.",
+            "Анами",
+            "Оянами",
+            "А я нами",
+            "ну ладно аянами",
+        ] {
+            assert!(
+                matches_wake_verification(ok, "Аянами", "Аянами"),
+                "expected positive match for Аянами: {ok:?}"
+            );
+        }
+        for ok in ["Рюк.", "Рюк, расскажи", "Рюка", "Рюг", "Эй рюк"] {
+            assert!(
+                matches_wake_verification(ok, "Рюк", "Рюк"),
+                "expected positive match for Рюк: {ok:?}"
+            );
+        }
+        for ok in ["Джарвис", "Жарвис", "Чарвис", "Джарис", "Jarvis"] {
+            assert!(
+                matches_wake_verification(ok, "Джарвис", "Джарвис"),
+                "expected positive match for Джарвис: {ok:?}"
+            );
+        }
+        for bad in [
+            "",
+            "Иди.",
+            "Очень.",
+            "Саня.",
+            "Я",
+            "Нелень.",
+            "Он",
+            "Бла.",
+            "Ай-ай-ай.",
+            "Алло.",
+            "Мам.",
+            "Вау.",
+            "Ну неужели?",
+            "Понятнее.",
+            "Сейчас.",
+            "Пойдём с нами",
+            "Перед нами стена",
+            "Кстати, Юри.",
+            "Правда, тиса?",
+            "Аля уразве",
+            "Руки",
+            "Рюкзак",
+            "Трюк",
+            "Звук",
+            "Цунами",
+            "Динамик",
+            "Ананас",
+        ] {
+            assert!(
+                !matches_wake_verification(bad, "Аянами", "Аянами"),
+                "unexpected false match for Аянами: {bad:?}"
+            );
+            assert!(
+                !matches_wake_verification(bad, "Рюк", "Рюк"),
+                "unexpected false match for Рюк: {bad:?}"
+            );
+            assert!(
+                !matches_wake_verification(bad, "Джарвис", "Джарвис"),
+                "unexpected false match for Джарвис: {bad:?}"
+            );
+        }
+    }
 
     #[test]
     fn stops_and_alice() {

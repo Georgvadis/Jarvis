@@ -351,6 +351,7 @@ pub struct Settings {
     #[serde(default = "default_true")]
     pub voice_error_alice: bool,
     pub wake_profile: String,
+    #[serde(default = "default_true")]
     pub wake_check: bool,
     pub wake_sensitivity: i64,
     pub mic_boost_db: i64,
@@ -494,7 +495,7 @@ impl Default for Settings {
             wake_reply_enabled: true,
             voice_error_alice: false,
             wake_profile: String::new(),
-            wake_check: false,
+            wake_check: true,
             wake_sensitivity: 5,
             mic_boost_db: 0,
             mic_gain_db: 0,

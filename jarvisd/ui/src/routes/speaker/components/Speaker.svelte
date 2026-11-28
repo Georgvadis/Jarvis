@@ -734,11 +734,9 @@
         {@render toggle("Озвучивать ошибки Алисой", "voice_error_alice", settings.voice_error_alice !== false,
           (value) => saveToggle("voice_error_alice", value, "Алиса сообщит, если голосовой ИИ не ответит", "Голосовые уведомления об ошибках выключены"),
           "Если голосовой движок не ответил после всех автопереключений, Алиса коротко назовёт причину.")}
-        {#if !settings.wake_word}
-          {@render toggle("Проверять имя перед ответом", "wake_check", !!settings.wake_check,
-            (value) => saveToggle("wake_check", value, "Сначала проверяю имя, потом отвечаю", "Отклик сразу, как у Алисы"),
-            "Облачная проверка имени снижает ложные срабатывания.")}
-        {/if}
+        {@render toggle("Проверять имя перед ответом", "wake_check", settings.wake_check !== false,
+          (value) => saveToggle("wake_check", value, "Проверка имени перед ответом включена", "Проверка имени отключена"),
+          "Быстрая проверка слова через STT (~20 мс) отсекает ложные срабатывания от ТВ и шума.")}
       </div>
     </section>
 

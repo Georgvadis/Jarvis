@@ -7,9 +7,10 @@
 
 use crate::{Bin, dot, gemm2, gemm4, gemv};
 
-const CUSTOM_HEAD_FRACS: [f32; 10] = [0.80, 0.72, 0.64, 0.54, 0.44, 0.34, 0.24, 0.16, 0.10, 0.05];
+const CUSTOM_HEAD_FRACS: [f32; 10] = [0.80, 0.74, 0.68, 0.61, 0.54, 0.46, 0.38, 0.30, 0.22, 0.14];
 const WAKE_COOLDOWN_FRAMES: u32 = 14; // 1.12 с (было 1.68 с)
 const RESET_COOLDOWN_FRAMES: u32 = 6; // 0.48 с после закрытия диалога (было 0.96 с)
+const BORDERLINE_COOLDOWN_FRAMES: u32 = 22; // ~1.76 с между пограничными проверками
 
 fn logit(p: f32) -> f32 {
     let p = p.clamp(1e-5, 1.0 - 1e-5);
@@ -547,27 +548,34 @@ impl Oww {
             self.cooldown -= 1;
             return false;
         }
+        let s = (self.sensitivity)().clamp(1, 10) as usize;
+        let thr = effective_threshold(&self.thresholds, self.h, s);
         if self.pending > 0 {
             self.peak = self.peak.max(p);
             self.pending -= 1;
             if self.pending == 0 {
-                self.last_wake_prob = self.peak;
-                self.cooldown = WAKE_COOLDOWN_FRAMES;
-                self.borderline = None;
-                return true;
+                // Подтверждение по 2-му кадру (80 мс): отсекаем одиночные всплески от ТВ/щелчков,
+                // у которых вероятность мгновенно падает на следующем кадре.
+                let confirm_thr = (thr - 0.16).max(0.45);
+                let spike_override = (thr + 0.16).min(0.96);
+                if p >= confirm_thr || self.peak >= spike_override {
+                    self.last_wake_prob = self.peak;
+                    self.cooldown = WAKE_COOLDOWN_FRAMES;
+                    self.borderline = None;
+                    return true;
+                }
+                self.peak = 0.0;
             }
             return false;
         }
-        let s = (self.sensitivity)().clamp(1, 10) as usize;
-        let thr = effective_threshold(&self.thresholds, self.h, s);
         if p >= thr {
-            // ждём 1 кадр (80 мс) на хвост/пик слова вместо 240 мс
+            // ждём 1 кадр (80 мс) на подтверждение и пик слова
             self.pending = 1;
             self.peak = p;
             self.borderline = None;
-        } else if self.borderline_cooldown == 0 && p >= (thr - 0.14).max(0.32) {
+        } else if self.borderline_cooldown == 0 && p >= (thr - 0.12).max(0.45) {
             self.borderline = Some(p);
-            self.borderline_cooldown = 18; // ~1.44 с
+            self.borderline_cooldown = BORDERLINE_COOLDOWN_FRAMES;
         }
         false
     }
@@ -708,17 +716,23 @@ impl NamedHead {
             self.cooldown -= 1;
             return false;
         }
+        let thr = self.thresholds(sens);
         if self.pending > 0 {
             self.peak = self.peak.max(p);
             self.pending -= 1;
             if self.pending == 0 {
-                self.last_wake_prob = self.peak;
-                self.cooldown = WAKE_COOLDOWN_FRAMES;
-                return true;
+                let confirm_thr = (thr - 0.16).max(0.45);
+                let spike_override = (thr + 0.16).min(0.96);
+                if p >= confirm_thr || self.peak >= spike_override {
+                    self.last_wake_prob = self.peak;
+                    self.cooldown = WAKE_COOLDOWN_FRAMES;
+                    return true;
+                }
+                self.peak = 0.0;
             }
             return false;
         }
-        if p >= self.thresholds(sens) {
+        if p >= thr {
             self.pending = 1;
             self.peak = p;
         }
@@ -809,7 +823,7 @@ impl OwwMulti {
                 if best_hit.as_ref().is_none_or(|(_, prev)| wp > *prev) {
                     best_hit = Some((head.tag.clone(), wp));
                 }
-            } else if can_border && p < thr && p >= (thr - 0.14).max(0.32) {
+            } else if can_border && p < thr && p >= (thr - 0.12).max(0.45) {
                 if best_border.as_ref().is_none_or(|(_, prev)| p > *prev) {
                     best_border = Some((head.tag.clone(), p));
                 }
@@ -827,7 +841,7 @@ impl OwwMulti {
             {
                 let tag_opt = (!tag.is_empty()).then_some(tag);
                 self.borderline = Some((tag_opt, bp));
-                self.borderline_cooldown = 18;
+                self.borderline_cooldown = BORDERLINE_COOLDOWN_FRAMES;
             }
             false
         }
@@ -968,14 +982,29 @@ mod tests {
     }
 
     #[test]
+    fn detect_rejects_isolated_single_frame_spike() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let feat = std::fs::read(root.join("models/oww.bin")).unwrap();
+        let head = std::fs::read(root.join("models/wake_oww.bin")).unwrap();
+        let mut oww = Oww::load(&feat, &head, Box::new(|| 5)).unwrap();
+        let thr = oww.thresholds[4];
+        // Одиночный 80-мс всплеск, падающий на следующем кадре до шума, не должен будить колонку
+        assert!(!oww.detect(thr));
+        assert!(!oww.detect(0.05));
+        // А устойчивое слово на двух кадрах срабатывает
+        assert!(!oww.detect(thr));
+        assert!(oww.detect(thr));
+    }
+
+    #[test]
     fn custom_h2_threshold_recalibration_improves_sensitivity_above_noise_floor() {
         // Реальная таблица порогов модели «Аянами» (high_noise ≈ 0.553)
         let ayanami = [0.9093, 0.8942, 0.8770, 0.8574, 0.8354, 0.8106, 0.7831, 0.7528, 0.7198, 0.6842];
         assert!((effective_threshold(&ayanami, 2, 1) - 0.9093).abs() < 0.002);
         let t7 = effective_threshold(&ayanami, 2, 7);
-        assert!(t7 > 0.68 && t7 < 0.72, "unexpected ayanami sens=7 threshold: {t7}");
+        assert!(t7 > 0.76 && t7 <= 0.7831, "unexpected ayanami sens=7 threshold: {t7}");
         let t10 = effective_threshold(&ayanami, 2, 10);
-        assert!(t10 > 0.57 && t10 < 0.60, "must stay above noise floor 0.553: {t10}");
+        assert!(t10 > 0.62 && t10 < 0.67, "must stay safely above noise floor 0.553: {t10}");
         // Штатная модель h=96 не меняется
         assert_eq!(effective_threshold(&ayanami, 96, 7), 0.7831);
         // Уже перекалиброванная новая модель не сдвигается повторно

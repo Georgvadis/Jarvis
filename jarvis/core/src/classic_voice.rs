@@ -1908,8 +1908,9 @@ impl Capture {
     fn is_neural_onset(&self, pcm: &[i16], neural: f32) -> bool {
         if neural >= 0.55 {
             let (peak, avg, len) = Self::frame_metrics(pcm);
-            let soft_avg = (self.noise_avg * 1.5).max(26.0);
-            len > 0 && (f32::from(peak) > soft_avg * 2.2 || avg > soft_avg)
+            let soft_peak = (self.threshold as f32 * 0.65).clamp(130.0, 1600.0).max(self.noise_avg * 3.0);
+            let soft_avg = (self.noise_avg * 1.8).max((self.threshold as f32 * 0.16).clamp(32.0, 260.0));
+            len > 0 && (f32::from(peak) > soft_peak || avg > soft_avg)
         } else if neural >= 0.18 {
             self.is_loud(pcm)
         } else {
@@ -1921,8 +1922,10 @@ impl Capture {
 
     fn is_neural_continuing(&self, pcm: &[i16], neural: f32) -> bool {
         if neural >= 0.45 {
-            let (_, avg, len) = Self::frame_metrics(pcm);
-            len > 0 && avg > (self.noise_avg * 1.25).max(18.0)
+            let (peak, avg, len) = Self::frame_metrics(pcm);
+            let hold_peak = (self.threshold as f32 * 0.42).clamp(90.0, 1100.0).max(self.noise_avg * 2.2);
+            let hold_avg = (self.noise_avg * 1.35).max((self.threshold as f32 * 0.10).clamp(22.0, 160.0));
+            len > 0 && (f32::from(peak) > hold_peak || avg > hold_avg)
         } else if neural >= 0.15 {
             self.is_continuing(pcm)
         } else {

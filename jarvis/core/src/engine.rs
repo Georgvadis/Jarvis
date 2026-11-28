@@ -175,6 +175,29 @@ fn handoff_initial_audio(
     has_candidate_reply: bool,
     session: &Arc<dyn Session>,
 ) -> (bool, InitialAudioStats) {
+    handoff_initial_audio_with_delay(
+        st,
+        engine,
+        preroll,
+        opening_at,
+        Duration::ZERO,
+        mic_boost_db,
+        has_candidate_reply,
+        session,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handoff_initial_audio_with_delay(
+    st: &mut St,
+    engine: &str,
+    preroll: &[i16],
+    opening_at: Instant,
+    verify_delay: Duration,
+    mic_boost_db: i64,
+    has_candidate_reply: bool,
+    session: &Arc<dyn Session>,
+) -> (bool, InitialAudioStats) {
     let hold_samples = st.hold.len();
     if st.aborted {
         st.hold.clear();
@@ -201,10 +224,15 @@ fn handoff_initial_audio(
     let preroll_slice: &[i16] = if play_reply {
         &[]
     } else {
+        let classic_tail = if verify_delay.is_zero() {
+            RATE / 12
+        } else {
+            (((verify_delay.as_millis() as usize + 85).clamp(83, 280) * RATE) / 1000).max(RATE / 12)
+        };
         let before = match engine {
             "chatgpt" => preroll.len().saturating_sub(RATE / 4),
             "gemini" => preroll.len().saturating_sub(RATE * 4 / 5),
-            "classic" => preroll.len().saturating_sub(RATE / 12),
+            "classic" => preroll.len().saturating_sub(classic_tail),
             _ => 0,
         };
         &preroll[before..]
@@ -307,6 +335,7 @@ pub struct Engine {
     last_error_notice: Mutex<Option<(String, Instant)>>,
     error_speaking: AtomicBool,
     wake_verify_busy: Arc<AtomicBool>,
+    wake_primary_busy: Arc<AtomicBool>,
     initial_audio: Mutex<InitialAudioDiag>,
     pub mic_peak: std::sync::atomic::AtomicU16,
 }
@@ -628,6 +657,7 @@ impl Engine {
             wake_replies: Default::default(), wake_reply_sequence: AtomicU64::new(0), cmds: Default::default(),
             last_error_notice: Mutex::default(), error_speaking: AtomicBool::new(false),
             wake_verify_busy: Arc::new(AtomicBool::new(false)),
+            wake_primary_busy: Arc::new(AtomicBool::new(false)),
             initial_audio: Mutex::default(),
             mic_peak: std::sync::atomic::AtomicU16::new(0),
         })
@@ -779,7 +809,10 @@ impl Engine {
                             let wake_prob = det.wake_prob();
                             let hit_tag = det.wake_tag().map(str::to_owned);
                             let playing = e.player.playing();
-                            if !playing && !recent {
+                            let allow_mid_switch = !e.store.with(|s| s.wake_check)
+                                || !e.host.supports_stt("local-rvc-voice")
+                                || wake_prob >= 0.97;
+                            if !playing && !recent && allow_mid_switch {
                                 if let Some(pid) = hit_tag.as_deref()
                                     && !pid.is_empty()
                                 {
@@ -837,17 +870,21 @@ impl Engine {
                         let p = det.wake_prob();
                         let hit_tag = det.wake_tag().map(str::to_owned);
                         det.reset(); // хвост этого же слова не должен сработать ещё раз
-                        if let Some(pid) = hit_tag
-                            && !pid.is_empty()
-                        {
-                            let cur = e.store.with(|s| s.active.clone());
-                            if cur != pid
-                                && let Some((_, prof, _)) = e.switch_active_profile_silent(&pid)
+                        if e.store.with(|s| s.wake_check) && e.host.supports_stt("local-rvc-voice") {
+                            e.try_verify_primary_wake(hit_tag, p);
+                        } else {
+                            if let Some(pid) = hit_tag
+                                && !pid.is_empty()
                             {
-                                log::info!("слово активации: вызван персонаж «{}» (вероятность {:.2})", prof.name, p);
+                                let cur = e.store.with(|s| s.active.clone());
+                                if cur != pid
+                                    && let Some((_, prof, _)) = e.switch_active_profile_silent(&pid)
+                                {
+                                    log::info!("слово активации: вызван персонаж «{}» (вероятность {:.2})", prof.name, p);
+                                }
                             }
+                            e.trigger("слово", p);
                         }
-                        e.trigger("слово", p);
                     } else if ready
                         && enabled
                         && !muted_input
@@ -861,33 +898,7 @@ impl Engine {
         self.watch_alice();
     }
 
-    /// 2-я ступень верификации пограничных срабатываний wake-word через локальный GigaAM-v3 (~50 мс в LAN):
-    /// ловит тихий или дальний зов («Аянами», «Джарвис») без увеличения ложных срабатываний.
-    fn try_verify_borderline_wake(self: &Arc<Self>, border_tag: Option<String>, border_prob: f32) {
-        if !self.host.supports_stt("local-rvc-voice") {
-            return;
-        }
-        if self.wake_verify_busy.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        let pcm: Vec<i16> = {
-            let st = self.st.lock().unwrap();
-            if st.busy || st.live.is_some() {
-                self.wake_verify_busy.store(false, Ordering::SeqCst);
-                return;
-            }
-            let take = (RATE * 135 / 100).min(st.ring.len()); // последние 1.35 с
-            let skip = st.ring.len().saturating_sub(take);
-            st.ring.iter().skip(skip).copied().collect()
-        };
-        if pcm.len() < RATE / 2 || peak(&pcm) < 120.0 {
-            self.wake_verify_busy.store(false, Ordering::SeqCst);
-            return;
-        }
-        let mut raw = Vec::with_capacity(pcm.len() * 2);
-        for s in pcm {
-            raw.extend_from_slice(&s.to_le_bytes());
-        }
+    fn collect_wake_candidates(&self) -> (String, String, Vec<(String, String, String)>) {
         let listener_phrase = self.listener.phrase();
         let (lang, candidates) = self.store.with(|s| {
             let mut cands: Vec<(String, String, String)> = Vec::new();
@@ -903,6 +914,176 @@ impl Engine {
             }
             (s.language.clone(), cands)
         });
+        (lang, listener_phrase, candidates)
+    }
+
+    fn match_wake_transcript(
+        text: &str,
+        candidates: &[(String, String, String)],
+        listener_phrase: &str,
+        preferred_tag: Option<&str>,
+    ) -> (bool, Option<String>) {
+        let mut matched = false;
+        let mut matched_pid: Option<String> = None;
+        let mut preferred_matched = false;
+        for (pid, name, phrase) in candidates {
+            if crate::fastcmd::matches_wake_verification(text, phrase, name) {
+                matched = true;
+                if preferred_tag == Some(pid.as_str()) {
+                    preferred_matched = true;
+                    matched_pid = Some(pid.clone());
+                } else if !preferred_matched && matched_pid.is_none() {
+                    matched_pid = Some(pid.clone());
+                }
+            }
+        }
+        if !matched && crate::fastcmd::matches_wake_verification(text, listener_phrase, "") {
+            matched = true;
+        }
+        (matched, matched_pid)
+    }
+
+    /// Быстрая 2-я ступень проверки срабатывания wake-word через локальный GPU GigaAM-v3 (~20 мс в LAN):
+    /// отсекает ложные активации от телевизора, речи в комнате и резких шумов до включения кольца и отклика.
+    fn try_verify_primary_wake(self: &Arc<Self>, hit_tag: Option<String>, prob: f32) {
+        if self.wake_primary_busy.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let detected_at = Instant::now();
+        let pcm: Vec<i16> = {
+            let st = self.st.lock().unwrap();
+            if st.busy || st.live.is_some() {
+                self.wake_primary_busy.store(false, Ordering::SeqCst);
+                return;
+            }
+            let take = (RATE * 175 / 100).min(st.ring.len()); // последние 1.75 с (слово целиком)
+            let skip = st.ring.len().saturating_sub(take);
+            st.ring.iter().skip(skip).copied().collect()
+        };
+        let p_lvl = peak(&pcm);
+        if pcm.len() < RATE / 2 || p_lvl < 140.0 {
+            log::info!("wake-verify: отклонил тихий всплеск (oww={prob:.2}, peak={p_lvl:.0})");
+            self.wake_primary_busy.store(false, Ordering::SeqCst);
+            return;
+        }
+        let mut raw = Vec::with_capacity(pcm.len() * 2);
+        for s in pcm {
+            raw.extend_from_slice(&s.to_le_bytes());
+        }
+        let (lang, listener_phrase, candidates) = self.collect_wake_candidates();
+        let e = self.clone();
+        let flag = self.wake_primary_busy.clone();
+        self.rt.spawn(async move {
+            struct BusyGuard(Arc<AtomicBool>);
+            impl Drop for BusyGuard {
+                fn drop(&mut self) {
+                    self.0.store(false, Ordering::SeqCst);
+                }
+            }
+            let _guard = BusyGuard(flag);
+            let srv = crate::tools::local_voice_url(&e.host);
+            let lang_q = if lang.trim().is_empty() { "ru" } else { lang.trim() };
+            let url = format!("{srv}/stt/wake-check?model=gigaam-v3&lang={lang_q}");
+            let fail_open = |why: &str| {
+                if prob >= 0.88 && !e.talking() {
+                    if let Some(pid) = hit_tag.as_deref()
+                        && !pid.is_empty()
+                    {
+                        let cur = e.store.with(|s| s.active.clone());
+                        if cur != pid
+                            && let Some((_, prof, _)) = e.switch_active_profile_silent(pid)
+                        {
+                            log::info!("слово активации: вызван персонаж «{}» (вероятность {:.2})", prof.name, prob);
+                        }
+                    }
+                    log::info!("wake-verify: {why} — пропускаю уверенное срабатывание (oww={prob:.2})");
+                    e.trigger_verified("слово", prob, detected_at);
+                } else {
+                    log::info!("wake-verify: {why} — отклонил неуверенное срабатывание (oww={prob:.2})");
+                }
+            };
+            let resp = match crate::net::direct()
+                .post(&url)
+                .header("Content-Type", "application/octet-stream")
+                .body(raw)
+                .timeout(Duration::from_millis(380))
+                .send()
+                .await
+            {
+                Ok(r) if r.status().is_success() => r,
+                Ok(r) => {
+                    fail_open(&format!("HTTP {}", r.status()));
+                    return;
+                }
+                Err(_) => {
+                    fail_open("GigaAM-v3 недоступен");
+                    return;
+                }
+            };
+            let Ok(val) = resp.json::<serde_json::Value>().await else {
+                fail_open("некорректный JSON");
+                return;
+            };
+            let elapsed_ms = detected_at.elapsed().as_millis();
+            let text = val["text"].as_str().unwrap_or("").trim();
+            if text.is_empty() {
+                log::info!("wake-verify: отклонил не-речевое срабатывание (oww={prob:.2}, шум/тишина, {elapsed_ms} мс)");
+                return;
+            }
+            let (matched, matched_pid) =
+                Self::match_wake_transcript(text, &candidates, &listener_phrase, hit_tag.as_deref());
+            if !matched {
+                log::info!("wake-verify: отклонил ложное срабатывание (oww={prob:.2}, услышано «{text}», {elapsed_ms} мс)");
+                return;
+            }
+            if e.talking() {
+                return;
+            }
+            let target_pid = matched_pid.or(hit_tag);
+            if let Some(pid) = target_pid.as_deref()
+                && !pid.is_empty()
+            {
+                let cur = e.store.with(|s| s.active.clone());
+                if cur != pid
+                    && let Some((_, prof, _)) = e.switch_active_profile_silent(pid)
+                {
+                    log::info!("wake-verify: вызван персонаж «{}» («{text}», oww={prob:.2}, {elapsed_ms} мс)", prof.name);
+                }
+            }
+            log::info!("wake-verify: подтверждено «{text}» (oww={prob:.2}, {elapsed_ms} мс)");
+            e.trigger_verified("слово", prob.max(0.95), detected_at);
+        });
+    }
+
+    /// 2-я ступень верификации пограничных срабатываний wake-word через локальный GigaAM-v3 (~20 мс в LAN):
+    /// ловит тихий или дальний зов («Аянами», «Джарвис») без увеличения ложных срабатываний.
+    fn try_verify_borderline_wake(self: &Arc<Self>, border_tag: Option<String>, border_prob: f32) {
+        if !self.host.supports_stt("local-rvc-voice") || self.wake_primary_busy.load(Ordering::SeqCst) {
+            return;
+        }
+        if self.wake_verify_busy.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let detected_at = Instant::now();
+        let pcm: Vec<i16> = {
+            let st = self.st.lock().unwrap();
+            if st.busy || st.live.is_some() {
+                self.wake_verify_busy.store(false, Ordering::SeqCst);
+                return;
+            }
+            let take = (RATE * 175 / 100).min(st.ring.len()); // последние 1.75 с
+            let skip = st.ring.len().saturating_sub(take);
+            st.ring.iter().skip(skip).copied().collect()
+        };
+        if pcm.len() < RATE / 2 || peak(&pcm) < 180.0 {
+            self.wake_verify_busy.store(false, Ordering::SeqCst);
+            return;
+        }
+        let mut raw = Vec::with_capacity(pcm.len() * 2);
+        for s in pcm {
+            raw.extend_from_slice(&s.to_le_bytes());
+        }
+        let (lang, listener_phrase, candidates) = self.collect_wake_candidates();
         let e = self.clone();
         let flag = self.wake_verify_busy.clone();
         self.rt.spawn(async move {
@@ -920,7 +1101,7 @@ impl Engine {
                 .post(&url)
                 .header("Content-Type", "application/octet-stream")
                 .body(raw)
-                .timeout(Duration::from_millis(450))
+                .timeout(Duration::from_millis(380))
                 .send()
                 .await
             else {
@@ -936,35 +1117,12 @@ impl Engine {
             if text.is_empty() {
                 return;
             }
-            let norm = crate::fastcmd::norm_text(text);
-            let tokens: Vec<&str> = norm.split_whitespace().collect();
-            if tokens.is_empty() {
-                return;
-            }
-            let mut matched_pid: Option<String> = None;
-            let mut matched = false;
-            for (pid, name, phrase) in &candidates {
-                let name_n = crate::fastcmd::norm_text(name);
-                let phrase_n = crate::fastcmd::norm_text(phrase);
-                let hit_cand = (!phrase_n.is_empty() && norm.contains(&phrase_n))
-                    || (!name_n.is_empty() && norm.contains(&name_n))
-                    || tokens.iter().any(|tok| crate::fastcmd::is_clipped_wake_word(tok, phrase, name));
-                if hit_cand {
-                    matched = true;
-                    if border_tag.as_deref() == Some(pid.as_str()) || matched_pid.is_none() {
-                        matched_pid = Some(pid.clone());
-                    }
-                }
-            }
-            if !matched {
-                let lp = crate::fastcmd::norm_text(&listener_phrase);
-                matched = (!lp.is_empty() && norm.contains(&lp))
-                    || tokens.iter().any(|tok| crate::fastcmd::is_clipped_wake_word(tok, &listener_phrase, ""));
-            }
+            let (matched, matched_pid) =
+                Self::match_wake_transcript(text, &candidates, &listener_phrase, border_tag.as_deref());
             if !matched || e.talking() {
                 return;
             }
-            let target_pid = border_tag.or(matched_pid);
+            let target_pid = matched_pid.or(border_tag);
             if let Some(pid) = target_pid.as_deref()
                 && !pid.is_empty()
             {
@@ -976,7 +1134,7 @@ impl Engine {
                 }
             }
             log::info!("2-stage wake: GigaAM-v3 подтвердил «{text}» (oww={border_prob:.2})");
-            e.trigger("слово", border_prob.max(0.90));
+            e.trigger_verified("слово", border_prob.max(0.92), detected_at);
         });
     }
 
@@ -1117,6 +1275,14 @@ impl Engine {
 
     /// Начать разговор (по слову, по кнопке в настройках).
     pub fn trigger(self: &Arc<Self>, source: &str, prob: f32) {
+        self.trigger_inner(source, prob, Instant::now(), false);
+    }
+
+    fn trigger_verified(self: &Arc<Self>, source: &str, prob: f32, detected_at: Instant) {
+        self.trigger_inner(source, prob, detected_at, true);
+    }
+
+    fn trigger_inner(self: &Arc<Self>, source: &str, prob: f32, detected_at: Instant, verified: bool) {
         if source == "слово" && self.recording_word.load(Ordering::Acquire) { return; }
         let (clip, wake_at) = {
             let mut st = self.st.lock().unwrap();
@@ -1133,9 +1299,10 @@ impl Engine {
             st.holding = true;
             (st.ring.make_contiguous().to_vec(), now)
         };
+        let verify_delay = wake_at.saturating_duration_since(detected_at);
         let by_word = source == "слово";
-        // как у Алисы: услышал слово — сразу кольцо и разговор; проверка имени расшифровкой — по галочке
-        let sure = !by_word || prob >= 0.9 || !self.store.with(|s| s.wake_check);
+        // как у Алисы: услышал слово (или уже подтвердил через GigaAM-v3) — сразу кольцо и отклик
+        let sure = verified || !by_word || prob >= 0.9 || !self.store.with(|s| s.wake_check);
         if sure {
             self.leds.set(Mode::Listening);
         }
@@ -1179,7 +1346,7 @@ impl Engine {
                 }
                 let mut guard = ConverseGuard { engine: &e, completed: false };
                 let preroll = if by_word { clip.clone() } else { vec![] };
-                let failure = e.converse(by_word, sure, preroll, clip, wake_at);
+                let failure = e.converse(by_word, sure, preroll, clip, wake_at, verify_delay);
                 guard.completed = true;
                 let queued = {
                     let mut st = e.st.lock().unwrap();
@@ -1529,6 +1696,7 @@ impl Engine {
         preroll: Vec<i16>,
         clip: Vec<i16>,
         wake_at: Instant,
+        verify_delay: Duration,
     ) -> Option<crate::voice_error::VoiceFailure> {
         let s = self.store.get();
         let p = s.active_profile();
@@ -1598,16 +1766,21 @@ impl Engine {
             let reply = if by_word && sure && s.wake_reply_enabled { self.cached_wake_reply(&p) } else { None };
             if reply.is_some() {
                 // Network setup is already in progress while giving a joined phrase a head start.
-                std::thread::sleep(wake_reply::FOLLOW_ON_GAP);
+                // Вычитаем время 2-й ступени верификации (~20 мс), чтобы итоговая задержка отклика не росла.
+                let remaining_gap = wake_reply::FOLLOW_ON_GAP.saturating_sub(verify_delay);
+                if !remaining_gap.is_zero() {
+                    std::thread::sleep(remaining_gap);
+                }
             }
             let handoff_engine = if p.is_classic() { "classic" } else { p.engine.as_str() };
             let (play_reply, init_stats) = {
                 let mut st = self.st.lock().unwrap();
-                handoff_initial_audio(
+                handoff_initial_audio_with_delay(
                     &mut st,
                     handoff_engine,
                     &preroll,
                     opening_at,
+                    verify_delay,
                     s.mic_boost_db,
                     reply.is_some(),
                     &x,
