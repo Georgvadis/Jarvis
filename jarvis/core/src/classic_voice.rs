@@ -296,6 +296,9 @@ impl Classic {
             self.dialog.mute();
             self.dialog.annotate("стоп","");self.dialog.finish_turn("");self.dialog.request_close();self.close();return Ok(());
         }
+        if let Some(leds) = &context.tools.leds {
+            leds.set(crate::led::Mode::Thinking);
+        }
         if context.settings.thinking_sound {
             if let Some(tx) = self.out.lock().unwrap().clone() {
                 let _ = tx.try_send(thinking_chime_for(&context.settings.sound_theme));
@@ -677,7 +680,7 @@ impl Classic {
             } else if is_whisper {
                 "\n[Хозяин говорит шёпотом — ответь максимально коротко, тихо и спокойно.]"
             } else if context.settings.expressive_mode {
-                "\n[При уместности можешь начинать фразу тегом эмоции [happy], [sarcastic], [whisper], [excited], [sad] или вставить короткий эффект [sfx:chime], [sfx:bell], [sfx:sigh], [sfx:thunder], [sfx:magic], но не злоупотребляй.]"
+                "\n[При уместности можешь начинать фразу тегом эмоции [happy], [sarcastic], [curious], [wink], [whisper], [excited], [sad] или вставить короткий эффект [sfx:chime], [sfx:bell], [sfx:sigh], [sfx:thunder], [sfx:magic], но не злоупотребляй.]"
             } else {
                 ""
             };
@@ -885,6 +888,7 @@ impl Classic {
         self.send_pcm_samples_ctx(None, samples, generation).await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn stream_fish_tts_live(
         &self,
         context: &Context,
@@ -894,6 +898,7 @@ impl Classic {
         text: &str,
         generation: u64,
         led_color: Option<&'static str>,
+        face_emotion: crate::led::FaceEmotion,
         t_tts0: std::time::Instant,
         recorded_timing: &AtomicBool,
     ) -> Result<bool, String> {
@@ -972,8 +977,11 @@ impl Classic {
                 if !recorded_timing.swap(true, Ordering::SeqCst) {
                     self.dialog.set_timings(None, None, Some(t_tts0.elapsed().as_millis() as u64));
                 }
-                if let Some(c) = led_color && let Some(leds) = &context.tools.leds {
-                    leds.set_temp_color(crate::led::Mode::Speaking, c);
+                if let Some(leds) = &context.tools.leds {
+                    leds.set_emotion(face_emotion);
+                    if let Some(c) = led_color {
+                        leds.set_temp_color(crate::led::Mode::Speaking, c);
+                    }
                 }
                 self.send_pcm_samples_ctx(Some(context), &buf, generation).await?;
                 buf.clear();
@@ -989,8 +997,11 @@ impl Classic {
                 if !recorded_timing.swap(true, Ordering::SeqCst) {
                     self.dialog.set_timings(None, None, Some(t_tts0.elapsed().as_millis() as u64));
                 }
-                if let Some(c) = led_color && let Some(leds) = &context.tools.leds {
-                    leds.set_temp_color(crate::led::Mode::Speaking, c);
+                if let Some(leds) = &context.tools.leds {
+                    leds.set_emotion(face_emotion);
+                    if let Some(c) = led_color {
+                        leds.set_temp_color(crate::led::Mode::Speaking, c);
+                    }
                 }
             }
             self.send_pcm_samples_ctx(Some(context), &buf, generation).await?;
@@ -1001,6 +1012,7 @@ impl Classic {
         Ok(started_stream)
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn stream_local_qwen_live(
         &self,
         context: &Context,
@@ -1009,6 +1021,7 @@ impl Classic {
         text: &str,
         generation: u64,
         led_color: Option<&'static str>,
+        face_emotion: crate::led::FaceEmotion,
         t_tts0: std::time::Instant,
         recorded_timing: &AtomicBool,
     ) -> Result<bool, String> {
@@ -1082,8 +1095,11 @@ impl Classic {
                     if !recorded_timing.swap(true, Ordering::SeqCst) {
                         self.dialog.set_timings(None, None, Some(t_tts0.elapsed().as_millis() as u64));
                     }
-                    if let Some(c) = led_color && let Some(leds) = &context.tools.leds {
-                        leds.set_temp_color(crate::led::Mode::Speaking, c);
+                    if let Some(leds) = &context.tools.leds {
+                        leds.set_emotion(face_emotion);
+                        if let Some(c) = led_color {
+                            leds.set_temp_color(crate::led::Mode::Speaking, c);
+                        }
                     }
                 }
                 let out = resample_pcm(&buf, src_rate, 24000);
@@ -1097,8 +1113,11 @@ impl Classic {
                 if !recorded_timing.swap(true, Ordering::SeqCst) {
                     self.dialog.set_timings(None, None, Some(t_tts0.elapsed().as_millis() as u64));
                 }
-                if let Some(c) = led_color && let Some(leds) = &context.tools.leds {
-                    leds.set_temp_color(crate::led::Mode::Speaking, c);
+                if let Some(leds) = &context.tools.leds {
+                    leds.set_emotion(face_emotion);
+                    if let Some(c) = led_color {
+                        leds.set_temp_color(crate::led::Mode::Speaking, c);
+                    }
                 }
             }
             let out = resample_pcm(&buf, src_rate, 24000);
@@ -1107,6 +1126,7 @@ impl Classic {
         Ok(started_stream)
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn try_live_first_fish(
         &self,
         context: &Context,
@@ -1116,6 +1136,7 @@ impl Classic {
         mul: f32,
         generation: u64,
         led_color: Option<&'static str>,
+        face_emotion: crate::led::FaceEmotion,
         t_tts0: std::time::Instant,
         recorded_timing: &AtomicBool,
     ) -> Result<bool, String> {
@@ -1126,7 +1147,7 @@ impl Classic {
         if provider == "local-rvc-voice" {
             let voice = effective_tts_voice(&context.profile);
             return self
-                .stream_local_qwen_live(context, voice, emo_ref, sentence, generation, led_color, t_tts0, recorded_timing)
+                .stream_local_qwen_live(context, voice, emo_ref, sentence, generation, led_color, face_emotion, t_tts0, recorded_timing)
                 .await;
         }
         if emo_ref.is_some() || provider != "fish-audio-tts" {
@@ -1143,7 +1164,7 @@ impl Classic {
             }
         }
         match self
-            .stream_fish_tts_live(context, &api_key, &ref_id, &fish_model, sentence, generation, led_color, t_tts0, recorded_timing)
+            .stream_fish_tts_live(context, &api_key, &ref_id, &fish_model, sentence, generation, led_color, face_emotion, t_tts0, recorded_timing)
             .await
         {
             Ok(true) => Ok(true),
@@ -1151,7 +1172,7 @@ impl Classic {
             Err(first_err) => {
                 log::warn!("TTS stream «fish-audio-tts»: повтор после сбоя ({first_err})");
                 tokio::time::sleep(Duration::from_millis(350)).await;
-                self.stream_fish_tts_live(context, &api_key, &ref_id, &fish_model, sentence, generation, led_color, t_tts0, recorded_timing)
+                self.stream_fish_tts_live(context, &api_key, &ref_id, &fish_model, sentence, generation, led_color, face_emotion, t_tts0, recorded_timing)
                     .await
             }
         }
@@ -1180,7 +1201,11 @@ impl Classic {
                 crate::sfx::Segment::Scene(scene) => ops.push(StreamAudioOp::Scene(scene)),
                 crate::sfx::Segment::Sfx(name) => {
                     if let Some(pcm) = crate::sfx::generate_sfx(&name) {
-                        ops.push(StreamAudioOp::Pcm { samples: pcm, led_color: None });
+                        ops.push(StreamAudioOp::Pcm {
+                            samples: pcm,
+                            led_color: None,
+                            emotion: crate::led::FaceEmotion::Neutral,
+                        });
                     }
                 }
                 crate::sfx::Segment::Speech { text: seg_text, emotion, speaker } => {
@@ -1199,12 +1224,13 @@ impl Classic {
                         if self.closed.load(Ordering::SeqCst) || self.generation.load(Ordering::SeqCst) != generation {
                             return Ok(StreamChunkOutcome { ops: Vec::new(), streamed_any });
                         }
+                        let face_emotion = resolve_face_emotion(emo_ref, &s, whisper);
                         let speed = (context.profile.tts_speed * emo_speed * spk_speed).clamp(0.75, 1.35);
                         let mul = if whisper || emo_ref == Some("whisper") { 0.35_f32 } else { emo_gain };
                         if allow_live {
                             allow_live = false;
                             match self
-                                .try_live_first_fish(context, &s, emo_ref, speed, mul, generation, led_color, t_tts0, recorded_timing)
+                                .try_live_first_fish(context, &s, emo_ref, speed, mul, generation, led_color, face_emotion, t_tts0, recorded_timing)
                                 .await
                             {
                                 Ok(true) => {
@@ -1226,7 +1252,7 @@ impl Classic {
                                 *v = ((*v as f32) * mul).clamp(-32767.0, 32767.0) as i16;
                             }
                         }
-                        ops.push(StreamAudioOp::Pcm { samples, led_color });
+                        ops.push(StreamAudioOp::Pcm { samples, led_color, emotion: face_emotion });
                     }
                 }
             }
@@ -1261,9 +1287,12 @@ impl Classic {
                         }
                     }
                 }
-                StreamAudioOp::Pcm { samples, led_color } => {
-                    if let Some(c) = led_color && let Some(leds) = &context.tools.leds {
-                        leds.set_temp_color(crate::led::Mode::Speaking, c);
+                StreamAudioOp::Pcm { samples, led_color, emotion } => {
+                    if let Some(leds) = &context.tools.leds {
+                        leds.set_emotion(emotion);
+                        if let Some(c) = led_color {
+                            leds.set_temp_color(crate::led::Mode::Speaking, c);
+                        }
                     }
                     self.send_pcm_samples_ctx(Some(context), &samples, generation).await?;
                     played_pcm = true;
@@ -1340,6 +1369,8 @@ impl Classic {
         let mut rx = rx;
         let sent_any_text = Arc::new(AtomicBool::new(false));
         let sent_any_w = sent_any_text.clone();
+        let first_emotion: Arc<std::sync::Mutex<Option<crate::led::FaceEmotion>>> = Arc::new(std::sync::Mutex::new(None));
+        let first_emo_w = first_emotion.clone();
         let writer = tokio::spawn(async move {
             let mut buf = String::new();
             let mut full = String::new();
@@ -1357,6 +1388,9 @@ impl Classic {
                     }
                     let clean = clean_for_tts(&crate::sfx::strip_tags(&chunk));
                     if clean.chars().any(char::is_alphanumeric) {
+                        if !sent_first {
+                            *first_emo_w.lock().unwrap() = Some(crate::led::FaceEmotion::infer(&clean, whisper));
+                        }
                         let text_msg = if sent_first { format!(" {clean}") } else { clean };
                         if ws_tx.send(Message::Binary(crate::msgpack::encode_fish_text(&text_msg).into())).await.is_err() {
                             return;
@@ -1375,6 +1409,9 @@ impl Classic {
             }
             let rest = clean_for_tts(&crate::sfx::strip_tags(buf.trim()));
             if rest.chars().any(char::is_alphanumeric) {
+                if !sent_first {
+                    *first_emo_w.lock().unwrap() = Some(crate::led::FaceEmotion::infer(&rest, whisper));
+                }
                 let text_msg = if sent_first { format!(" {rest}") } else { rest };
                 let _ = ws_tx.send(Message::Binary(crate::msgpack::encode_fish_text(&text_msg).into())).await;
                 let _ = ws_tx.send(Message::Binary(crate::msgpack::encode_fish_flush().into())).await;
@@ -1415,6 +1452,10 @@ impl Classic {
                         }
                         let need = if started_audio { 1200 } else { PREBUFFER_SAMPLES };
                         if pcm_buf.len() >= need {
+                            if !started_audio && let Some(leds) = &context.tools.leds {
+                                let emo = first_emotion.lock().unwrap().unwrap_or(crate::led::FaceEmotion::Neutral);
+                                leds.set_emotion(emo);
+                            }
                             started_audio = true;
                             if !recorded_timing {
                                 recorded_timing = true;
@@ -1439,6 +1480,10 @@ impl Classic {
         }
         writer.abort();
         if !pcm_buf.is_empty() && !self.closed.load(Ordering::SeqCst) && self.generation.load(Ordering::SeqCst) == generation {
+            if !started_audio && let Some(leds) = &context.tools.leds {
+                let emo = first_emotion.lock().unwrap().unwrap_or(crate::led::FaceEmotion::Neutral);
+                leds.set_emotion(emo);
+            }
             started_audio = true;
             if !recorded_timing {
                 self.dialog.set_timings(None, None, Some(t_tts0.elapsed().as_millis() as u64));
@@ -1692,6 +1737,7 @@ impl Classic {
                     let mut start_idx = 0usize;
                     if !used_live_first {
                         used_live_first = true;
+                        let first_face = resolve_face_emotion(emo_ref, &sentences[0], whisper);
                         let mut prefetch_next: Option<tokio::task::JoinHandle<Result<Vec<i16>, String>>> = if sentences.len() > 1 {
                             let me = self.clone();
                             let ctx = context.clone();
@@ -1702,7 +1748,7 @@ impl Classic {
                             None
                         };
                         match self
-                            .try_live_first_fish(context, &sentences[0], emo_ref, speed, mul, generation, led_color, t_tts0, &recorded_timing)
+                            .try_live_first_fish(context, &sentences[0], emo_ref, speed, mul, generation, led_color, first_face, t_tts0, &recorded_timing)
                             .await
                         {
                             Ok(true) => {
@@ -1746,6 +1792,9 @@ impl Classic {
                                         let s_next = sentences[i + 1].clone();
                                         let em = emo_owned.clone();
                                         next_fut = Some(tokio::spawn(async move { me.synthesize_one(&ctx, &s_next, em.as_deref()).await }));
+                                    }
+                                    if let Some(leds) = &context.tools.leds {
+                                        leds.set_emotion(resolve_face_emotion(emo_ref, &sentences[i], whisper));
                                     }
                                     if let Err(e) = self.send_pcm_samples_ctx(Some(context), &samples, generation).await {
                                         if let Some(h) = next_fut.take() { h.abort(); }
@@ -1796,6 +1845,9 @@ impl Classic {
                             let s_next = sentences[i + 1].clone();
                             let em = emo_owned.clone();
                             next_fut = Some(tokio::spawn(async move { me.synthesize_one(&ctx, &s_next, em.as_deref()).await }));
+                        }
+                        if let Some(leds) = &context.tools.leds {
+                            leds.set_emotion(resolve_face_emotion(emo_ref, &sentences[i], whisper));
                         }
                         if let Err(e) = self.send_pcm_samples_ctx(Some(context), &samples, generation).await {
                             if let Some(h) = next_fut.take() { h.abort(); }
@@ -2868,7 +2920,20 @@ fn tts_cache_put(key: &str, samples: &[i16]) {
 
 enum StreamAudioOp {
     Scene(String),
-    Pcm { samples: Vec<i16>, led_color: Option<&'static str> },
+    Pcm {
+        samples: Vec<i16>,
+        led_color: Option<&'static str>,
+        emotion: crate::led::FaceEmotion,
+    },
+}
+
+fn resolve_face_emotion(emo_tag: Option<&str>, sentence: &str, whisper: bool) -> crate::led::FaceEmotion {
+    if whisper {
+        return crate::led::FaceEmotion::Whisper;
+    }
+    emo_tag
+        .and_then(crate::led::FaceEmotion::from_tag)
+        .unwrap_or_else(|| crate::led::FaceEmotion::infer(sentence, false))
 }
 
 struct StreamChunkOutcome {

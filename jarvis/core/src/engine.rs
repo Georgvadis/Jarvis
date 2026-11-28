@@ -1804,8 +1804,8 @@ impl Engine {
 
         // открыть разговор с моделью и отдать ему весь звук с момента слова
         let open = |sess: &mut Option<Arc<dyn Session>>, out: &mut Option<std::sync::mpsc::Receiver<Vec<i16>>>, ready_at: &mut Instant| -> Result<bool, Option<crate::voice_error::VoiceFailure>> {
-            if by_word {
-                self.leds.set(Mode::Thinking); // соединяюсь с моделью — бегущий огонёк
+            if by_word && !p.is_classic() {
+                self.leds.set(Mode::Thinking); // соединяюсь с облачной моделью — бегущий огонёк
             }
             let x = self.new_session(&s, &p);
             let reply = if by_word && sure && s.wake_reply_enabled { self.cached_wake_reply(&p) } else { None };
@@ -1912,6 +1912,8 @@ impl Engine {
         let x = sess.clone().unwrap();
         let out = out.unwrap();
         let mut tick = Instant::now();
+        let mut led_speaking = false;
+        let mut last_led_voice: Option<Instant> = None;
         loop {
             match out.recv_timeout(Duration::from_millis(20)) {
                 Err(RecvTimeoutError::Disconnected) => {
@@ -1982,7 +1984,24 @@ impl Engine {
                             if !speaking {
                                 self.st.lock().unwrap().playback_started_at = None;
                             }
-                            self.leds.set(if speaking { Mode::Speaking } else { Mode::Listening });
+                        }
+                        // Удерживаем режим Speaking ~420 мс на паузах между словами и фразами,
+                        // и не мигаем экраном от 160-мс thinking_chime, пока модель ещё думает.
+                        let is_thinking_chime = !led_speaking
+                            && self.leds.phase() == Mode::Thinking
+                            && pcm.len() == 3840
+                            && x.dialog().is_working();
+                        if is_loud && !is_thinking_chime {
+                            last_led_voice = Some(Instant::now());
+                            if !led_speaking {
+                                led_speaking = true;
+                                self.leds.set(Mode::Speaking);
+                            }
+                        } else if led_speaking
+                            && last_led_voice.is_none_or(|t| t.elapsed() >= Duration::from_millis(420))
+                        {
+                            led_speaking = false;
+                            self.leds.set(if x.dialog().is_working() { Mode::Thinking } else { Mode::Listening });
                         }
                     }
                 }
@@ -1995,6 +2014,8 @@ impl Engine {
                 st.playback_started_at = None;
                 drop(st);
                 speaking = false;
+                led_speaking = false;
+                last_led_voice = None;
                 self.leds.set(Mode::Listening);
             }
             if x.dialog().close_requested() {
@@ -2036,6 +2057,15 @@ impl Engine {
                 continue;
             }
             tick = Instant::now();
+            if led_speaking && last_led_voice.is_none_or(|t| t.elapsed() >= Duration::from_millis(420)) {
+                led_speaking = false;
+                self.leds.set(if x.dialog().is_working() { Mode::Thinking } else { Mode::Listening });
+            } else if !led_speaking {
+                let want = if x.dialog().is_working() { Mode::Thinking } else { Mode::Listening };
+                if self.leds.phase() != want {
+                    self.leds.set(want);
+                }
+            }
             // Аккуратно закрываем aplay после фактического доигрывания реплики (после EchoWindow),
             // чтобы не блокировать обработку перебивания во время речи и не держать aplay открытым в простое.
             let drain_wait = if p.is_classic() {
@@ -2054,6 +2084,8 @@ impl Engine {
                     x.dialog().muted() || self.st.lock().unwrap().aborted
                 });
                 speaking = false;
+                led_speaking = false;
+                last_led_voice = None;
                 self.st.lock().unwrap().playback_started_at = None;
                 self.leds.set(Mode::Listening);
             }

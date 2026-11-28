@@ -8,7 +8,9 @@ use crate::settings::LedSettings;
 use std::{
     collections::{BTreeMap, HashMap},
     f64::consts::PI,
+    fs::OpenOptions,
     io::Write,
+    os::unix::fs::FileExt,
     path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex,
@@ -37,6 +39,128 @@ impl Mode {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum FaceEmotion {
+    #[default]
+    Neutral,
+    Happy,
+    Excited,
+    Sarcastic,
+    Sad,
+    Angry,
+    Whisper,
+    Calm,
+    Curious,
+    Wink,
+}
+
+impl FaceEmotion {
+    /// Преобразует строковый тег эмоции в состояние лица переднего дисплея.
+    pub fn from_tag(tag: &str) -> Option<Self> {
+        match tag.trim().to_lowercase().as_str() {
+            "happy" | "laugh" | "joy" | "радостно" | "радость" | "весело" => Some(Self::Happy),
+            "excited" | "surprised" | "wow" | "восторг" | "азарт" | "бодро" => Some(Self::Excited),
+            "sarcastic" | "smirk" | "playful" | "ironic" | "сарказм" | "ирония" => Some(Self::Sarcastic),
+            "wink" => Some(Self::Wink),
+            "sad" | "sigh" | "sorry" | "грустно" | "грусть" | "печально" => Some(Self::Sad),
+            "angry" | "serious" | "strict" | "злость" | "сердито" | "строго" => Some(Self::Angry),
+            "whisper" | "whispers" | "sleepy" | "шёпот" | "шепот" | "тихо" => Some(Self::Whisper),
+            "calm" | "warm" | "soft" | "спокойно" => Some(Self::Calm),
+            "curious" | "question" => Some(Self::Curious),
+            "neutral" => Some(Self::Neutral),
+            _ => None,
+        }
+    }
+
+    /// Определяет уместную мимику по смыслу и пунктуации фразы, если явный тег эмоции не задан.
+    pub fn infer(text: &str, whisper: bool) -> Self {
+        if whisper {
+            return Self::Whisper;
+        }
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return Self::Neutral;
+        }
+        let low = trimmed.to_lowercase();
+        let has_bang = trimmed.ends_with('!');
+        if trimmed.contains("!!")
+            || trimmed.contains("?!")
+            || (has_bang
+                && ["вау", "ого", "ура", "круто", "супер", "невероят", "потрясающ", "обалд", "класс"]
+                    .iter()
+                    .any(|k| low.contains(k)))
+        {
+            return Self::Excited;
+        }
+        if ["ха-ха", "хе-хе", "ахах", "шутк", "смешн"].iter().any(|k| low.contains(k)) {
+            return Self::Happy;
+        }
+        if [
+            "к сожалению",
+            "увы",
+            "мне жаль",
+            "очень жаль",
+            "извини",
+            "прости",
+            "грустн",
+            "печальн",
+            "не удалось",
+            "не получилось",
+        ]
+        .iter()
+        .any(|k| low.contains(k))
+        {
+            return Self::Sad;
+        }
+        if [
+            "ну-ну",
+            "конечно-конечно",
+            "ага, сейчас",
+            "скучно",
+            "люди так интересн",
+            "яблок",
+            "хех",
+            "иронич",
+            "хитр",
+        ]
+        .iter()
+        .any(|k| low.contains(k))
+        {
+            return Self::Sarcastic;
+        }
+        if ["шёпотом", "спокойной ночи", "сладких снов", "баю-бай"]
+            .iter()
+            .any(|k| low.contains(k))
+        {
+            return Self::Whisper;
+        }
+        if trimmed.ends_with('?') {
+            return Self::Curious;
+        }
+        if has_bang
+            || [
+                "отлично",
+                "с удовольствием",
+                "рад ",
+                "рада ",
+                "доброе утро",
+                "привет",
+                "пожалуйста",
+                "готово",
+                "сделано",
+            ]
+            .iter()
+            .any(|k| low.contains(k))
+        {
+            return Self::Happy;
+        }
+        if trimmed.contains('…') || trimmed.contains("...") {
+            return Self::Calm;
+        }
+        Self::Neutral
+    }
+}
+
 struct Chan {
     path: PathBuf,
     color: String, // red | green | blue | white; у часов — имя сегмента
@@ -44,7 +168,47 @@ struct Chan {
     max: i64,
     group: usize,
     last: i64,
+    cur: f64,
+    clock_idle: i64,
+    file: Option<std::fs::File>,
     trig: String, // штатный триггер ядра (Лайт 2: led_ring_fb), пока кольцом управляет Джарвис — «none»
+}
+
+impl Chan {
+    fn open_sysfs(path: &Path) -> Option<std::fs::File> {
+        if path.starts_with("/sys/") {
+            OpenOptions::new().read(true).write(true).open(path).ok()
+        } else {
+            None
+        }
+    }
+
+    fn read_val(&self) -> i64 {
+        if let Some(ref f) = self.file {
+            let mut buf = [0u8; 24];
+            if let Ok(n) = f.read_at(&mut buf, 0)
+                && let Ok(s) = std::str::from_utf8(&buf[..n])
+                && let Ok(v) = s.trim().parse::<i64>()
+            {
+                return v;
+            }
+        }
+        read_int(&self.path)
+    }
+
+    fn write_val(&mut self, v: i64) {
+        let mut buf = [0u8; 24];
+        let mut cur = std::io::Cursor::new(&mut buf[..]);
+        if write!(cur, "{v}").is_ok() {
+            let len = cur.position() as usize;
+            if let Some(ref f) = self.file
+                && f.write_at(&buf[..len], 0).is_ok()
+            {
+                return;
+            }
+            let _ = std::fs::write(&self.path, &buf[..len]);
+        }
+    }
 }
 
 type Rgbw = [f64; 4];
@@ -87,15 +251,19 @@ fn color_idx(name: &str) -> usize {
 
 struct St {
     palette: Palette,
+    bright_pct: i64,
+    clock_k: f64,
+    emotion: FaceEmotion,
     off: bool,
     stopped: bool,
     chans: Vec<Chan>,
-    clock: Vec<Chan>, // сегменты LED-часов (Мини 3): у них своя анимация
+    clock: Vec<Chan>, // сегменты LED-часов (Лайт 2 / Мини 3): у них своя анимация
     saved: HashMap<PathBuf, i64>,
     mode: Mode,
     until: Option<Instant>,
     groups: usize,
     since: Instant,
+    wake_at: Instant,
     level: f64,
     target: f64,
     mouth: f64,
@@ -165,15 +333,6 @@ fn read_int(p: &Path) -> i64 {
     std::fs::read_to_string(p).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(-1)
 }
 
-fn write(p: &Path, v: i64) {
-    let mut buf = [0u8; 24];
-    let mut cur = std::io::Cursor::new(&mut buf[..]);
-    if write!(cur, "{v}").is_ok() {
-        let len = cur.position() as usize;
-        let _ = std::fs::write(p, &buf[..len]);
-    }
-}
-
 fn current_trigger(raw: &str) -> &str {
     raw.split_whitespace().find(|f| f.starts_with('[') && f.ends_with(']')).map(|f| f.trim_matches(['[', ']'])).unwrap_or("")
 }
@@ -224,14 +383,72 @@ impl St {
         }
     }
 
-    fn clock_shape_at(mode: Mode, mouth: f64, hear: f64, seg: &str, t: f64) -> f64 {
-        // Центральная точка «dm» между 1-й и 2-й цифрами — участвует в волне размышления
-        if seg == "dm" {
+    fn blink_closed(mode: Mode, t: f64) -> f64 {
+        // Органичный цикл моргания: обычное моргание и двойное моргание каждые 3 цикла.
+        let period = if mode == Mode::Speaking { 4.1 } else { 3.6 };
+        let cycle = (t / period).floor() as u64;
+        let phase = t % period;
+        let single_end = period - 0.14;
+        if phase > single_end {
+            let p = ((phase - single_end) / 0.14).clamp(0.0, 1.0);
+            (PI * p).sin()
+        } else if cycle % 3 == 2 && phase > 1.25 && phase < 1.38 {
+            let p = ((phase - 1.25) / 0.13).clamp(0.0, 1.0);
+            (PI * p).sin()
+        } else {
+            0.0
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn clock_shape_at(
+        mode: Mode,
+        emotion: FaceEmotion,
+        mouth: f64,
+        hear: f64,
+        seg: &str,
+        t: f64,
+        wake_elapsed: f64,
+    ) -> f64 {
+        let blink = Self::blink_closed(mode, t);
+        let blinking = blink > 0.45;
+        let wake_open = (wake_elapsed / 0.16).clamp(0.0, 1.0);
+
+        if seg == "dh" {
             return match mode {
-                Mode::Thinking => 0.22 + 0.72 * (0.5 + 0.5 * (2.0 * PI * t * 0.9 - PI * 0.35).sin()),
+                Mode::Speaking if emotion == FaceEmotion::Excited => {
+                    let open = (mouth * 1.75).clamp(0.0, 1.0);
+                    0.30 + 0.55 * open
+                }
                 _ => 0.0,
             };
         }
+        if seg == "dm" {
+            return match mode {
+                Mode::Listening => {
+                    let boost = (hear / 0.35).min(1.0);
+                    if boost > 0.18 { ((boost - 0.18) / 0.82) * 0.72 } else { 0.0 }
+                }
+                Mode::Thinking => {
+                    // Непрерывная волна по 3 элементам центра: g1 (0) -> dm (1) -> g2 (2)
+                    let wave_pos = 1.0 + (2.0 * PI * t * 0.95).sin();
+                    let d = (wave_pos - 1.0).abs();
+                    0.18 + 0.80 * (1.0 - (d * 0.85).min(1.0)).powi(2)
+                }
+                Mode::Speaking => {
+                    let open = (mouth * 1.75).clamp(0.0, 1.0);
+                    match emotion {
+                        FaceEmotion::Excited => 0.25 + 0.70 * open,
+                        FaceEmotion::Angry => 0.58 + 0.36 * open,
+                        FaceEmotion::Curious => 0.30 + 0.55 * open,
+                        FaceEmotion::Whisper => 0.18 + 0.45 * open,
+                        _ => ((open - 0.42) / 0.42).clamp(0.0, 1.0) * 0.65,
+                    }
+                }
+                Mode::Off => 0.0,
+            };
+        }
+
         let b = seg.as_bytes();
         // 4-разрядный 7-сегментный дисплей (Лайт 2 / Мини 3): живое лицо (глазки на 0 и 3, рот на 1 и 2).
         if b.len() != 2 || !(b'a'..=b'g').contains(&b[0]) || !(b'0'..=b'3').contains(&b[1]) {
@@ -242,69 +459,228 @@ impl St {
         let is_eye = pos == 0 || pos == 3;
         let is_mouth = pos == 1 || pos == 2;
 
-        // Естественное редкое моргание (раз в ~3.8 сек на 150 мс)
-        let blink_period = if mode == Mode::Speaking { 4.2 } else { 3.8 };
-        let phase = t % blink_period;
-        let blinking = phase > blink_period - 0.15;
+        let eye_val = |raw: f64| -> f64 {
+            if matches!(s, b'a' | b'b' | b'f' | b'c' | b'd' | b'e') {
+                raw * wake_open
+            } else {
+                raw
+            }
+        };
 
         match mode {
             Mode::Listening => {
-                // Открытые спокойные глазки (верхний квадрат a,b,f,g) с лёгким дыханием и морганием
                 if is_eye {
-                    let breath = 0.80 + 0.15 * (2.0 * PI * t * 0.45).sin();
+                    if emotion == FaceEmotion::Whisper {
+                        return if s == b'g' { 0.65 } else if s == b'd' { 0.16 * wake_open } else { 0.0 };
+                    }
+                    let breath = 0.80 + 0.16 * (2.0 * PI * t * 0.45).sin();
+                    // Едва заметный «взгляд в сторону» раз в ~7.5 с, пока пользователь молчит
+                    let glance_t = t % 7.5;
+                    let glance = if hear < 0.05 && glance_t > 5.8 && glance_t < 6.3 {
+                        if glance_t < 6.05 { -0.22 } else { 0.22 }
+                    } else {
+                        0.0
+                    };
                     if blinking {
-                        if s == b'g' { 0.85 } else { 0.0 }
+                        if s == b'g' { 0.86 } else { 0.0 }
                     } else if matches!(s, b'a' | b'b' | b'f' | b'g') {
-                        breath
+                        let shift = match s {
+                            b'b' if glance < 0.0 => glance,
+                            b'f' if glance > 0.0 => -glance,
+                            _ => 0.0,
+                        };
+                        eye_val((breath + shift).clamp(0.45, 0.98))
                     } else {
                         0.0
                     }
-                } else if is_mouth && s == b'd' {
-                    // Мягкая улыбка внизу, слегка подсвечивается в такт речи пользователя
+                } else if is_mouth {
                     let boost = (hear / 0.35).min(1.0);
-                    0.35 + 0.60 * boost
+                    match s {
+                        b'd' => 0.32 + 0.63 * boost,
+                        b'e' if pos == 1 && boost > 0.22 => ((boost - 0.22) / 0.78) * 0.55,
+                        b'c' if pos == 2 && boost > 0.22 => ((boost - 0.22) / 0.78) * 0.55,
+                        _ => 0.0,
+                    }
                 } else {
                     0.0
                 }
             }
             Mode::Thinking => {
-                // Спокойные глаза + плавно переливающиеся «точки размышления» (- -) в центре
                 if is_eye {
+                    // Взгляд слегка перекатывается между левым и правым глазом в такт волне
+                    let sway = 0.14 * (2.0 * PI * t * 0.95).sin();
+                    let eye_bright = if pos == 0 { 0.76 - sway } else { 0.76 + sway };
                     if blinking {
-                        if s == b'g' { 0.75 } else { 0.0 }
+                        if s == b'g' { 0.78 } else { 0.0 }
                     } else if matches!(s, b'a' | b'b' | b'f' | b'g') {
-                        0.78
+                        eye_val(eye_bright)
                     } else {
                         0.0
                     }
                 } else if is_mouth && s == b'g' {
-                    let shift = if pos == 1 { 0.0 } else { PI * 0.65 };
-                    0.22 + 0.72 * (0.5 + 0.5 * (2.0 * PI * t * 0.9 - shift).sin())
+                    let wave_pos = 1.0 + (2.0 * PI * t * 0.95).sin();
+                    let my_x = if pos == 1 { 0.0 } else { 2.0 };
+                    let d = (wave_pos - my_x).abs();
+                    0.16 + 0.80 * (1.0 - (d * 0.75).min(1.0)).powi(2)
                 } else {
                     0.0
                 }
             }
             Mode::Speaking => {
-                // Стабильные глаза без мерцания + плавный симметричный рот в центре (pos 1 и 2)
+                let open = (mouth * 1.75).clamp(0.0, 1.0);
                 if is_eye {
-                    if blinking {
-                        if s == b'g' { 0.85 } else { 0.0 }
-                    } else if matches!(s, b'a' | b'b' | b'f' | b'g') {
-                        0.88
-                    } else {
-                        0.0
+                    if blinking && !matches!(emotion, FaceEmotion::Happy | FaceEmotion::Whisper | FaceEmotion::Wink) {
+                        return if s == b'g' { 0.85 } else { 0.0 };
                     }
+                    let raw = match emotion {
+                        FaceEmotion::Happy => {
+                            // Весёлые дуги (^ ^): только верхняя арка a, b, f без нижней перекладины g
+                            if matches!(s, b'a' | b'b' | b'f') { 0.94 } else { 0.0 }
+                        }
+                        FaceEmotion::Excited => {
+                            // Широкие удивлённо-радостные глаза (O O)
+                            if matches!(s, b'a' | b'b' | b'c' | b'd' | b'e' | b'f') { 0.94 } else { 0.0 }
+                        }
+                        FaceEmotion::Sarcastic => {
+                            // Хитрый прищур (-  ▢): левый глаз прищурен, правый открыт
+                            if pos == 0 {
+                                match s {
+                                    b'g' => 0.90,
+                                    b'a' => 0.20,
+                                    _ => 0.0,
+                                }
+                            } else if matches!(s, b'a' | b'b' | b'f' | b'g') {
+                                0.92
+                            } else {
+                                0.0
+                            }
+                        }
+                        FaceEmotion::Wink => {
+                            // Игривое подмигивание (▢  -)
+                            if pos == 3 {
+                                if s == b'g' { 0.92 } else { 0.0 }
+                            } else if matches!(s, b'a' | b'b' | b'f' | b'g') {
+                                0.92
+                            } else {
+                                0.0
+                            }
+                        }
+                        FaceEmotion::Sad => {
+                            // Опущенные внешние уголки (|_  _|)
+                            if pos == 0 {
+                                match s {
+                                    b'f' | b'g' => 0.86,
+                                    b'e' => 0.28,
+                                    _ => 0.0,
+                                }
+                            } else {
+                                match s {
+                                    b'b' | b'g' => 0.86,
+                                    b'c' => 0.28,
+                                    _ => 0.0,
+                                }
+                            }
+                        }
+                        FaceEmotion::Angry => {
+                            // Сведённые строгие брови (_|  |_)
+                            if pos == 0 {
+                                if matches!(s, b'b' | b'g') { 0.95 } else { 0.0 }
+                            } else if matches!(s, b'f' | b'g') {
+                                0.95
+                            } else {
+                                0.0
+                            }
+                        }
+                        FaceEmotion::Curious => {
+                            // Любопытный приподнятый взгляд (▢  O)
+                            if pos == 0 {
+                                if matches!(s, b'a' | b'b' | b'f' | b'g') { 0.86 } else { 0.0 }
+                            } else if matches!(s, b'a' | b'b' | b'c' | b'd' | b'e' | b'f') {
+                                0.94
+                            } else {
+                                0.0
+                            }
+                        }
+                        FaceEmotion::Whisper => {
+                            // Прикрытые сонные веки (_  _)
+                            match s {
+                                b'g' => 0.68,
+                                b'd' => 0.18,
+                                _ => 0.0,
+                            }
+                        }
+                        FaceEmotion::Calm => {
+                            let breath = 0.74 + 0.10 * (2.0 * PI * t * 0.4).sin();
+                            if matches!(s, b'a' | b'b' | b'f' | b'g') { breath } else { 0.0 }
+                        }
+                        FaceEmotion::Neutral => {
+                            if matches!(s, b'a' | b'b' | b'f' | b'g') { 0.90 } else { 0.0 }
+                        }
+                    };
+                    eye_val(raw)
                 } else if is_mouth {
-                    let open = (mouth * 1.65).clamp(0.0, 1.0);
-                    match s {
-                        // Верхняя линия рта всегда видна
-                        b'g' => 0.55 + 0.40 * open,
-                        // Нижняя губа плавно появляется при открытии рта
-                        b'd' => ((open - 0.14) / 0.32).clamp(0.0, 1.0) * 0.92,
-                        // Внешние «щёчки» (e у левой цифры 1, c у правой цифры 2) образуют единый овал рта
-                        b'e' if pos == 1 => ((open - 0.30) / 0.38).clamp(0.0, 1.0) * 0.90,
-                        b'c' if pos == 2 => ((open - 0.30) / 0.38).clamp(0.0, 1.0) * 0.90,
-                        _ => 0.0,
+                    match emotion {
+                        FaceEmotion::Happy => match s {
+                            // Улыбка-чаша (\____/), приоткрывается вверх на слогах
+                            b'd' => 0.72 + 0.26 * open,
+                            b'e' if pos == 1 => 0.50 + 0.42 * open,
+                            b'c' if pos == 2 => 0.50 + 0.42 * open,
+                            b'g' => ((open - 0.18) / 0.40).clamp(0.0, 1.0) * 0.85,
+                            _ => 0.0,
+                        },
+                        FaceEmotion::Excited => match s {
+                            b'g' => 0.58 + 0.40 * open,
+                            b'd' => ((open - 0.08) / 0.28).clamp(0.0, 1.0) * 0.95,
+                            b'e' if pos == 1 => ((open - 0.16) / 0.30).clamp(0.0, 1.0) * 0.95,
+                            b'c' if pos == 2 => ((open - 0.16) / 0.30).clamp(0.0, 1.0) * 0.95,
+                            _ => 0.0,
+                        },
+                        FaceEmotion::Sarcastic | FaceEmotion::Wink => {
+                            // Ухмылка набок: левая нижняя дуга + приподнятый правый уголок
+                            if pos == 1 {
+                                match s {
+                                    b'd' => 0.62 + 0.32 * open,
+                                    b'g' => open * 0.65,
+                                    _ => 0.0,
+                                }
+                            } else {
+                                match s {
+                                    b'g' => 0.72 + 0.26 * open,
+                                    b'c' => 0.48 + 0.45 * open,
+                                    b'd' => ((open - 0.16) / 0.35).clamp(0.0, 1.0) * 0.85,
+                                    _ => 0.0,
+                                }
+                            }
+                        }
+                        FaceEmotion::Sad => match s {
+                            b'g' => 0.54 + 0.36 * open,
+                            b'e' if pos == 1 => ((open - 0.20) / 0.40).clamp(0.0, 1.0) * 0.72,
+                            b'c' if pos == 2 => ((open - 0.20) / 0.40).clamp(0.0, 1.0) * 0.72,
+                            b'd' => ((open - 0.45) / 0.40).clamp(0.0, 1.0) * 0.50,
+                            _ => 0.0,
+                        },
+                        FaceEmotion::Angry => match s {
+                            b'g' => 0.74 + 0.24 * open,
+                            b'd' => ((open - 0.26) / 0.35).clamp(0.0, 1.0) * 0.85,
+                            b'e' if pos == 1 => ((open - 0.34) / 0.35).clamp(0.0, 1.0) * 0.78,
+                            b'c' if pos == 2 => ((open - 0.34) / 0.35).clamp(0.0, 1.0) * 0.78,
+                            _ => 0.0,
+                        },
+                        FaceEmotion::Whisper => match s {
+                            b'd' => 0.26 + 0.46 * open,
+                            b'g' => ((open - 0.35) / 0.45).clamp(0.0, 1.0) * 0.45,
+                            _ => 0.0,
+                        },
+                        FaceEmotion::Neutral | FaceEmotion::Calm | FaceEmotion::Curious => match s {
+                            // Верхняя линия рта всегда видна
+                            b'g' => 0.54 + 0.42 * open,
+                            // Нижняя губа плавно появляется при открытии рта
+                            b'd' => ((open - 0.12) / 0.30).clamp(0.0, 1.0) * 0.92,
+                            // Внешние «щёчки» (e у левой цифры 1, c у правой цифры 2) образуют единый овал рта
+                            b'e' if pos == 1 => ((open - 0.28) / 0.36).clamp(0.0, 1.0) * 0.90,
+                            b'c' if pos == 2 => ((open - 0.28) / 0.36).clamp(0.0, 1.0) * 0.90,
+                            _ => 0.0,
+                        },
                     }
                 } else {
                     0.0
@@ -318,38 +694,63 @@ impl St {
         if self.mode == Mode::Off {
             return;
         }
-        self.level = self.level * 0.6 + self.target * 0.4;
-        self.target *= 0.5;
+        self.level = self.level * 0.58 + self.target * 0.42;
+        self.target *= 0.48;
         // Дополнительное сглаживание для рта на табло — убирает резкое мерцание
-        self.mouth = self.mouth * 0.78 + self.level * 0.22;
-        self.hear = self.hear * 0.75 + self.hear_t * 0.25;
-        self.hear_t *= 0.6;
+        self.mouth = self.mouth * 0.74 + self.level * 0.26;
+        self.hear = self.hear * 0.72 + self.hear_t * 0.28;
+        self.hear_t *= 0.58;
         let t = self.since.elapsed().as_secs_f64();
+        let wake_elapsed = self.wake_at.elapsed().as_secs_f64();
         let pal = self.palette.get(self.mode);
-        let (mode, level, mouth, hear, groups, lvl_elapsed) =
-            (self.mode, self.level, self.mouth, self.hear, self.groups, self.lvl_at.elapsed());
+        let (mode, emotion, level, mouth, hear, groups, lvl_elapsed) = (
+            self.mode,
+            self.emotion,
+            self.level,
+            self.mouth,
+            self.hear,
+            self.groups,
+            self.lvl_at.elapsed(),
+        );
         if !self.clock.is_empty() {
             self.frames += 1;
-            let k = (pal.iter().fold(0f64, |a, &v| a.max(v)) * 1.4).clamp(0.35, 1.0);
-            // Мгновенный детектор перезаписи от maind (смена минуты / датчика освещённости):
-            // пока мы рисуем лицо, двоеточие dh/dl держим в 0. Как только maind нарисовал время,
-            // dh/dl становится > 0 — перехватываем на этом же 40-мс кадре, не давая времени промелькнуть.
-            let maind_overwrote = self
+            // Стабильная яркость белого фронтального табло не зависит от смены оттенка верхнего RGB-кольца
+            let target_k = ((self.bright_pct.clamp(5, 100) as f64 / 100.0) * 1.35).clamp(0.28, 1.0)
+                * if emotion == FaceEmotion::Whisper { 0.75 } else { 1.0 };
+            if self.clock_k <= 0.01 {
+                self.clock_k = target_k;
+            } else {
+                self.clock_k += (target_k - self.clock_k) * 0.25;
+            }
+            let k = self.clock_k;
+
+            // Точный детектор перезаписи от maind (idle.scled / alice_*.scled / штатные часы) без слепых перезаписей:
+            // проверяем до 3 опорных сегментов за кадр (яркий глаз, dh и degree — вся анимация Алисы трогает degree).
+            let lit_overwrote = self
                 .clock
                 .iter()
-                .find(|c| c.color == "dh" || c.color == "dl")
-                .is_some_and(|c| read_int(&c.path) > 0);
-            let rewrite = maind_overwrote || self.frames % 10 == 0;
+                .find(|c| c.last > 10)
+                .is_some_and(|c| c.read_val() != c.last);
+            let sym_overwrote = self
+                .clock
+                .iter()
+                .filter(|c| c.last >= 0 && (c.color == "dh" || c.color == "degree"))
+                .any(|c| c.read_val() != c.last);
+            let maind_overwrote = lit_overwrote || sym_overwrote;
+
             for c in self.clock.iter_mut() {
-                if rewrite {
+                if maind_overwrote {
                     c.last = -1;
                 }
-                let s = Self::clock_shape_at(mode, mouth, hear, &c.color, t);
-                let v = (k * s * c.max as f64).round() as i64;
-                // Не спамим I2C на мелких 1–2-единичных колебаниях яркости
-                let changed = c.last < 0 || (v == 0) != (c.last == 0) || (v - c.last).abs() >= 3;
-                if changed {
-                    write(&c.path, v);
+                let s = Self::clock_shape_at(mode, emotion, mouth, hear, &c.color, t, wake_elapsed);
+                let alpha = if s > c.cur { 0.52 } else { 0.36 };
+                c.cur += (s - c.cur) * alpha;
+                if s == 0.0 && c.cur < 0.008 {
+                    c.cur = 0.0;
+                }
+                let v = (k * c.cur * c.max as f64).round() as i64;
+                if c.last < 0 || (v == 0) != (c.last == 0) || (v != c.last && ((v - c.last).abs() >= 2 || maind_overwrote)) {
+                    c.write_val(v);
                     c.last = v;
                 }
             }
@@ -358,7 +759,7 @@ impl St {
             let s = Self::shape_at(mode, groups, lvl_elapsed, level, c.group, t);
             let v = (pal[c.color_idx] * s * c.max as f64) as i64;
             if v != c.last {
-                write(&c.path, v);
+                c.write_val(v);
                 c.last = v;
             }
         }
@@ -382,14 +783,19 @@ impl Leds {
             if max <= 0 {
                 max = 255;
             }
+            let bp = e.join("brightness");
+            let file = Chan::open_sysfs(&bp);
             if let Some(i) = name.rfind("clock") {
                 clock.push(Chan {
-                    path: e.join("brightness"),
+                    path: bp,
                     color: name[i + 5..].into(),
                     color_idx: 3,
                     max,
                     group: 0,
                     last: -1,
+                    cur: 0.0,
+                    clock_idle: -1,
+                    file,
                     trig: String::new(),
                 });
                 continue;
@@ -398,20 +804,27 @@ impl Leds {
             let n = groups.len();
             let group = *groups.entry(key).or_insert(n);
             chans.push(Chan {
-                path: e.join("brightness"),
+                path: bp,
                 color: color.to_string(),
                 color_idx: color_idx(color),
                 max,
                 group,
                 last: -1,
+                cur: 0.0,
+                clock_idle: -1,
+                file,
                 trig: String::new(),
             });
         }
         let now = Instant::now();
+        let init = (source)();
         let inner = Arc::new(Inner {
             st: Mutex::new(St {
-                palette: default_palette(),
-                off: false,
+                palette: palette_of(&init),
+                bright_pct: init.brightness,
+                clock_k: 0.0,
+                emotion: FaceEmotion::Neutral,
+                off: !init.enabled,
                 stopped: false,
                 chans,
                 clock,
@@ -420,6 +833,7 @@ impl Leds {
                 until: None,
                 groups: groups.len(),
                 since: now,
+                wake_at: now,
                 level: 0.0,
                 target: 0.0,
                 mouth: 0.0,
@@ -459,7 +873,7 @@ impl Leds {
                             st = inner.st.lock().unwrap();
                             continue;
                         }
-                        let (guard, _) = inner.wake.wait_timeout(st, Duration::from_millis(40)).unwrap();
+                        let (guard, _) = inner.wake.wait_timeout(st, Duration::from_millis(30)).unwrap();
                         st = guard;
                     }
                 })
@@ -487,11 +901,23 @@ impl Leds {
         st.lvl_at = Instant::now();
     }
 
+    /// Задать текущую эмоцию лица на фронтальном дисплее (не сбрасывая фазу анимации).
+    pub fn set_emotion(&self, emotion: FaceEmotion) {
+        let mut st = self.inner.st.lock().unwrap();
+        if st.emotion != emotion {
+            st.emotion = emotion;
+            if st.mode != Mode::Off {
+                self.inner.wake.notify_one();
+            }
+        }
+    }
+
     /// Цвета и яркость из настроек.
     pub fn configure(&self, s: &LedSettings) {
         {
             let mut st = self.inner.st.lock().unwrap();
             st.palette = palette_of(s);
+            st.bright_pct = s.brightness;
             st.off = !s.enabled;
         }
         if !s.enabled {
@@ -504,6 +930,7 @@ impl Leds {
         let same = {
             let mut st = self.inner.st.lock().unwrap();
             st.palette.set(mode, color_rgbw(hex, bright));
+            st.bright_pct = bright;
             let same = st.mode == mode;
             if same {
                 st.frame();
@@ -534,8 +961,9 @@ impl Leds {
             return;
         }
         st.palette.set(mode, color_rgbw(hex, s.brightness));
+        st.bright_pct = s.brightness;
         if st.mode == mode {
-            st.frame();
+            self.inner.wake.notify_one();
         }
     }
 
@@ -654,23 +1082,10 @@ impl Leds {
             .name("own-clock".into())
             .stack_size(128 * 1024)
             .spawn(move || {
-                let mut last_key: Option<(i8, i8, i64)> = None;
-                let mut ticks: u32 = 0;
+                let mut idle_key: Option<(i8, i8, i64)> = None;
+                let mut drawn_key: Option<(i8, i8, i64)> = None;
                 loop {
                     let enabled = store.with(|s| s.own_clock);
-                    {
-                        let mut st = me.inner.st.lock().unwrap();
-                        if st.stopped {
-                            break;
-                        }
-                        st.own_clock_active = enabled;
-                        if !enabled || st.mode != Mode::Off || st.clock_override {
-                            last_key = None;
-                            drop(st);
-                            std::thread::sleep(Duration::from_millis(250));
-                            continue;
-                        }
-                    }
                     let now = store.now();
                     let h = now.hour();
                     let m = now.minute();
@@ -681,45 +1096,77 @@ impl Leds {
                         let lb = store.led_for().brightness;
                         (lb as f64 / 100.0 * 0.55).clamp(0.10, 0.65)
                     };
-                    ticks = ticks.wrapping_add(1);
                     let key = (h, m, (ratio * 100.0).round() as i64);
-                    // Каждые ~2 сек проверяем, не сбросил ли maind сегменты (например двоеточие dh или первую цифру).
-                    let drifted = ticks % 8 == 0 && {
-                        let st = me.inner.st.lock().unwrap();
-                        st.mode == Mode::Off
-                            && !st.clock_override
-                            && st.own_clock_active
-                            && st.clock.iter().any(|c| c.last >= 0 && read_int(&c.path) != c.last)
-                    };
-                    if last_key != Some(key) || drifted {
+
+                    let mut st = me.inner.st.lock().unwrap();
+                    if st.stopped {
+                        break;
+                    }
+                    st.own_clock_active = enabled;
+
+                    if enabled && (idle_key != Some(key) || st.clock.iter().any(|c| c.clock_idle < 0)) {
                         const DIGIT: [u8; 10] = [
                             0b0111111, 0b0000110, 0b1011011, 0b1001111, 0b1100110,
                             0b1101101, 0b1111101, 0b0000111, 0b1111111, 0b1101111,
                         ];
-                        let h = h.clamp(0, 23) as usize;
-                        let m = m.clamp(0, 59) as usize;
-                        let masks = [DIGIT[h / 10], DIGIT[h % 10], DIGIT[m / 10], DIGIT[m % 10]];
-                        let mut st = me.inner.st.lock().unwrap();
-                        if st.mode == Mode::Off && !st.clock_override && st.own_clock_active {
-                            for c in st.clock.iter_mut() {
-                                let b = c.color.as_bytes();
-                                let on = if b.len() == 2 && (b'a'..=b'g').contains(&b[0]) && (b'0'..=b'3').contains(&b[1]) {
-                                    let pos = (b[1] - b'0') as usize;
-                                    let bit = (b[0] - b'a') as usize;
-                                    (masks[pos] >> bit) & 1 == 1
-                                } else if c.color == "dh" || c.color == "dl" {
-                                    true
-                                } else {
-                                    false
-                                };
-                                let v = if on { ((c.max as f64 * ratio).round() as i64).max(1) } else { 0 };
-                                write(&c.path, v);
-                                c.last = v;
-                            }
-                            last_key = Some(key);
+                        let hu = h.clamp(0, 23) as usize;
+                        let mu = m.clamp(0, 59) as usize;
+                        let masks = [DIGIT[hu / 10], DIGIT[hu % 10], DIGIT[mu / 10], DIGIT[mu % 10]];
+                        for c in st.clock.iter_mut() {
+                            let b = c.color.as_bytes();
+                            let on = if b.len() == 2 && (b'a'..=b'g').contains(&b[0]) && (b'0'..=b'3').contains(&b[1]) {
+                                let pos = (b[1] - b'0') as usize;
+                                let bit = (b[0] - b'a') as usize;
+                                (masks[pos] >> bit) & 1 == 1
+                            } else if c.color == "dh" || c.color == "dl" {
+                                true
+                            } else {
+                                false
+                            };
+                            c.clock_idle = if on { ((c.max as f64 * ratio).round() as i64).max(1) } else { 0 };
                         }
+                        idle_key = Some(key);
                     }
-                    std::thread::sleep(Duration::from_millis(250));
+
+                    if !enabled || st.mode != Mode::Off || st.clock_override {
+                        drawn_key = None;
+                        drop(st);
+                        std::thread::sleep(Duration::from_millis(150));
+                        continue;
+                    }
+
+                    // Быстрая проверка на перезапись от maind без лишних I2C-записей на каждом тике
+                    let drifted = drawn_key == Some(key) && {
+                        let lit = st.clock.iter().find(|c| c.clock_idle > 0);
+                        let dh = st.clock.iter().find(|c| c.color == "dh");
+                        let deg = st.clock.iter().find(|c| c.color == "degree");
+                        [lit, dh, deg]
+                            .into_iter()
+                            .flatten()
+                            .any(|c| c.clock_idle >= 0 && c.read_val() != c.clock_idle)
+                    };
+
+                    if drawn_key != Some(key) || drifted {
+                        let full_sync = drawn_key != Some(key);
+                        for c in st.clock.iter_mut() {
+                            let v = c.clock_idle;
+                            if v < 0 {
+                                continue;
+                            }
+                            let need_write = if full_sync {
+                                c.last != v
+                            } else {
+                                c.read_val() != v
+                            };
+                            if need_write {
+                                c.write_val(v);
+                            }
+                            c.last = v;
+                        }
+                        drawn_key = Some(key);
+                    }
+                    drop(st);
+                    std::thread::sleep(Duration::from_millis(150));
                 }
             })
             .ok();
@@ -737,8 +1184,15 @@ impl Leds {
         let Some(m) = masks else {
             // Всегда снимаем clock_override (даже если сейчас Mode::Speaking/Listening), чтобы штатные часы не зависали.
             st.clock_override = false;
+            let restore_idle = st.mode == Mode::Off && st.own_clock_active;
             for c in st.clock.iter_mut() {
-                c.last = -1;
+                if restore_idle && c.clock_idle >= 0 {
+                    let v = c.clock_idle;
+                    c.write_val(v);
+                    c.last = v;
+                } else {
+                    c.last = -1;
+                }
             }
             return;
         };
@@ -761,7 +1215,7 @@ impl Leds {
                 false
             };
             let v = if on { ((c.max as f64 * ratio).round() as i64).max(1) } else { 0 };
-            write(&c.path, v);
+            c.write_val(v);
             c.last = v;
         }
     }
@@ -776,12 +1230,14 @@ impl Inner {
         if st.mode == Mode::Off && mode != Mode::Off && !force {
             let s = (self.source)();
             st.palette = palette_of(&s);
+            st.bright_pct = s.brightness;
             st.off = !s.enabled;
         }
         if mode == st.mode || !st.available() || (st.off && mode != Mode::Off && !force) {
             return;
         }
-        if st.mode == Mode::Off {
+        let was_off = st.mode == Mode::Off;
+        if was_off {
             let paths: Vec<PathBuf> = st.chans.iter().chain(st.clock.iter()).map(|c| c.path.clone()).collect();
             for p in paths {
                 let v = read_int(&p);
@@ -790,11 +1246,22 @@ impl Inner {
             st.hear = 0.0;
             st.hear_t = 0.0;
             st.mouth = 0.0;
+            st.emotion = FaceEmotion::Neutral;
+            st.clock_k = 0.0;
+            let now = Instant::now();
+            st.since = now;
+            st.wake_at = now;
+            for c in st.clock.iter_mut() {
+                c.cur = 0.0;
+                c.last = -1;
+            }
             st.take_triggers();
+        } else if st.mode == Mode::Speaking && mode == Mode::Listening {
+            st.emotion = FaceEmotion::Neutral;
         }
         st.mode = mode;
-        st.since = Instant::now();
         if mode == Mode::Off {
+            st.emotion = FaceEmotion::Neutral;
             let St { chans, clock, saved, own_clock_active, .. } = &mut *st;
             for c in chans.iter_mut() {
                 // Для каналов со штатным триггером ядра (ledfb-logo на Мини 3, led_ring_fb на Лайт 2)
@@ -805,20 +1272,30 @@ impl Inner {
                 } else {
                     saved.get(&c.path).copied().unwrap_or(0).max(0)
                 };
-                write(&c.path, val);
+                c.write_val(val);
                 c.last = -1;
+                c.cur = 0.0;
             }
             for c in clock.iter_mut() {
-                if !*own_clock_active
+                if *own_clock_active && c.clock_idle >= 0 {
+                    let v = c.clock_idle;
+                    c.write_val(v);
+                    c.last = v;
+                } else if !*own_clock_active
                     && let Some(&v) = saved.get(&c.path)
                     && v >= 0
                 {
-                    write(&c.path, v);
+                    c.write_val(v);
+                    c.last = -1;
+                } else {
+                    c.last = -1;
                 }
-                c.last = -1;
+                c.cur = 0.0;
             }
             st.restore_triggers();
-        } else {
+        } else if was_off {
+            // При первом выходе из покоя сразу рисуем первый кадр; при переключении активных режимов
+            // кадры плавно дорисовывает рабочий поток leds без сброса фазы `since`.
             st.frame();
         }
         st.until = match mode {
@@ -844,6 +1321,123 @@ mod tests {
     }
 
     #[test]
+    fn face_emotions_produce_distinct_geometries() {
+        let shape = |emo: FaceEmotion, seg: &str| {
+            St::clock_shape_at(Mode::Speaking, emo, 0.25, 0.0, seg, 1.0, 1.0)
+        };
+        // Happy: ^ ^ arch eyes (a, b, f > 0, g == 0)
+        assert!(shape(FaceEmotion::Happy, "a0") > 0.8 && shape(FaceEmotion::Happy, "b0") > 0.8 && shape(FaceEmotion::Happy, "g0") == 0.0);
+        // Excited: tall O O eyes (c0, d0, e0 active) + dh spark
+        assert!(shape(FaceEmotion::Excited, "c0") > 0.8 && shape(FaceEmotion::Excited, "e0") > 0.8 && shape(FaceEmotion::Excited, "dh") > 0.2);
+        // Sad: outer-drooping |_ _|
+        assert!(shape(FaceEmotion::Sad, "f0") > 0.7 && shape(FaceEmotion::Sad, "b0") == 0.0);
+        assert!(shape(FaceEmotion::Sad, "b3") > 0.7 && shape(FaceEmotion::Sad, "f3") == 0.0);
+        // Angry: inward-slanted _| |_
+        assert!(shape(FaceEmotion::Angry, "b0") > 0.7 && shape(FaceEmotion::Angry, "a0") == 0.0);
+        assert!(shape(FaceEmotion::Angry, "f3") > 0.7 && shape(FaceEmotion::Angry, "a3") == 0.0);
+        // Sarcastic: asymmetric squint left vs open right
+        assert!(shape(FaceEmotion::Sarcastic, "b0") == 0.0 && shape(FaceEmotion::Sarcastic, "b3") > 0.8);
+        // Curious: normal left vs tall right
+        assert!(shape(FaceEmotion::Curious, "c0") == 0.0 && shape(FaceEmotion::Curious, "c3") > 0.8);
+        // Whisper: low sleepy g eyelids without top arch
+        assert!(shape(FaceEmotion::Whisper, "g0") > 0.5 && shape(FaceEmotion::Whisper, "a0") == 0.0);
+        // Thinking: center wave lights dm
+        assert!(St::clock_shape_at(Mode::Thinking, FaceEmotion::Neutral, 0.0, 0.0, "dm", 0.25, 1.0) > 0.15);
+    }
+
+    #[test]
+    fn emotion_inference_from_russian_text() {
+        assert_eq!(FaceEmotion::infer("Вау, это невероятно!", false), FaceEmotion::Excited);
+        assert_eq!(FaceEmotion::infer("Как твои дела?", false), FaceEmotion::Curious);
+        assert_eq!(FaceEmotion::infer("Отлично, всё готово!", false), FaceEmotion::Happy);
+        assert_eq!(FaceEmotion::infer("К сожалению, не удалось подключиться.", false), FaceEmotion::Sad);
+        assert_eq!(FaceEmotion::infer("Ну-ну, конечно-конечно.", false), FaceEmotion::Sarcastic);
+        assert_eq!(FaceEmotion::infer("Спокойной ночи...", false), FaceEmotion::Whisper);
+        assert_eq!(FaceEmotion::infer("Обычный текст", true), FaceEmotion::Whisper);
+    }
+
+    #[test]
+    fn mode_transitions_preserve_animation_timeline_and_smooth_segments() {
+        let dir = std::env::temp_dir().join(format!("jarvis-led-smooth-{}", crate::settings::rand_hex(6)));
+        let clock_a0 = dir.join("plum_white_clockA0");
+        let clock_dh = dir.join("plum_white_clockDH");
+        std::fs::create_dir_all(&clock_a0).unwrap();
+        std::fs::create_dir_all(&clock_dh).unwrap();
+        std::fs::write(clock_a0.join("brightness"), "0").unwrap();
+        std::fs::write(clock_dh.join("brightness"), "100").unwrap();
+
+        let now = Instant::now();
+        let inner = Inner {
+            st: Mutex::new(St {
+                palette: default_palette(),
+                bright_pct: 55,
+                clock_k: 0.0,
+                emotion: FaceEmotion::Neutral,
+                off: false,
+                stopped: false,
+                chans: vec![],
+                clock: vec![
+                    Chan {
+                        path: clock_a0.join("brightness"),
+                        color: "a0".into(),
+                        color_idx: 3,
+                        max: 255,
+                        group: 0,
+                        last: -1,
+                        cur: 0.0,
+                        clock_idle: 77,
+                        file: None,
+                        trig: String::new(),
+                    },
+                    Chan {
+                        path: clock_dh.join("brightness"),
+                        color: "dh".into(),
+                        color_idx: 3,
+                        max: 255,
+                        group: 0,
+                        last: -1,
+                        cur: 0.0,
+                        clock_idle: 77,
+                        file: None,
+                        trig: String::new(),
+                    },
+                ],
+                saved: HashMap::new(),
+                mode: Mode::Off,
+                until: None,
+                groups: 0,
+                since: now,
+                wake_at: now,
+                level: 0.0,
+                target: 0.0,
+                mouth: 0.0,
+                hear: 0.0,
+                hear_t: 0.0,
+                frames: 0,
+                lvl_at: now,
+                phase: Mode::Off,
+                clock_override: false,
+                own_clock_active: true,
+            }),
+            wake: Condvar::new(),
+            source: Box::new(crate::settings::default_led),
+        };
+
+        inner.set_inner(Mode::Listening, false);
+        let since_listen = inner.st.lock().unwrap().since;
+        std::thread::sleep(Duration::from_millis(25));
+        inner.set_inner(Mode::Speaking, false);
+        let since_speak = inner.st.lock().unwrap().since;
+        assert_eq!(since_listen, since_speak);
+        inner.st.lock().unwrap().frame();
+        assert!(read_int(&clock_a0.join("brightness")) > 0);
+        inner.set_inner(Mode::Off, false);
+        assert_eq!(read_int(&clock_a0.join("brightness")), 77);
+        assert_eq!(read_int(&clock_dh.join("brightness")), 77);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn triggered_channels_clear_to_zero_before_restoring_trigger() {
         let dir = std::env::temp_dir().join(format!("jarvis-led-test-{}", crate::settings::rand_hex(6)));
         let trig_led = dir.join("bergamot_red_logo0");
@@ -859,6 +1453,9 @@ mod tests {
         let inner = Inner {
             st: Mutex::new(St {
                 palette: default_palette(),
+                bright_pct: 55,
+                clock_k: 0.0,
+                emotion: FaceEmotion::Neutral,
                 off: false,
                 stopped: false,
                 chans: vec![
@@ -869,6 +1466,9 @@ mod tests {
                         max: 255,
                         group: 0,
                         last: -1,
+                        cur: 0.0,
+                        clock_idle: -1,
+                        file: None,
                         trig: String::new(),
                     },
                     Chan {
@@ -878,6 +1478,9 @@ mod tests {
                         max: 255,
                         group: 1,
                         last: -1,
+                        cur: 0.0,
+                        clock_idle: -1,
+                        file: None,
                         trig: String::new(),
                     },
                 ],
@@ -887,6 +1490,7 @@ mod tests {
                 until: None,
                 groups: 2,
                 since: now,
+                wake_at: now,
                 level: 0.0,
                 target: 0.0,
                 mouth: 0.0,

@@ -453,6 +453,7 @@ impl Engine {
             return;
         }
         self.player.set_boost(sample.boost * 0.65);
+        self.leds.set_emotion(crate::led::FaceEmotion::Happy);
         self.leds.set(Mode::Listening);
         if self.player.write(&sample.pcm).is_ok() {
             // Прикрываем окно эха (90 мс хватит на прогрев VQE AEC), чтобы не откусить начало «Стоп» («С-» -> «Топ»).

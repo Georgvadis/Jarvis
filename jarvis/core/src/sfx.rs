@@ -17,12 +17,15 @@ pub enum Segment {
 pub fn normalize_emotion(raw: &str) -> Option<&'static str> {
     match raw.trim().to_lowercase().as_str() {
         "happy" | "joy" | "радостно" | "радость" | "весело" => Some("happy"),
-        "sarcastic" | "ironic" | "сарказм" | "ирония" => Some("sarcastic"),
+        "sarcastic" | "ironic" | "playful" | "сарказм" | "ирония" => Some("sarcastic"),
         "whisper" | "whispers" | "шёпот" | "шепот" | "тихо" => Some("whisper"),
         "excited" | "восторг" | "азарт" | "бодро" => Some("excited"),
+        "surprised" | "wow" | "удивлённо" => Some("surprised"),
         "sad" | "грустно" | "грусть" | "печально" => Some("sad"),
         "angry" | "злость" | "сердито" | "строго" => Some("angry"),
         "calm" | "спокойно" => Some("calm"),
+        "curious" | "любопытно" => Some("curious"),
+        "wink" | "подмигивание" => Some("wink"),
         _ => None,
     }
 }
@@ -31,7 +34,9 @@ pub fn emotion_led_color(emotion: &str) -> Option<&'static str> {
     match emotion {
         "happy" => Some("#22c55e"),
         "excited" => Some("#f59e0b"),
-        "sarcastic" => Some("#a855f7"),
+        "surprised" => Some("#f472b6"),
+        "sarcastic" | "wink" | "playful" => Some("#f59e0b"),
+        "curious" => Some("#38bdf8"),
         "whisper" => Some("#6366f1"),
         "sad" => Some("#3b82f6"),
         "angry" => Some("#ef4444"),
@@ -45,7 +50,8 @@ pub fn emotion_speed_gain(emotion: &str) -> (f64, f32) {
     match emotion {
         "whisper" => (1.0, 0.45),
         "excited" => (1.0, 1.06),
-        "happy" => (1.0, 1.03),
+        "surprised" => (1.0, 1.08),
+        "happy" | "curious" | "wink" | "playful" => (1.0, 1.03),
         "sarcastic" => (1.0, 1.0),
         "sad" => (1.0, 0.88),
         "angry" => (1.0, 1.08),
@@ -362,6 +368,12 @@ mod tests {
 
         let stripped = strip_tags(raw);
         assert_eq!(stripped, "Добро пожаловать!\nБармен: Опять ты, странник?");
+
+        let extra = parse_segments("[curious] Правда? [wink] Договорились! [surprised] Ого!");
+        assert!(matches!(extra[0], Segment::Speech { emotion: Some(ref e), .. } if e == "curious"));
+        assert!(matches!(extra[1], Segment::Speech { emotion: Some(ref e), .. } if e == "wink"));
+        assert!(matches!(extra[2], Segment::Speech { emotion: Some(ref e), .. } if e == "surprised"));
+        assert_eq!(strip_tags("[curious] Правда? [wink] Договорились!"), "Правда? Договорились!");
     }
 
     #[test]
