@@ -724,7 +724,7 @@ impl Classic {
             } else if is_whisper {
                 "\n[Хозяин говорит шёпотом — ответь максимально коротко, тихо и спокойно.]"
             } else if context.settings.expressive_mode {
-                "\n[Помни про своё LED-личико с глазками на переднем табло: ставь уместные теги [happy], [wink], [sarcastic], [curious], [excited], [surprised], [sad], [angry], [whisper], [calm] перед предложениями, чтобы менять мимику глаз и цвет кольца, либо редкие эффекты [sfx:chime], [sfx:bell], [sfx:sigh], [sfx:magic].]"
+                "\n[Помни про свои два сегментных LED-глаза на переднем табло и световое кольцо сверху (бровей, носа и рта на экране нет — эмоции передают только форма глаз и цвет кольца): ставь уместные теги [happy], [wink], [sarcastic], [curious], [excited], [surprised], [sad], [angry], [whisper], [calm] перед предложениями, а при показе эмоций ставь нужный тег перед каждой фразой.]"
             } else {
                 ""
             };
@@ -1275,17 +1275,19 @@ impl Classic {
     }
     /// Синтезирует один потоковый фрагмент (сцену/SFX/речь) в готовый список PCM-операций для конвейера,
     /// либо (если `live_first` == true) стримит самую первую фразу напрямую из Fish Audio в динамик.
+    #[allow(clippy::too_many_arguments)]
     async fn synth_stream_chunk_or_live(
         self: &Arc<Self>,
         context: &Arc<Context>,
         text: &str,
+        initial_emotion: Option<&str>,
         generation: u64,
         whisper: bool,
         live_first: bool,
         t_tts0: std::time::Instant,
         recorded_timing: &Arc<AtomicBool>,
     ) -> Result<StreamChunkOutcome, String> {
-        let segments = crate::sfx::parse_segments(text);
+        let (segments, _) = crate::sfx::parse_segments_with_default(text, initial_emotion);
         let mut ops = Vec::new();
         let mut streamed_any = false;
         let mut allow_live = live_first && segments.len() == 1;
@@ -1477,10 +1479,15 @@ impl Classic {
                     if !shown.is_empty() {
                         me.dialog.set_bot(&shown);
                     }
+                    let (chunk_segs, _) = crate::sfx::parse_segments_with_default(&chunk, None);
+                    let chunk_emo = chunk_segs.into_iter().find_map(|seg| match seg {
+                        crate::sfx::Segment::Speech { emotion, .. } => emotion,
+                        _ => None,
+                    });
                     let clean = clean_for_tts(&crate::sfx::strip_tags(&chunk));
                     if clean.chars().any(char::is_alphanumeric) {
                         if !sent_first {
-                            *first_emo_w.lock().unwrap() = Some(crate::led::FaceEmotion::infer(&clean, whisper));
+                            *first_emo_w.lock().unwrap() = Some(resolve_face_emotion(chunk_emo.as_deref(), &clean, whisper));
                         }
                         let text_msg = if sent_first { format!(" {clean}") } else { clean };
                         if ws_tx.send(Message::Binary(crate::msgpack::encode_fish_text(&text_msg).into())).await.is_err() {
@@ -1498,10 +1505,15 @@ impl Classic {
             if !shown.is_empty() {
                 me.dialog.set_bot(&shown);
             }
+            let (rest_segs, _) = crate::sfx::parse_segments_with_default(buf.trim(), None);
+            let rest_emo = rest_segs.into_iter().find_map(|seg| match seg {
+                crate::sfx::Segment::Speech { emotion, .. } => emotion,
+                _ => None,
+            });
             let rest = clean_for_tts(&crate::sfx::strip_tags(buf.trim()));
             if rest.chars().any(char::is_alphanumeric) {
                 if !sent_first {
-                    *first_emo_w.lock().unwrap() = Some(crate::led::FaceEmotion::infer(&rest, whisper));
+                    *first_emo_w.lock().unwrap() = Some(resolve_face_emotion(rest_emo.as_deref(), &rest, whisper));
                 }
                 let text_msg = if sent_first { format!(" {rest}") } else { rest };
                 let _ = ws_tx.send(Message::Binary(crate::msgpack::encode_fish_text(&text_msg).into())).await;
@@ -1627,6 +1639,7 @@ impl Classic {
         let mut spoken = 0usize;
         let mut queued_any = false;
         let mut live_attempted = false;
+        let mut carried_emotion: Option<String> = None;
         let recorded_timing = Arc::new(AtomicBool::new(false));
         let t_tts0 = std::time::Instant::now();
 
@@ -1645,11 +1658,14 @@ impl Classic {
                 let Some(chunk) = pending.pop_front() else { break };
                 let live_first = !live_attempted && in_flight.is_empty() && spoken == 0;
                 live_attempted = true;
+                let init_emo = carried_emotion.clone();
+                let (_, next_emo) = crate::sfx::parse_segments_with_default(&chunk, init_emo.as_deref());
+                carried_emotion = next_emo;
                 let me = self.clone();
                 let ctx = context.clone();
                 let rec = recorded_timing.clone();
                 in_flight.push_back(tokio::spawn(async move {
-                    me.synth_stream_chunk_or_live(&ctx, &chunk, generation, whisper, live_first, t_tts0, &rec).await
+                    me.synth_stream_chunk_or_live(&ctx, &chunk, init_emo.as_deref(), generation, whisper, live_first, t_tts0, &rec).await
                 }));
             }
             if rx_done && in_flight.is_empty() && pending.is_empty() {
@@ -3060,9 +3076,9 @@ fn is_pure_social_or_face_turn(command: &str) -> bool {
     const SOCIAL_OR_FACE: &[&str] = &[
         "привет", "здравствуй", "доброе утро", "добрый вечер", "добрый день", "как дела",
         "как ты", "что делаешь", "спасибо", "благодарю", "молодец", "умница", "улыбн",
-        "улыба", "подмиг", "нахмур", "покажи эмоц", "какие эмоц", "покажи удивлен",
-        "покажи груст", "покажи злост", "сострой рожиц", "сострой глазк",
-        "у тебя есть лицо", "кто ты",
+        "улыба", "подмиг", "хмур", "нахмур", "эмоци", "глазк", "бров", "удив", "злиш",
+        "покажи эмоц", "какие эмоц", "покажи удивлен", "покажи груст", "покажи злост",
+        "сострой рожиц", "сострой глазк", "у тебя есть лицо", "кто ты",
     ];
     SOCIAL_OR_FACE.iter().any(|k| low.contains(k))
 }
@@ -3317,6 +3333,8 @@ fn wav(pcm:&[i16])->Vec<u8>{
         assert!(is_pure_social_or_face_turn("Улыбнись, пожалуйста"));
         assert!(is_pure_social_or_face_turn("Покажи какие эмоции умеешь"));
         assert!(is_pure_social_or_face_turn("А ты вообще улыбаешься?"));
+        assert!(is_pure_social_or_face_turn("Как ты хмуришься?"));
+        assert!(is_pure_social_or_face_turn("Что-то я брови у тебя не вижу"));
         assert!(!is_pure_social_or_face_turn("Привет, включи музыку"));
         assert!(!is_pure_social_or_face_turn("Какая сейчас погода?"));
         assert!(!is_pure_social_or_face_turn("Поставь таймер на 5 минут"));

@@ -58,15 +58,15 @@ impl FaceEmotion {
     /// Преобразует строковый тег эмоции в состояние лица переднего дисплея.
     pub fn from_tag(tag: &str) -> Option<Self> {
         match tag.trim().to_lowercase().as_str() {
-            "happy" | "laugh" | "joy" | "радостно" | "радость" | "весело" => Some(Self::Happy),
-            "excited" | "surprised" | "wow" | "восторг" | "азарт" | "бодро" => Some(Self::Excited),
+            "happy" | "laugh" | "joy" | "smile" | "радостно" | "радость" | "весело" | "улыбка" => Some(Self::Happy),
+            "excited" | "surprised" | "wow" | "shocked" | "восторг" | "азарт" | "бодро" | "удивленно" | "удивлённо" | "удивление" => Some(Self::Excited),
             "sarcastic" | "smirk" | "playful" | "ironic" | "сарказм" | "ирония" => Some(Self::Sarcastic),
-            "wink" => Some(Self::Wink),
-            "sad" | "sigh" | "sorry" | "грустно" | "грусть" | "печально" => Some(Self::Sad),
-            "angry" | "serious" | "strict" | "злость" | "сердито" | "строго" => Some(Self::Angry),
+            "wink" | "winking" | "подмигивание" | "подмигивая" => Some(Self::Wink),
+            "sad" | "sigh" | "sorry" | "upset" | "грустно" | "грусть" | "печально" | "обиженно" => Some(Self::Sad),
+            "angry" | "serious" | "strict" | "frown" | "frowning" | "злость" | "сердито" | "строго" | "хмуро" | "нахмурившись" => Some(Self::Angry),
             "whisper" | "whispers" | "sleepy" | "шёпот" | "шепот" | "тихо" => Some(Self::Whisper),
             "calm" | "warm" | "soft" | "спокойно" => Some(Self::Calm),
-            "curious" | "question" => Some(Self::Curious),
+            "curious" | "question" | "thinking" | "любопытно" | "задумчиво" => Some(Self::Curious),
             "neutral" => Some(Self::Neutral),
             _ => None,
         }
@@ -81,10 +81,30 @@ impl FaceEmotion {
         if trimmed.is_empty() {
             return Self::Neutral;
         }
-        let low = trimmed.to_lowercase();
+        let low = trimmed.to_lowercase().replace('ё', "е");
         let has_bang = trimmed.ends_with('!');
+        if ["подмиг", "моргну одн"].iter().any(|k| low.contains(k)) {
+            return Self::Wink;
+        }
+        if [
+            "хмур",
+            "нахмур",
+            "сердит",
+            "сержус",
+            "злюс",
+            "разозл",
+            "грозн",
+            "суров",
+            "строгий взгляд",
+        ]
+        .iter()
+        .any(|k| low.contains(k))
+        {
+            return Self::Angry;
+        }
         if trimmed.contains("!!")
             || trimmed.contains("?!")
+            || ["удивл", "распахн", "широко открыт"].iter().any(|k| low.contains(k))
             || (has_bang
                 && ["вау", "ого", "ура", "круто", "супер", "невероят", "потрясающ", "обалд", "класс"]
                     .iter()
@@ -92,7 +112,19 @@ impl FaceEmotion {
         {
             return Self::Excited;
         }
-        if ["ха-ха", "хе-хе", "ахах", "шутк", "смешн"].iter().any(|k| low.contains(k)) {
+        if [
+            "улыбаюс",
+            "улыбнул",
+            "вот улыбк",
+            "ха-ха",
+            "хе-хе",
+            "ахах",
+            "шутк",
+            "смешн",
+        ]
+        .iter()
+        .any(|k| low.contains(k))
+        {
             return Self::Happy;
         }
         if [
@@ -103,7 +135,10 @@ impl FaceEmotion {
             "извини",
             "прости",
             "грустн",
+            "грущ",
             "печальн",
+            "расстро",
+            "обидел",
             "не удалось",
             "не получилось",
         ]
@@ -122,13 +157,17 @@ impl FaceEmotion {
             "хех",
             "иронич",
             "хитр",
+            "прищур",
+            "скептич",
+            "усмех",
+            "ехидн",
         ]
         .iter()
         .any(|k| low.contains(k))
         {
             return Self::Sarcastic;
         }
-        if ["шёпотом", "спокойной ночи", "сладких снов", "баю-бай"]
+        if ["шепотом", "спокойной ночи", "сладких снов", "баю-бай"]
             .iter()
             .any(|k| low.contains(k))
         {
@@ -475,50 +514,31 @@ impl St {
         let blinking = blink > 0.45;
         let wake_open = (wake_elapsed / 0.16).clamp(0.0, 1.0);
 
-        if seg == "dh" {
-            return match mode {
-                Mode::Speaking if emotion == FaceEmotion::Excited => {
-                    let open = (mouth * 1.75).clamp(0.0, 1.0);
-                    0.30 + 0.55 * open
-                }
-                _ => 0.0,
-            };
+        if seg == "dh" || seg == "dl" || seg == "degree" {
+            return 0.0;
         }
         if seg == "dm" {
             return match mode {
                 Mode::Listening => {
                     let boost = (hear / 0.35).min(1.0);
-                    if boost > 0.18 { ((boost - 0.18) / 0.82) * 0.72 } else { 0.0 }
+                    if boost > 0.22 { ((boost - 0.22) / 0.78) * 0.65 } else { 0.0 }
                 }
-                Mode::Thinking => {
-                    // Непрерывная волна по 3 элементам центра: g1 (0) -> dm (1) -> g2 (2)
-                    let wave_pos = 1.0 + (2.0 * PI * t * 0.95).sin();
-                    let d = (wave_pos - 1.0).abs();
-                    0.18 + 0.80 * (1.0 - (d * 0.85).min(1.0)).powi(2)
-                }
-                Mode::Speaking => {
-                    let open = (mouth * 1.75).clamp(0.0, 1.0);
-                    match emotion {
-                        FaceEmotion::Excited => 0.25 + 0.70 * open,
-                        FaceEmotion::Angry => 0.58 + 0.36 * open,
-                        FaceEmotion::Curious => 0.30 + 0.55 * open,
-                        FaceEmotion::Whisper => 0.18 + 0.45 * open,
-                        _ => ((open - 0.42) / 0.42).clamp(0.0, 1.0) * 0.65,
-                    }
-                }
-                Mode::Off => 0.0,
+                Mode::Thinking => 0.20 + 0.72 * (0.5 + 0.5 * (2.0 * PI * t * 1.15).sin()),
+                Mode::Speaking | Mode::Off => 0.0,
             };
         }
 
         let b = seg.as_bytes();
-        // 4-разрядный 7-сегментный дисплей (Лайт 2 / Мини 3): живое лицо (глазки на 0 и 3, рот на 1 и 2).
+        // 4-разрядный 7-сегментный дисплей (Лайт 2 / Мини 3): чистые два глаза на крайних позициях 0 и 3;
+        // средние разряды 1 и 2 остаются погашенными, чтобы не сливать силуэт глазок со случайными чёрточками.
         if b.len() != 2 || !(b'a'..=b'g').contains(&b[0]) || !(b'0'..=b'3').contains(&b[1]) {
             return 0.0;
         }
         let s = b[0];
         let pos = b[1] - b'0';
-        let is_eye = pos == 0 || pos == 3;
-        let is_mouth = pos == 1 || pos == 2;
+        if pos != 0 && pos != 3 {
+            return 0.0;
+        }
 
         let eye_val = |raw: f64| -> f64 {
             if matches!(s, b'a' | b'b' | b'f' | b'c' | b'd' | b'e') {
@@ -530,222 +550,142 @@ impl St {
 
         match mode {
             Mode::Listening => {
-                if is_eye {
-                    if emotion == FaceEmotion::Whisper {
-                        return if s == b'g' { 0.65 } else if s == b'd' { 0.16 * wake_open } else { 0.0 };
-                    }
-                    let breath = 0.80 + 0.16 * (2.0 * PI * t * 0.45).sin();
-                    // Едва заметный «взгляд в сторону» раз в ~7.5 с, пока пользователь молчит
-                    let glance_t = t % 7.5;
-                    let glance = if hear < 0.05 && glance_t > 5.8 && glance_t < 6.3 {
-                        if glance_t < 6.05 { -0.22 } else { 0.22 }
-                    } else {
-                        0.0
-                    };
-                    if blinking {
-                        if s == b'g' { 0.86 } else { 0.0 }
-                    } else if matches!(s, b'a' | b'b' | b'f' | b'g') {
-                        let shift = match s {
-                            b'b' if glance < 0.0 => glance,
-                            b'f' if glance > 0.0 => -glance,
-                            _ => 0.0,
-                        };
-                        eye_val((breath + shift).clamp(0.45, 0.98))
-                    } else {
-                        0.0
-                    }
-                } else if is_mouth {
-                    let boost = (hear / 0.35).min(1.0);
-                    match s {
-                        b'd' => 0.32 + 0.63 * boost,
-                        b'e' if pos == 1 && boost > 0.22 => ((boost - 0.22) / 0.78) * 0.55,
-                        b'c' if pos == 2 && boost > 0.22 => ((boost - 0.22) / 0.78) * 0.55,
+                if emotion == FaceEmotion::Whisper {
+                    return if s == b'g' { 0.65 } else { 0.0 };
+                }
+                let hear_lift = 0.12 * (hear / 0.35).min(1.0);
+                let breath = 0.78 + 0.14 * (2.0 * PI * t * 0.45).sin() + hear_lift;
+                // Едва заметный «взгляд в сторону» раз в ~7.5 с, пока пользователь молчит
+                let glance_t = t % 7.5;
+                let glance = if hear < 0.05 && glance_t > 5.8 && glance_t < 6.3 {
+                    if glance_t < 6.05 { -0.22 } else { 0.22 }
+                } else {
+                    0.0
+                };
+                if blinking {
+                    if s == b'g' { 0.86 } else { 0.0 }
+                } else if matches!(s, b'a' | b'b' | b'f' | b'g') {
+                    let shift = match s {
+                        b'b' if glance < 0.0 => glance,
+                        b'f' if glance > 0.0 => -glance,
                         _ => 0.0,
-                    }
+                    };
+                    eye_val((breath + shift).clamp(0.45, 0.98))
                 } else {
                     0.0
                 }
             }
             Mode::Thinking => {
-                if is_eye {
-                    // Взгляд слегка перекатывается между левым и правым глазом в такт волне
-                    let sway = 0.14 * (2.0 * PI * t * 0.95).sin();
-                    let eye_bright = if pos == 0 { 0.76 - sway } else { 0.76 + sway };
-                    if blinking {
-                        if s == b'g' { 0.78 } else { 0.0 }
-                    } else if matches!(s, b'a' | b'b' | b'f' | b'g') {
-                        eye_val(eye_bright)
-                    } else {
-                        0.0
-                    }
-                } else if is_mouth && s == b'g' {
-                    let wave_pos = 1.0 + (2.0 * PI * t * 0.95).sin();
-                    let my_x = if pos == 1 { 0.0 } else { 2.0 };
-                    let d = (wave_pos - my_x).abs();
-                    0.16 + 0.80 * (1.0 - (d * 0.75).min(1.0)).powi(2)
+                // Взгляд слегка перекатывается между левым и правым глазом в такт центральной точке
+                let sway = 0.14 * (2.0 * PI * t * 0.95).sin();
+                let eye_bright = if pos == 0 { 0.76 - sway } else { 0.76 + sway };
+                if blinking {
+                    if s == b'g' { 0.78 } else { 0.0 }
+                } else if matches!(s, b'a' | b'b' | b'f' | b'g') {
+                    eye_val(eye_bright)
                 } else {
                     0.0
                 }
             }
             Mode::Speaking => {
                 let open = (mouth * 1.75).clamp(0.0, 1.0);
-                if is_eye {
-                    if blinking && !matches!(emotion, FaceEmotion::Happy | FaceEmotion::Whisper | FaceEmotion::Wink) {
-                        return if s == b'g' { 0.85 } else { 0.0 };
+                let voice = 0.86 + 0.14 * open;
+                if blinking
+                    && !matches!(
+                        emotion,
+                        FaceEmotion::Happy
+                            | FaceEmotion::Angry
+                            | FaceEmotion::Sad
+                            | FaceEmotion::Sarcastic
+                            | FaceEmotion::Whisper
+                            | FaceEmotion::Wink
+                    )
+                {
+                    return if s == b'g' { 0.85 } else { 0.0 };
+                }
+                let raw = match emotion {
+                    FaceEmotion::Happy => {
+                        // Весёлые дуги (^ ^): только верхняя арка a, b, f без нижней перекладины g
+                        if matches!(s, b'a' | b'b' | b'f') { voice } else { 0.0 }
                     }
-                    let raw = match emotion {
-                        FaceEmotion::Happy => {
-                            // Весёлые дуги (^ ^): только верхняя арка a, b, f без нижней перекладины g
-                            if matches!(s, b'a' | b'b' | b'f') { 0.94 } else { 0.0 }
+                    FaceEmotion::Excited => {
+                        // Широкие удивлённо-радостные глаза (O O)
+                        if matches!(s, b'a' | b'b' | b'c' | b'd' | b'e' | b'f') { voice } else { 0.0 }
+                    }
+                    FaceEmotion::Sarcastic => {
+                        // Хитрый прищур (-  ▢): левый глаз прищурен, правый открыт
+                        if pos == 0 {
+                            if s == b'g' { 0.92 } else { 0.0 }
+                        } else if matches!(s, b'a' | b'b' | b'f' | b'g') {
+                            voice
+                        } else {
+                            0.0
                         }
-                        FaceEmotion::Excited => {
-                            // Широкие удивлённо-радостные глаза (O O)
-                            if matches!(s, b'a' | b'b' | b'c' | b'd' | b'e' | b'f') { 0.94 } else { 0.0 }
-                        }
-                        FaceEmotion::Sarcastic => {
-                            // Хитрый прищур (-  ▢): левый глаз прищурен, правый открыт
-                            if pos == 0 {
-                                match s {
-                                    b'g' => 0.90,
-                                    b'a' => 0.20,
-                                    _ => 0.0,
-                                }
-                            } else if matches!(s, b'a' | b'b' | b'f' | b'g') {
-                                0.92
-                            } else {
-                                0.0
-                            }
-                        }
-                        FaceEmotion::Wink => {
-                            // Игривое подмигивание (▢  -)
-                            if pos == 3 {
+                    }
+                    FaceEmotion::Wink => {
+                        // Анимированное подмигивание (▢  -) с коротким открытием правого глаза
+                        let wink_closed = (t % 2.2) < 1.85;
+                        if pos == 3 {
+                            if wink_closed {
                                 if s == b'g' { 0.92 } else { 0.0 }
                             } else if matches!(s, b'a' | b'b' | b'f' | b'g') {
-                                0.92
+                                voice
                             } else {
                                 0.0
                             }
+                        } else if matches!(s, b'a' | b'b' | b'f' | b'g') {
+                            voice
+                        } else {
+                            0.0
                         }
-                        FaceEmotion::Sad => {
-                            // Опущенные внешние уголки (|_  _|)
-                            if pos == 0 {
-                                match s {
-                                    b'f' | b'g' => 0.86,
-                                    b'e' => 0.28,
-                                    _ => 0.0,
-                                }
-                            } else {
-                                match s {
-                                    b'b' | b'g' => 0.86,
-                                    b'c' => 0.28,
-                                    _ => 0.0,
-                                }
-                            }
-                        }
-                        FaceEmotion::Angry => {
-                            // Сведённые строгие брови (_|  |_)
-                            if pos == 0 {
-                                if matches!(s, b'b' | b'g') { 0.95 } else { 0.0 }
-                            } else if matches!(s, b'f' | b'g') {
-                                0.95
-                            } else {
-                                0.0
-                            }
-                        }
-                        FaceEmotion::Curious => {
-                            // Любопытный приподнятый взгляд (▢  O)
-                            if pos == 0 {
-                                if matches!(s, b'a' | b'b' | b'f' | b'g') { 0.86 } else { 0.0 }
-                            } else if matches!(s, b'a' | b'b' | b'c' | b'd' | b'e' | b'f') {
-                                0.94
-                            } else {
-                                0.0
-                            }
-                        }
-                        FaceEmotion::Whisper => {
-                            // Прикрытые сонные веки (_  _)
-                            match s {
-                                b'g' => 0.68,
-                                b'd' => 0.18,
-                                _ => 0.0,
-                            }
-                        }
-                        FaceEmotion::Calm => {
-                            let breath = 0.74 + 0.10 * (2.0 * PI * t * 0.4).sin();
-                            if matches!(s, b'a' | b'b' | b'f' | b'g') { breath } else { 0.0 }
-                        }
-                        FaceEmotion::Neutral => {
-                            if matches!(s, b'a' | b'b' | b'f' | b'g') { 0.90 } else { 0.0 }
-                        }
-                    };
-                    eye_val(raw)
-                } else if is_mouth {
-                    match emotion {
-                        FaceEmotion::Happy => match s {
-                            // Улыбка-чаша (\____/), приоткрывается вверх на слогах
-                            b'd' => 0.72 + 0.26 * open,
-                            b'e' if pos == 1 => 0.50 + 0.42 * open,
-                            b'c' if pos == 2 => 0.50 + 0.42 * open,
-                            b'g' => ((open - 0.18) / 0.40).clamp(0.0, 1.0) * 0.85,
-                            _ => 0.0,
-                        },
-                        FaceEmotion::Excited => match s {
-                            b'g' => 0.58 + 0.40 * open,
-                            b'd' => ((open - 0.08) / 0.28).clamp(0.0, 1.0) * 0.95,
-                            b'e' if pos == 1 => ((open - 0.16) / 0.30).clamp(0.0, 1.0) * 0.95,
-                            b'c' if pos == 2 => ((open - 0.16) / 0.30).clamp(0.0, 1.0) * 0.95,
-                            _ => 0.0,
-                        },
-                        FaceEmotion::Sarcastic | FaceEmotion::Wink => {
-                            // Ухмылка набок: левая нижняя дуга + приподнятый правый уголок
-                            if pos == 1 {
-                                match s {
-                                    b'd' => 0.62 + 0.32 * open,
-                                    b'g' => open * 0.65,
-                                    _ => 0.0,
-                                }
-                            } else {
-                                match s {
-                                    b'g' => 0.72 + 0.26 * open,
-                                    b'c' => 0.48 + 0.45 * open,
-                                    b'd' => ((open - 0.16) / 0.35).clamp(0.0, 1.0) * 0.85,
-                                    _ => 0.0,
-                                }
-                            }
-                        }
-                        FaceEmotion::Sad => match s {
-                            b'g' => 0.54 + 0.36 * open,
-                            b'e' if pos == 1 => ((open - 0.20) / 0.40).clamp(0.0, 1.0) * 0.72,
-                            b'c' if pos == 2 => ((open - 0.20) / 0.40).clamp(0.0, 1.0) * 0.72,
-                            b'd' => ((open - 0.45) / 0.40).clamp(0.0, 1.0) * 0.50,
-                            _ => 0.0,
-                        },
-                        FaceEmotion::Angry => match s {
-                            b'g' => 0.74 + 0.24 * open,
-                            b'd' => ((open - 0.26) / 0.35).clamp(0.0, 1.0) * 0.85,
-                            b'e' if pos == 1 => ((open - 0.34) / 0.35).clamp(0.0, 1.0) * 0.78,
-                            b'c' if pos == 2 => ((open - 0.34) / 0.35).clamp(0.0, 1.0) * 0.78,
-                            _ => 0.0,
-                        },
-                        FaceEmotion::Whisper => match s {
-                            b'd' => 0.26 + 0.46 * open,
-                            b'g' => ((open - 0.35) / 0.45).clamp(0.0, 1.0) * 0.45,
-                            _ => 0.0,
-                        },
-                        FaceEmotion::Neutral | FaceEmotion::Calm | FaceEmotion::Curious => match s {
-                            // Верхняя линия рта всегда видна
-                            b'g' => 0.54 + 0.42 * open,
-                            // Нижняя губа плавно появляется при открытии рта
-                            b'd' => ((open - 0.12) / 0.30).clamp(0.0, 1.0) * 0.92,
-                            // Внешние «щёчки» (e у левой цифры 1, c у правой цифры 2) образуют единый овал рта
-                            b'e' if pos == 1 => ((open - 0.28) / 0.36).clamp(0.0, 1.0) * 0.90,
-                            b'c' if pos == 2 => ((open - 0.28) / 0.36).clamp(0.0, 1.0) * 0.90,
-                            _ => 0.0,
-                        },
                     }
-                } else {
-                    0.0
-                }
+                    FaceEmotion::Sad => {
+                        // Грустно опущенные внешние уголки (|_  _|)
+                        if pos == 0 {
+                            if matches!(s, b'f' | b'g') { 0.86 + 0.12 * open } else { 0.0 }
+                        } else if matches!(s, b'b' | b'g') {
+                            0.86 + 0.12 * open
+                        } else {
+                            0.0
+                        }
+                    }
+                    FaceEmotion::Angry => {
+                        // Нахмуренный сердитый взгляд (_|  |_) как в штатных эмоциях Лайт 2
+                        if pos == 0 {
+                            if matches!(s, b'b' | b'g') { 0.90 + 0.10 * open } else { 0.0 }
+                        } else if matches!(s, b'f' | b'g') {
+                            0.90 + 0.10 * open
+                        } else {
+                            0.0
+                        }
+                    }
+                    FaceEmotion::Curious => {
+                        // Любопытный асимметричный взгляд (▢  O)
+                        if pos == 0 {
+                            if matches!(s, b'a' | b'b' | b'f' | b'g') { 0.84 + 0.12 * open } else { 0.0 }
+                        } else if matches!(s, b'a' | b'b' | b'c' | b'd' | b'e' | b'f') {
+                            voice
+                        } else {
+                            0.0
+                        }
+                    }
+                    FaceEmotion::Whisper => {
+                        // Прикрытые сонные веки (-  -)
+                        if s == b'g' { 0.62 + 0.14 * open } else { 0.0 }
+                    }
+                    FaceEmotion::Calm => {
+                        let breath = 0.74 + 0.10 * (2.0 * PI * t * 0.4).sin() + 0.12 * open;
+                        if matches!(s, b'a' | b'b' | b'f' | b'g') {
+                            breath.clamp(0.45, 0.98)
+                        } else {
+                            0.0
+                        }
+                    }
+                    FaceEmotion::Neutral => {
+                        if matches!(s, b'a' | b'b' | b'f' | b'g') { 0.84 + 0.14 * open } else { 0.0 }
+                    }
+                };
+                eye_val(raw)
             }
             Mode::Off => 0.0,
         }
@@ -1442,23 +1382,38 @@ mod tests {
         let shape = |emo: FaceEmotion, seg: &str| {
             St::clock_shape_at(Mode::Speaking, emo, 0.25, 0.0, seg, 1.0, 1.0)
         };
+        // Middle digits (1 & 2), dm, and dh remain dark in Speaking so the 2 eyes keep high contrast
+        for emo in [
+            FaceEmotion::Happy,
+            FaceEmotion::Angry,
+            FaceEmotion::Sad,
+            FaceEmotion::Excited,
+            FaceEmotion::Wink,
+            FaceEmotion::Neutral,
+        ] {
+            for seg in ["g1", "d1", "g2", "d2", "dm", "dh"] {
+                assert_eq!(shape(emo, seg), 0.0, "{emo:?} lit {seg}");
+            }
+        }
         // Happy: ^ ^ arch eyes (a, b, f > 0, g == 0)
         assert!(shape(FaceEmotion::Happy, "a0") > 0.8 && shape(FaceEmotion::Happy, "b0") > 0.8 && shape(FaceEmotion::Happy, "g0") == 0.0);
-        // Excited: tall O O eyes (c0, d0, e0 active) + dh spark
-        assert!(shape(FaceEmotion::Excited, "c0") > 0.8 && shape(FaceEmotion::Excited, "e0") > 0.8 && shape(FaceEmotion::Excited, "dh") > 0.2);
+        // Excited: tall O O eyes (c0, d0, e0 active)
+        assert!(shape(FaceEmotion::Excited, "c0") > 0.8 && shape(FaceEmotion::Excited, "e0") > 0.8 && shape(FaceEmotion::Excited, "g0") == 0.0);
         // Sad: outer-drooping |_ _|
-        assert!(shape(FaceEmotion::Sad, "f0") > 0.7 && shape(FaceEmotion::Sad, "b0") == 0.0);
-        assert!(shape(FaceEmotion::Sad, "b3") > 0.7 && shape(FaceEmotion::Sad, "f3") == 0.0);
+        assert!(shape(FaceEmotion::Sad, "f0") > 0.7 && shape(FaceEmotion::Sad, "b0") == 0.0 && shape(FaceEmotion::Sad, "e0") == 0.0);
+        assert!(shape(FaceEmotion::Sad, "b3") > 0.7 && shape(FaceEmotion::Sad, "f3") == 0.0 && shape(FaceEmotion::Sad, "c3") == 0.0);
         // Angry: inward-slanted _| |_
         assert!(shape(FaceEmotion::Angry, "b0") > 0.7 && shape(FaceEmotion::Angry, "a0") == 0.0);
         assert!(shape(FaceEmotion::Angry, "f3") > 0.7 && shape(FaceEmotion::Angry, "a3") == 0.0);
         // Sarcastic: asymmetric squint left vs open right
-        assert!(shape(FaceEmotion::Sarcastic, "b0") == 0.0 && shape(FaceEmotion::Sarcastic, "b3") > 0.8);
+        assert!(shape(FaceEmotion::Sarcastic, "g0") > 0.8 && shape(FaceEmotion::Sarcastic, "a0") == 0.0 && shape(FaceEmotion::Sarcastic, "b3") > 0.8);
+        // Wink: open left vs closed right at t=1.0
+        assert!(shape(FaceEmotion::Wink, "a0") > 0.8 && shape(FaceEmotion::Wink, "g3") > 0.8 && shape(FaceEmotion::Wink, "a3") == 0.0);
         // Curious: normal left vs tall right
         assert!(shape(FaceEmotion::Curious, "c0") == 0.0 && shape(FaceEmotion::Curious, "c3") > 0.8);
-        // Whisper: low sleepy g eyelids without top arch
-        assert!(shape(FaceEmotion::Whisper, "g0") > 0.5 && shape(FaceEmotion::Whisper, "a0") == 0.0);
-        // Thinking: center wave lights dm
+        // Whisper: low sleepy g eyelids without top arch or d ghosting
+        assert!(shape(FaceEmotion::Whisper, "g0") > 0.5 && shape(FaceEmotion::Whisper, "a0") == 0.0 && shape(FaceEmotion::Whisper, "d0") == 0.0);
+        // Thinking: center pulse lights dm
         assert!(St::clock_shape_at(Mode::Thinking, FaceEmotion::Neutral, 0.0, 0.0, "dm", 0.25, 1.0) > 0.15);
     }
 
@@ -1467,6 +1422,10 @@ mod tests {
         assert_eq!(FaceEmotion::infer("Вау, это невероятно!", false), FaceEmotion::Excited);
         assert_eq!(FaceEmotion::infer("Как твои дела?", false), FaceEmotion::Curious);
         assert_eq!(FaceEmotion::infer("Отлично, всё готово!", false), FaceEmotion::Happy);
+        assert_eq!(FaceEmotion::infer("Улыбаюсь.", false), FaceEmotion::Happy);
+        assert_eq!(FaceEmotion::infer("Подмигиваю тебе!", false), FaceEmotion::Wink);
+        assert_eq!(FaceEmotion::infer("Вот так я хмурюсь.", false), FaceEmotion::Angry);
+        assert_eq!(FaceEmotion::infer("А сейчас нахмурилась?", false), FaceEmotion::Angry);
         assert_eq!(FaceEmotion::infer("К сожалению, не удалось подключиться.", false), FaceEmotion::Sad);
         assert_eq!(FaceEmotion::infer("Ну-ну, конечно-конечно.", false), FaceEmotion::Sarcastic);
         assert_eq!(FaceEmotion::infer("Спокойной ночи...", false), FaceEmotion::Whisper);

@@ -16,16 +16,16 @@ pub enum Segment {
 
 pub fn normalize_emotion(raw: &str) -> Option<&'static str> {
     match raw.trim().to_lowercase().as_str() {
-        "happy" | "joy" | "радостно" | "радость" | "весело" => Some("happy"),
+        "happy" | "joy" | "smile" | "laugh" | "радостно" | "радость" | "весело" | "улыбка" => Some("happy"),
         "sarcastic" | "ironic" | "playful" | "сарказм" | "ирония" => Some("sarcastic"),
-        "whisper" | "whispers" | "шёпот" | "шепот" | "тихо" => Some("whisper"),
+        "whisper" | "whispers" | "sleepy" | "шёпот" | "шепот" | "тихо" => Some("whisper"),
         "excited" | "восторг" | "азарт" | "бодро" => Some("excited"),
-        "surprised" | "wow" | "удивлённо" => Some("surprised"),
-        "sad" | "грустно" | "грусть" | "печально" => Some("sad"),
-        "angry" | "злость" | "сердито" | "строго" => Some("angry"),
-        "calm" | "спокойно" => Some("calm"),
-        "curious" | "любопытно" => Some("curious"),
-        "wink" | "подмигивание" => Some("wink"),
+        "surprised" | "wow" | "shocked" | "удивленно" | "удивлённо" | "удивление" => Some("surprised"),
+        "sad" | "sigh" | "sorry" | "upset" | "грустно" | "грусть" | "печально" | "обиженно" => Some("sad"),
+        "angry" | "serious" | "strict" | "frown" | "frowning" | "злость" | "сердито" | "строго" | "хмуро" | "нахмурившись" => Some("angry"),
+        "calm" | "warm" | "soft" | "спокойно" => Some("calm"),
+        "curious" | "question" | "thinking" | "любопытно" | "задумчиво" => Some("curious"),
+        "wink" | "winking" | "подмигивание" | "подмигивая" => Some("wink"),
         _ => None,
     }
 }
@@ -67,10 +67,11 @@ pub fn speaker_style(name: &str) -> (f64, &'static str) {
     (1.0, COLORS[hash % COLORS.len()])
 }
 
-/// Разобрать текст ответа на последовательность SFX, смены сцен и реплик с эмоциями/спикерами.
-pub fn parse_segments(input: &str) -> Vec<Segment> {
+/// Разобрать текст ответа на последовательность SFX, смены сцен и реплик с эмоциями/спикерами,
+/// сохраняя переносимую эмоцию между потоковыми фрагментами одной реплики.
+pub fn parse_segments_with_default(input: &str, initial_emotion: Option<&str>) -> (Vec<Segment>, Option<String>) {
     let mut out = Vec::new();
-    let mut cur_emotion: Option<String> = None;
+    let mut cur_emotion: Option<String> = initial_emotion.and_then(normalize_emotion).map(str::to_string);
 
     for raw_line in input.lines() {
         let mut line = raw_line.trim();
@@ -143,7 +144,12 @@ pub fn parse_segments(input: &str) -> Vec<Segment> {
         }
         flush_speech(&mut buf, &mut out, &cur_emotion, &line_speaker);
     }
-    out
+    (out, cur_emotion)
+}
+
+/// Разобрать текст ответа на последовательность SFX, смены сцен и реплик с эмоциями/спикерами.
+pub fn parse_segments(input: &str) -> Vec<Segment> {
+    parse_segments_with_default(input, None).0
 }
 
 /// Убрать служебные теги `[happy]`, `[sfx:...]`, `[scene:...]` для чистого текста в чате и Telegram.
@@ -374,6 +380,16 @@ mod tests {
         assert!(matches!(extra[1], Segment::Speech { emotion: Some(ref e), .. } if e == "wink"));
         assert!(matches!(extra[2], Segment::Speech { emotion: Some(ref e), .. } if e == "surprised"));
         assert_eq!(strip_tags("[curious] Правда? [wink] Договорились!"), "Правда? Договорились!");
+
+        let (s1, emo1) = parse_segments_with_default("[angry] Вот так.", None);
+        assert!(matches!(s1[0], Segment::Speech { emotion: Some(ref e), .. } if e == "angry"));
+        assert_eq!(emo1.as_deref(), Some("angry"));
+        let (s2, emo2) = parse_segments_with_default("Ну как теперь?", emo1.as_deref());
+        assert!(matches!(s2[0], Segment::Speech { emotion: Some(ref e), .. } if e == "angry"));
+        assert_eq!(emo2.as_deref(), Some("angry"));
+        let (s3, emo3) = parse_segments_with_default("[happy] А вот улыбка!", emo2.as_deref());
+        assert!(matches!(s3[0], Segment::Speech { emotion: Some(ref e), .. } if e == "happy"));
+        assert_eq!(emo3.as_deref(), Some("happy"));
     }
 
     #[test]
