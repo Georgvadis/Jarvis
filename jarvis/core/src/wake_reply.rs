@@ -24,7 +24,7 @@ pub(super) const PHRASES: &[&str] = &[
     "Да, слушаю.",
     "Хм?",
 ];
-pub(super) const FOLLOW_ON_GAP: Duration = Duration::from_millis(260);
+pub(super) const FOLLOW_ON_GAP: Duration = Duration::from_millis(170);
 const MAX_REPLY: Duration = Duration::from_millis(1800);
 const CACHE_BUDGET: u64 = 2 << 20;
 const WARM_PRIORITY_PHRASES: &[&str] = &["Да?", "Слушаю.", "Я тут.", "Говори.", "На связи.", "М?"];
@@ -455,16 +455,17 @@ impl Engine {
         self.player.set_boost(sample.boost * 0.65);
         self.leds.set(Mode::Listening);
         if self.player.write(&sample.pcm).is_ok() {
-            // Прикрываем окно эха (включая 100 мс прогрев aplay), чтобы собственный отклик
-            // «Да?» / «Слушаю.» не попадал в Classic VAD и не путал распознавание команды.
+            // Прикрываем окно эха (90 мс хватит на прогрев VQE AEC), чтобы не откусить начало «Стоп» («С-» -> «Топ»).
             self.st.lock().unwrap().echo.played_with_tail(
                 Instant::now(),
                 &sample.pcm,
                 sample.rate,
-                Duration::from_millis(260),
+                Duration::from_millis(90),
             );
             log::info!("Отклик на активацию из кеша ({engine}) за {:.2} с", opening_at.elapsed().as_secs_f64());
-            self.player.finish(MAX_REPLY + Duration::from_millis(300));
+            self.player.finish_cancelable(MAX_REPLY + Duration::from_millis(300), || {
+                self.st.lock().unwrap().aborted
+            });
         } else {
             self.player.stop(true);
         }

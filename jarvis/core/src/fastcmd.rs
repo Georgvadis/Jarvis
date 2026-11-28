@@ -258,6 +258,9 @@ fn matches_profile_name(word: &str, name: &str) -> bool {
     if nlen >= 4 && wlen.abs_diff(nlen) <= 1 && edit_distance(word, name) <= 1 {
         return true;
     }
+    if nlen >= 5 && wlen.abs_diff(nlen) <= 1 && wake_starts_compat(word, name) && acoustic_distance(word, name) <= 10 {
+        return true;
+    }
     false
 }
 
@@ -670,6 +673,13 @@ fn matches_single_wake_target(norm_transcript: &str, tokens: &[&str], target: &s
                     return true;
                 }
             }
+            // Протетическая согласная на стыке со «стоп»/предлогом в коротком зове («Тайнами.» ← «Аянами»).
+            if tokens.len() <= 3 && wlen == tlen + 1 && t.chars().next().is_some_and(is_ru_vowel) {
+                let tail: String = w.chars().skip(1).collect();
+                if wake_starts_compat(&tail, t) && acoustic_distance(&tail, t) <= 8 {
+                    return true;
+                }
+            }
         }
     }
     false
@@ -721,6 +731,7 @@ mod tests {
             "Оянами",
             "А я нами",
             "ну ладно аянами",
+            "Тайнами.",
         ] {
             assert!(
                 matches_wake_verification(ok, "Аянами", "Аянами"),
@@ -914,6 +925,10 @@ mod tests {
         assert_eq!(
             addressed_profile("Аянаме включи музыку", &profiles),
             Some(("p1".into(), "включи музыку".into()))
+        );
+        assert_eq!(
+            addressed_profile("Айнами, какая погода?", &profiles),
+            Some(("p1".into(), "какая погода?".into()))
         );
         assert_eq!(addressed_profile("какая сегодня погода", &profiles), None);
     }

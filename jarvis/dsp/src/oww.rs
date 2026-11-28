@@ -9,8 +9,8 @@ use crate::{Bin, dot, gemm2, gemm4, gemv};
 
 const CUSTOM_HEAD_FRACS: [f32; 10] = [0.80, 0.74, 0.68, 0.61, 0.54, 0.46, 0.38, 0.30, 0.22, 0.14];
 const WAKE_COOLDOWN_FRAMES: u32 = 14; // 1.12 с (было 1.68 с)
-const RESET_COOLDOWN_FRAMES: u32 = 6; // 0.48 с после закрытия диалога (было 0.96 с)
-const BORDERLINE_COOLDOWN_FRAMES: u32 = 14; // ~1.12 с между пограничными проверками
+const RESET_COOLDOWN_FRAMES: u32 = 4; // 0.32 с после закрытия диалога (было 0.48 с)
+const BORDERLINE_COOLDOWN_FRAMES: u32 = 10; // ~0.80 с между пограничными проверками
 
 fn logit(p: f32) -> f32 {
     let p = p.clamp(1e-5, 1.0 - 1e-5);

@@ -39,6 +39,15 @@ impl CmdSpotter {
         path.exists().then(|| CmdSpotter { path, on_hit, st: Arc::default(), active: Arc::new(AtomicBool::new(false)) })
     }
 
+    /// Предварительно прогреть процесс `spotcmd` до начала разговора.
+    pub fn warm(&self) {
+        let mut st = self.st.lock().unwrap();
+        st.last_on = Some(Instant::now());
+        if st.child.is_none() && st.broken.is_none_or(|t| t.elapsed() > Duration::from_secs(60)) {
+            self.start(&mut st);
+        }
+    }
+
     /// Кадр микрофона, пока Джарвис занят. Запускает распознаватель, если он ещё не работает.
     pub fn feed(&self, pcm: &[i16]) {
         let mut st = self.st.lock().unwrap();
@@ -53,13 +62,13 @@ impl CmdSpotter {
         }
     }
 
-    /// Джарвис свободен: через 15 с распознаватель выключается (закрытый вход — он завершится сам).
+    /// Джарвис свободен: через 90 с распознаватель выключается (закрытый вход — он завершится сам).
     pub fn idle(&self) {
         if !self.active.load(Ordering::Relaxed) {
             return;
         }
         let mut st = self.st.lock().unwrap();
-        if st.child.is_some() && st.last_on.is_some_and(|t| t.elapsed() > Duration::from_secs(15)) {
+        if st.child.is_some() && st.last_on.is_some_and(|t| t.elapsed() > Duration::from_secs(90)) {
             st.child = None;
             st.feed = None;
             self.active.store(false, Ordering::Release);
@@ -80,7 +89,7 @@ impl CmdSpotter {
             st.broken = Some(Instant::now());
             return;
         };
-        let (tx, rx) = sync_channel::<Vec<i16>>(64);
+        let (tx, rx) = sync_channel::<Vec<i16>>(192);
         let pid = child.id();
         st.child = Some(pid);
         st.feed = Some(tx);

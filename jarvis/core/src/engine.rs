@@ -943,6 +943,23 @@ impl Engine {
         (matched, matched_pid)
     }
 
+    fn snapshot_wake_check_pcm(st: &St) -> Option<(Vec<i16>, f64)> {
+        if st.busy || st.live.is_some() || st.ring.len() < RATE / 4 {
+            return None;
+        }
+        let take = (RATE * 165 / 100).min(st.ring.len()); // до 1.65 с (слово целиком без хвостов старого диалога)
+        let skip = st.ring.len().saturating_sub(take);
+        let slice_len = st.ring.len() - skip;
+        let min_len = RATE * 3 / 5; // 600 мс — добиваем тишиной слева, если буфер очищен после «стоп»
+        let mut pcm = Vec::with_capacity(slice_len.max(min_len));
+        if slice_len < min_len {
+            pcm.resize(min_len - slice_len, 0);
+        }
+        pcm.extend(st.ring.iter().skip(skip).copied());
+        let p_lvl = peak(&pcm);
+        Some((pcm, p_lvl))
+    }
+
     /// Быстрая 2-я ступень проверки срабатывания wake-word через локальный GPU GigaAM-v3 (~20 мс в LAN):
     /// отсекает ложные активации от телевизора, речи в комнате и резких шумов до включения кольца и отклика.
     fn try_verify_primary_wake(self: &Arc<Self>, hit_tag: Option<String>, prob: f32) {
@@ -968,20 +985,15 @@ impl Engine {
                 }
             }
             let _guard = BusyGuard(flag);
-            // OWW часто пробивает порог на предпоследнем слоге («А-я-на…» до «-ми»).
-            // Ждём 160 мс (меньше FOLLOW_ON_GAP=260 мс, итоговая задержка не растёт), чтобы слово полностью легло в ring.
-            tokio::time::sleep(Duration::from_millis(160)).await;
-            let pcm: Vec<i16> = {
+            // OWW пробивает порог ближе к концу слова: 95 мс хватает, чтобы финальный слог гарантированно лёг в ring.
+            tokio::time::sleep(Duration::from_millis(95)).await;
+            let Some((pcm, p_lvl)) = ({
                 let st = e.st.lock().unwrap();
-                if st.busy || st.live.is_some() {
-                    return;
-                }
-                let take = (RATE * 185 / 100).min(st.ring.len()); // последние 1.85 с (слово целиком + хвост)
-                let skip = st.ring.len().saturating_sub(take);
-                st.ring.iter().skip(skip).copied().collect()
+                Self::snapshot_wake_check_pcm(&st)
+            }) else {
+                return;
             };
-            let p_lvl = peak(&pcm);
-            if pcm.len() < RATE / 2 || p_lvl < 140.0 {
+            if p_lvl < 140.0 {
                 log::info!("wake-verify: отклонил тихий всплеск (oww={prob:.2}, peak={p_lvl:.0})");
                 return;
             }
@@ -1092,21 +1104,18 @@ impl Engine {
                 }
             }
             let _guard = BusyGuard(flag);
-            // Даём 120 мс на дозвучивание хвоста слова (плюс 80 мс задержки borderline_pending = 200 мс)
-            tokio::time::sleep(Duration::from_millis(120)).await;
+            // Даём 75 мс на дозвучивание хвоста слова (плюс 80 мс задержки borderline_pending = 155 мс)
+            tokio::time::sleep(Duration::from_millis(75)).await;
             if e.wake_primary_busy.load(Ordering::SeqCst) {
                 return;
             }
-            let pcm: Vec<i16> = {
+            let Some((pcm, p_lvl)) = ({
                 let st = e.st.lock().unwrap();
-                if st.busy || st.live.is_some() {
-                    return;
-                }
-                let take = (RATE * 185 / 100).min(st.ring.len()); // последние 1.85 с
-                let skip = st.ring.len().saturating_sub(take);
-                st.ring.iter().skip(skip).copied().collect()
+                Self::snapshot_wake_check_pcm(&st)
+            }) else {
+                return;
             };
-            if pcm.len() < RATE / 2 || peak(&pcm) < 180.0 {
+            if p_lvl < 180.0 {
                 return;
             }
             let mut raw = Vec::with_capacity(pcm.len() * 2);
@@ -1309,7 +1318,7 @@ impl Engine {
         if source == "слово" && self.recording_word.load(Ordering::Acquire) { return; }
         let (clip, wake_at) = {
             let mut st = self.st.lock().unwrap();
-            if st.busy || st.last_wake.is_some_and(|t| t.elapsed() < Duration::from_millis(900)) {
+            if st.busy || st.last_wake.is_some_and(|t| t.elapsed() < Duration::from_millis(450)) {
                 return;
             }
             let now = Instant::now();
@@ -1332,6 +1341,9 @@ impl Engine {
         self.speech_epoch.fetch_add(1, Ordering::SeqCst);
         self.cancel_wake_reply_generation();
         self.reset_wake.store(true, Ordering::Relaxed);
+        if let Some(c) = self.cmds.get() {
+            c.warm();
+        }
         if by_word {
             log::info!("Джарвис: активация ({source}, уверенность {prob:.2})");
         } else {
@@ -1354,12 +1366,17 @@ impl Engine {
                                 l.close();
                             }
                             let mut st = self.engine.st.lock().unwrap_or_else(|p| p.into_inner());
+                            let was_aborted = st.aborted;
                             st.pending_wake = false;
                             st.busy = false;
                             st.live = None;
                             st.aborted = false;
                             st.hold.clear();
                             st.holding = false;
+                            st.ring.clear();
+                            if was_aborted {
+                                st.last_wake = None;
+                            }
                             st.echo = EchoWindow::default();
                             st.playback_started_at = None;
                             self.engine.reset_wake.store(true, Ordering::Relaxed);
@@ -1374,12 +1391,17 @@ impl Engine {
                 let queued = {
                     let mut st = e.st.lock().unwrap();
                     let q = st.pending_wake;
+                    let was_aborted = st.aborted;
                     st.pending_wake = false;
                     st.busy = false;
                     st.live = None;
                     st.aborted = false;
                     st.hold.clear();
                     st.holding = false;
+                    st.ring.clear();
+                    if was_aborted {
+                        st.last_wake = None;
+                    }
                     st.echo = EchoWindow::default();
                     st.playback_started_at = None;
                     q
@@ -1976,7 +1998,7 @@ impl Engine {
                 self.leds.set(Mode::Listening);
             }
             if x.dialog().close_requested() {
-                log::info!("разговор: музыка включена — закрываю разговор");
+                log::info!("разговор: закрыт по команде сессии");
                 if x.dialog().muted() {
                     self.player.stop(true);
                 } else {
@@ -2536,6 +2558,9 @@ impl Engine {
             if st.busy || sess.is_some() {
                 st.aborted = true;
             }
+            st.ring.clear();
+            st.last_wake = None;
+            st.echo = EchoWindow::default();
             if sess.is_none() && st.busy {
                 log::info!("Джарвис: остановлен до начала разговора ({reason})");
             }

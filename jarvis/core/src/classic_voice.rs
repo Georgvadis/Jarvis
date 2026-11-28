@@ -115,11 +115,6 @@ impl Classic {
                             }
                         }
                         let generation = actor.generation.fetch_add(1, Ordering::SeqCst) + 1;
-                        if context.settings.thinking_sound {
-                            if let Some(tx)=actor.out.lock().unwrap().clone() {
-                                let _=tx.try_send(thinking_chime_for(&context.settings.sound_theme));
-                            }
-                        }
                         let me=actor.clone();let context=context.clone();
                         actor.dialog.working(1);tasks.spawn(async move{me.turn(&context,utt_pcm,generation,ws_rx).await});
                     } else if !was_speaking && vad.speaking {
@@ -243,6 +238,23 @@ impl Classic {
         let stt_ms = t_stt0.elapsed().as_millis() as u64;
         let raw_text=response.as_str().or_else(||response["text"].as_str()).unwrap_or("").trim();
         if raw_text.is_empty(){return Ok(());}
+        let raw_cmd = if context.phrase == crate::wake_profiles::DEFAULT_PHRASE {
+            raw_text.to_owned()
+        } else {
+            crate::fastcmd::command_for_phrase(raw_text, &context.phrase)
+        };
+        let raw_cmd = crate::fastcmd::strip_active_wake_prefix(&raw_cmd, &context.phrase, &context.profile.name);
+        if crate::fastcmd::is_stop(&raw_cmd) {
+            log::info!("Джарвис: «{raw_text}» — разговор закрыт, музыка не тронута (STT)");
+            context.pending_user_text.lock().unwrap().clear();
+            context.tools.stop_all_activities(context.tools.engine().as_deref(), true);
+            self.dialog.mute();
+            self.dialog.annotate("стоп", "");
+            self.dialog.finish_turn("");
+            self.dialog.request_close();
+            self.close();
+            return Ok(());
+        }
         let has_pending_prefix = !context.pending_user_text.lock().unwrap().trim().is_empty();
         if !has_pending_prefix && is_bare_wake_phrase(raw_text, &context.phrase, &context.profile.name) {
             log::info!("классика: голое слово активации «{raw_text}» — отвечаю без вызова модели");
@@ -281,7 +293,13 @@ impl Classic {
         if crate::fastcmd::is_stop(command){
             context.pending_user_text.lock().unwrap().clear();
             context.tools.stop_all_activities(context.tools.engine().as_deref(), true);
-            self.dialog.annotate("стоп","");self.dialog.finish_turn("");self.close();return Ok(());
+            self.dialog.mute();
+            self.dialog.annotate("стоп","");self.dialog.finish_turn("");self.dialog.request_close();self.close();return Ok(());
+        }
+        if context.settings.thinking_sound {
+            if let Some(tx) = self.out.lock().unwrap().clone() {
+                let _ = tx.try_send(thinking_chime_for(&context.settings.sound_theme));
+            }
         }
         if context.tools.store.with(|s| s.profiles.len() > 1)
             && let Some(target) = crate::fastcmd::profile_switch_target(command)
@@ -1940,9 +1958,14 @@ impl Capture {
         } else {
             self.silence_limit
         };
-        // Когда earshot уверенно подтвердил полную тишину без голоса (>= 580 мс), не тянем лишние ~200 мс
-        if self.neural_quiet_samples >= 580 * 16 && self.voiced_samples >= 4800 {
-            (base * 82 / 100).clamp(580 * 16, base)
+        // Короткая чёткая команда (0.12–0.9 с, например «Стоп», «Пауза», «Дальше») + полная тишина по earshot:
+        // закрываем захват за 400 мс вместо 820 мс.
+        if (1920..14400).contains(&self.voiced_samples) && self.neural_quiet_samples >= 400 * 16 {
+            return 400 * 16;
+        }
+        // Для обычных фраз с подтверждённой тишиной (>= 540 мс) не тянем лишние ~200 мс.
+        if self.neural_quiet_samples >= 540 * 16 && self.voiced_samples >= 4800 {
+            (base * 82 / 100).clamp(540 * 16, base)
         } else {
             base
         }
@@ -3120,8 +3143,10 @@ fn wav(pcm:&[i16])->Vec<u8>{
             }
         };
         sess.turn(&ctx,vec![0;3200],0,None).await.unwrap();
+        let chime1=recv_speech();assert_eq!(chime1.len(),3840);
         let pcm1=recv_speech();assert_eq!(pcm1.len(),3);
         sess.turn(&ctx,vec![0;3200],0,None).await.unwrap();
+        let chime2=recv_speech();assert_eq!(chime2.len(),3840);
         let pcm2=recv_speech();assert_eq!(pcm2.len(),3);
         let items=journal.items(10);assert!(items.iter().any(|t|t.answer=="ответ 2"));
         sess.close();host.stop_all().await;std::fs::remove_dir_all(dir).unwrap();

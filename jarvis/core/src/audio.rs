@@ -527,7 +527,7 @@ fn pump_alsasink(
     let rate = out_rate.max(8_000);
     let bytes_per_sec = (rate * 2) as f64;
     let chunk_max = ((rate / 25) * 2).max(1600); // ~40 мс чанки, чтобы stop_now срабатывал мгновенно
-    let lead_in = vec![0u8; (rate / 12) * 2]; // ~83 мс тишины на прогрев dmix и усилителя
+    let lead_in = vec![0u8; (rate / 25) * 2]; // 40 мс тишины на прогрев dmix и усилителя
     let keepalive = vec![0u8; (rate / 25) * 2];
     let keepalive_dur = Duration::from_millis(40);
 
