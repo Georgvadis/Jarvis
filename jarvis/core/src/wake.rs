@@ -38,6 +38,7 @@ fn load(data: &Path, store: &Store, training: bool) -> Loaded {
         let mut multi_heads: Vec<(String, Vec<u8>)> = Vec::new();
         let mut phrases: Vec<String> = Vec::new();
         let mut any_without_custom = false;
+        let mut loaded_wake_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
         for prof in &profiles {
             if prof.wake_profile.is_empty() {
                 any_without_custom = true;
@@ -47,6 +48,7 @@ fn load(data: &Path, store: &Store, training: bool) -> Loaded {
                 Ok((phrase, bytes)) if bytes.starts_with(b"OWWH") || bytes.starts_with(b"OWH2") => {
                     multi_heads.push((prof.id.clone(), bytes));
                     phrases.push(phrase);
+                    loaded_wake_ids.insert(prof.wake_profile.clone());
                 }
                 Ok(_) => {
                     log::warn!("Multi-WakeWord: профиль «{}» использует KWS, нужен openWakeWord", prof.name);
@@ -72,7 +74,10 @@ fn load(data: &Path, store: &Store, training: bool) -> Loaded {
                         .ok()
                         .map(|b| (DEFAULT_PHRASE.to_string(), b))
                 };
-                if let Some((gphrase, gbytes)) = global_head {
+                if let Some((gphrase, gbytes)) = global_head
+                    && !(!global_id.is_empty() && loaded_wake_ids.contains(&global_id))
+                    && !phrases.iter().any(|p| p.to_lowercase() == gphrase.to_lowercase())
+                {
                     multi_heads.push((String::new(), gbytes));
                     phrases.push(gphrase);
                 }

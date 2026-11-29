@@ -245,11 +245,16 @@ pub async fn events(
             let phase = if talking { e.leds.phase().name() } else { "" };
             let mic = e.mic.online();
             let items = e.journal.items(50);
+            let active = app.store.with(|s| s.active.clone());
             let items_sig = items
-                .last()
-                .map(|it| format!("{}:{}:{}:{}:{}:{}", items.len(), it.id, it.ts, it.text.len(), it.answer.len(), it.error.len()))
+                .first()
+                .map(|it| format!(
+                    "{}:{}:{}:{}:{}:{}:{}:{:?}:{:?}:{:?}",
+                    items.len(), it.id, it.ts, it.live, it.text.len(), it.answer.len(), it.error.len(),
+                    it.stt_ms, it.llm_ms, it.tts_ms
+                ))
                 .unwrap_or_else(|| "0".into());
-            let j_sig = format!("{mic}|{talking}|{phase}|{cached_vol}|{items_sig}");
+            let j_sig = format!("{mic}|{talking}|{phase}|{cached_vol}|{active}|{items_sig}");
             let need_sys = last_sys_push.elapsed() >= Duration::from_secs(6);
             if j_sig != last_journal_sig || need_sys {
                 last_journal_sig = j_sig;
@@ -263,6 +268,7 @@ pub async fn events(
                     "phase": phase,
                     "sys": sys,
                     "volume": cached_vol,
+                    "active": active,
                     "version": crate::version(),
                 });
                 if tx.send(Event::default().event("journal").data(payload.to_string())).await.is_err() {
@@ -1100,7 +1106,7 @@ pub async fn journal(State(app): State<App>) -> Response {
     reply(
         StatusCode::OK,
         json!({"items": e.journal.items(50), "mic": e.mic.online(), "mic_why": e.mic.why(), "talking": talking, "phase": phase,
-               "sys": sys, "volume": vol, "version": crate::version()}),
+               "sys": sys, "volume": vol, "active": app.store.with(|s| s.active.clone()), "version": crate::version()}),
     )
 }
 

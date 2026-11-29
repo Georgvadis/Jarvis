@@ -40,6 +40,7 @@ export function applyJournal(data) {
   }
 
   journal = data.items || [];
+  if (data.active) S.active = data.active;
   S.speaker.mic = data.mic;
   S.speaker.mic_why = data.mic_why || "";
   S.speaker.talking = data.talking;
