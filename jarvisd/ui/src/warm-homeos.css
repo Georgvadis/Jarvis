@@ -1727,6 +1727,9 @@ textarea { height: auto; }
   height: clamp(460px, calc(100vh - 340px), 640px) !important;
   min-height: 440px !important;
   position: static !important;
+  overflow: visible !important;
+  position: relative !important;
+  z-index: 4;
   transition: height .28s var(--ease);
 }
 .tg-silent-tag {
@@ -1744,6 +1747,7 @@ textarea { height: auto; }
   height: clamp(560px, 72vh, 840px) !important;
 }
 .tg-h {
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
   height: 60px;
   padding: 0 16px;
   border-bottom: 1px solid var(--glass-border);
@@ -1830,8 +1834,19 @@ textarea { height: auto; }
   background: rgb(255 236 214 / .018);
   box-sizing: border-box;
   max-width: 100%;
-  overflow: hidden;
+  overflow: visible;
+  position: relative;
+  z-index: 8;
+  border-radius: 0 0 var(--r-lg) var(--r-lg);
 }
+.tg-f [data-tip]:hover::after,
+.tg-f [data-tip]:focus-visible::after {
+  left: auto;
+  right: 0;
+  transform: none;
+  z-index: 200;
+}
+.tg-wrap { overflow: hidden; }
 .tg-f input[type=text] {
   flex: 1 1 0;
   min-width: 0;

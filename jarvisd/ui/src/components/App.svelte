@@ -28,6 +28,7 @@
   let pollBusy = false;
   let eventSource = null;
   let sseHealthy = false;
+  let lastSseEventAt = 0;
   let sseRetryTimer = null;
 
   setPanel({ poll, onPoll });
@@ -167,11 +168,13 @@
       eventSource = es;
       es.onopen = () => {
         if (eventSource !== es) return;
+        lastSseEventAt = Date.now();
         sseHealthy = true;
         setActivitySseActive(true);
       };
       es.addEventListener("journal", (ev) => {
         if (!session || eventSource !== es) return;
+        lastSseEventAt = Date.now();
         try {
           const data = JSON.parse(ev.data);
           if (!applyJournal(data)) return;
@@ -182,12 +185,14 @@
       });
       es.addEventListener("activity", (ev) => {
         if (!session || eventSource !== es) return;
+        lastSseEventAt = Date.now();
         try {
           applyActivity(JSON.parse(ev.data));
         } catch { /* ignore */ }
       });
       es.addEventListener("music", () => {
         if (!session || eventSource !== es) return;
+        lastSseEventAt = Date.now();
         void musicData();
       });
       es.onerror = () => {
@@ -231,10 +236,18 @@
       return;
     }
     if (sseHealthy) {
-      // Пока SSE активен, фоново синхронизируем только прогресс плеера (редко)
-      void musicData();
-      schedulePoll(12000);
-      return;
+      const age = Date.now() - lastSseEventAt;
+      const talking = Boolean(S?.speaker?.talking);
+      if (age > 15000) {
+        closeEventStream();
+        sseRetryTimer = setTimeout(() => openEventStream(), 1000);
+      }
+      else if (!((talking && age > 1500) || age > 10000)) {
+        // SSE свежий: фоново синхронизируем только прогресс плеера (редко)
+        if (!talking) void musicData();
+        schedulePoll(talking ? 1500 : 8000);
+        return;
+      }
     }
     pollBusy = true;
     const { signal } = session;

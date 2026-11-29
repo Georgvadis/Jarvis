@@ -217,9 +217,7 @@ pub async fn activity(State(app): State<App>) -> Response {
 
 /// Поток Server-Sent Events (`/api/events`): мгновенно пушит изменения состояния разговора,
 /// журнала, активностей и музыки без постоянного 2–4 с опроса панели.
-pub async fn events(
-    State(app): State<App>,
-) -> axum::response::sse::Sse<impl futures_util::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>>> {
+pub async fn events(State(app): State<App>) -> impl axum::response::IntoResponse {
     use axum::response::sse::{Event, KeepAlive, Sse};
     use std::time::{Duration, Instant};
 
@@ -246,14 +244,20 @@ pub async fn events(
             let mic = e.mic.online();
             let items = e.journal.items(50);
             let active = app.store.with(|s| s.active.clone());
-            let items_sig = items
-                .first()
-                .map(|it| format!(
-                    "{}:{}:{}:{}:{}:{}:{}:{:?}:{:?}:{:?}",
-                    items.len(), it.id, it.ts, it.live, it.text.len(), it.answer.len(), it.error.len(),
-                    it.stt_ms, it.llm_ms, it.tts_ms
-                ))
-                .unwrap_or_else(|| "0".into());
+            let items_sig = format!(
+                "{}|{}",
+                items.len(),
+                items
+                    .iter()
+                    .take(3)
+                    .map(|it| format!(
+                        "{}:{}:{}:{}:{}:{}:{:?}:{:?}:{:?}",
+                        it.id, it.ts, it.live, it.text.len(), it.answer.len(), it.error.len(),
+                        it.stt_ms, it.llm_ms, it.tts_ms
+                    ))
+                    .collect::<Vec<_>>()
+                    .join(";")
+            );
             let j_sig = format!("{mic}|{talking}|{phase}|{cached_vol}|{active}|{items_sig}");
             let need_sys = last_sys_push.elapsed() >= Duration::from_secs(6);
             if j_sig != last_journal_sig || need_sys {
@@ -313,19 +317,22 @@ pub async fn events(
                 }
             }
 
-            let step = if talking { Duration::from_millis(250) } else { Duration::from_millis(600) };
+            let step = if talking { Duration::from_millis(180) } else { Duration::from_millis(600) };
             tokio::time::sleep(step).await;
         }
     });
 
     let stream = futures_util::stream::poll_fn(move |cx| {
         match rx.poll_recv(cx) {
-            std::task::Poll::Ready(Some(ev)) => std::task::Poll::Ready(Some(Ok(ev))),
+            std::task::Poll::Ready(Some(ev)) => std::task::Poll::Ready(Some(Ok::<_, std::convert::Infallible>(ev))),
             std::task::Poll::Ready(None) => std::task::Poll::Ready(None),
             std::task::Poll::Pending => std::task::Poll::Pending,
         }
     });
-    Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)).text("ping"))
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-cache, no-transform"));
+    headers.insert(axum::http::HeaderName::from_static("x-accel-buffering"), axum::http::HeaderValue::from_static("no"));
+    (headers, Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)).text("ping")))
 }
 
 pub async fn scenario_run(State(app): State<App>, axum::Json(value): axum::Json<serde_json::Value>) -> Response {

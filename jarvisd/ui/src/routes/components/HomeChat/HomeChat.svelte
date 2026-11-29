@@ -47,8 +47,11 @@
       && (row.text || row.answer || "").toLowerCase().includes(q)
     );
   });
-  let status = $derived(snapshot.talking ? "говорит и слушает…"
-    : snapshot.state.title.replace(/^Жду/, "ждёт").replace(/^Микрофон/, "микрофон"));
+  let status = $derived(
+    snapshot.talking
+      ? (snapshot.phase === "speaking" ? "говорит…" : snapshot.phase === "thinking" ? "думает…" : "слушает…")
+      : snapshot.state.title.replace(/^Жду/, "ждёт").replace(/^Микрофон/, "микрофон")
+  );
   let typing = $derived(draft.trim() !== "");
   let hasPc = $derived(Boolean($speaker?.settings?.pc_agent_url?.trim()));
 

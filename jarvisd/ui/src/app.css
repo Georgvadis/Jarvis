@@ -358,7 +358,7 @@ details .inner { display: grid; gap: 16px; }
 .tip:hover, .tip:focus-visible { color: var(--fg); border-color: var(--line3); outline: none; }
 [data-tip]:hover::after, [data-tip]:focus-visible::after {
   content: attr(data-tip); position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%);
-  width: max-content; max-width: 280px; white-space: normal; text-align: left; z-index: 50;
+  width: max-content; max-width: 280px; white-space: normal; text-align: left; z-index: 200;
   background: var(--raise); color: var(--fg); border: 1px solid var(--line2); border-radius: 8px; padding: 8px 12px;
   font: 400 13px/20px var(--sans); box-shadow: 0 8px 24px rgb(0 0 0 / .4); pointer-events: none; animation: fade .18s var(--ease);
 }
