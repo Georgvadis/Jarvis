@@ -256,6 +256,25 @@ impl Dialog {
         }
     }
 
+    /// Длительность реально отправленного в колонку голоса (мс).
+    pub fn add_spoken_ms(&self, ms: u64) {
+        let turn = self.st.lock().unwrap().turn;
+        self.journal.update(turn, |t| t.spoken_ms = t.spoken_ms.saturating_add(ms));
+    }
+
+    pub fn set_trace_meta(&self, profile: &str, path: &str) {
+        let turn = self.st.lock().unwrap().turn;
+        self.journal.update(turn, |t| {
+            t.profile = profile.into();
+            t.path = path.into();
+        });
+    }
+
+    pub fn set_filler(&self, filler: &str) {
+        let turn = self.st.lock().unwrap().turn;
+        self.journal.update(turn, |t| t.filler = filler.into());
+    }
+
     /// Движок начал (+1) или закончил (−1) дело, во время которого молчание нормально.
     pub fn working(&self, delta: i32) {
         let mut st = self.st.lock().unwrap();

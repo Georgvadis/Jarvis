@@ -353,6 +353,7 @@ impl Classic {
             let answer = match context.tools.switch_profile(&target) {
                 Ok(answer) | Err(answer) => answer,
             };
+            self.dialog.set_trace_meta(&context.profile.name, "profile_switch");
             self.dialog.on_bot(&answer);
             self.speak(context, &answer, generation, is_whisper).await?;
             self.dialog.provider_turn_complete();
@@ -508,6 +509,7 @@ impl Classic {
             && let Some(mode_reply) = modes.try_command(command, context.tools.ambient.as_deref())
         {
             context.pending_user_text.lock().unwrap().clear();
+            self.dialog.set_trace_meta(&context.profile.name, "mode");
             self.dialog.on_bot(&crate::sfx::strip_tags(&mode_reply));
             self.speak(context, &mode_reply, generation, is_whisper).await?;
             self.dialog.finish_turn("");
@@ -526,6 +528,7 @@ impl Classic {
             && let Some(game_reply) = games.handle_turn(&eng, command).await
         {
             context.pending_user_text.lock().unwrap().clear();
+            self.dialog.set_trace_meta(&context.profile.name, "game");
             self.dialog.on_bot(&crate::sfx::strip_tags(&game_reply));
             self.speak(context, &game_reply, generation, is_whisper).await?;
             self.dialog.finish_turn("");
@@ -534,6 +537,7 @@ impl Classic {
         if !is_bedtime && active_mode == SpecialMode::Normal {
             if let Some(answer) = context.tools.fast_local(command) {
                 context.pending_user_text.lock().unwrap().clear();
+                self.dialog.set_trace_meta(&context.profile.name, "fast_local");
                 self.dialog.on_bot(&answer);
                 let music_vol_cmd = crate::tools::is_volume_command(command)
                     && context.tools.engine().is_some_and(|e| e.music.playing());
@@ -555,6 +559,7 @@ impl Classic {
                 if let Some(answer)=answer{
                     let answer = crate::humanize::music_start_reply(&answer, &context.profile.name, &context.instructions, is_night);
                     context.pending_user_text.lock().unwrap().clear();
+                    self.dialog.set_trace_meta(&context.profile.name, "music_fast");
                     self.dialog.on_bot(&answer);
                     let is_error = answer.starts_with("Не получилось:");
                     let is_proposal = answer.contains('?');
@@ -632,6 +637,7 @@ impl Classic {
                     }
                     let answer = crate::humanize::music_start_reply(&answer, &context.profile.name, &context.instructions, is_night);
                     context.pending_user_text.lock().unwrap().clear();
+                    self.dialog.set_trace_meta(&context.profile.name, "direct_music");
                     self.dialog.on_bot(&answer);
                     let is_error = answer.starts_with("Не получилось:");
                     if is_error {
@@ -652,6 +658,7 @@ impl Classic {
                 if let Ok(raw_weather) = crate::briefing::fetch_weather_fast(city_arg, &context.settings.timezone).await {
                     let spoken_weather = clean_weather_for_tts(&raw_weather);
                     context.pending_user_text.lock().unwrap().clear();
+                    self.dialog.set_trace_meta(&context.profile.name, "weather");
                     self.dialog.on_bot(&spoken_weather);
                     self.speak(context, &spoken_weather, generation, is_whisper).await?;
                     self.dialog.finish_turn("");
@@ -664,6 +671,7 @@ impl Classic {
             {
                 context.pending_user_text.lock().unwrap().clear();
                 tokio::task::spawn_blocking(move||crate::alice::text(&command,false)).await.map_err(|e|e.to_string())??;
+                self.dialog.set_trace_meta(&context.profile.name, "alice");
                 self.dialog.on_bot("Передал Алисе");self.dialog.finish_turn("");return Ok(());
             }
         }
@@ -680,6 +688,7 @@ impl Classic {
             else if let Some(answer)=context.tools.smartlife_fast(command).await{Some(answer)}
             else { context.tools.fast(command).await }
         } else { None };
+        let fast_home = answer.is_some();
         let answer = if let Some(a) = answer { a } else {
             let history = if active_mode == SpecialMode::Normal {
                 context.history.lock().unwrap().clone()
@@ -750,6 +759,7 @@ impl Classic {
                         return;
                     }
                     let filler = crate::humanize::wait_filler(&cmd_f, &ctx_f.profile.name, &ctx_f.instructions, is_night);
+                    me_f.dialog.set_filler(filler);
                     if let Ok(pcm) = me_f.synthesize_one(&ctx_f, filler, None).await
                         && me_f.generation.load(Ordering::SeqCst) == generation
                     {
@@ -825,6 +835,7 @@ impl Classic {
         };
         if self.generation.load(Ordering::SeqCst)!=generation{return Ok(());}
         context.pending_user_text.lock().unwrap().clear();
+        self.dialog.set_trace_meta(&context.profile.name, if fast_home { "fast_home" } else { "llm" });
         self.dialog.set_bot(&strip_web_citations(&crate::sfx::strip_tags(&answer)));
         if close_after {
             if !already_spoken {
@@ -927,6 +938,7 @@ impl Classic {
         {
             ctx.has_spoken_turn.store(true, Ordering::SeqCst);
             ctx.pending_user_text.lock().unwrap().clear();
+            self.dialog.add_spoken_ms((samples.len() as u64 * 1000) / 24000);
         }
         for chunk in samples.chunks(1200) {
             let mut pcm = chunk.to_vec();

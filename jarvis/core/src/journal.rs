@@ -27,6 +27,49 @@ pub struct Turn {
     pub tts_ms: Option<u64>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub error: String,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub spoken_ms: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub profile: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub path: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub filler: String,
+}
+
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
+}
+
+const TRACE_FILE: &str = "/tmp/jarvisd/voice_trace.jsonl";
+const TRACE_MAX_BYTES: u64 = 200 * 1024;
+
+/// Дописывает реплику строкой JSON; при разрастании файла оставляет последние 100 строк.
+fn append_trace_file(path: &std::path::Path, turn: &Turn) {
+    use std::io::Write;
+    let Some(dir) = path.parent() else { return };
+    if !dir.exists() {
+        return;
+    }
+    let Ok(line) = serde_json::to_string(turn) else { return };
+    if std::fs::metadata(path).map(|m| m.len() > TRACE_MAX_BYTES).unwrap_or(false)
+        && let Ok(text) = std::fs::read_to_string(path)
+    {
+        let lines: Vec<&str> = text.lines().collect();
+        let keep = lines[lines.len().saturating_sub(100)..].join("\n");
+        let _ = std::fs::write(path, format!("{keep}\n"));
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
+fn clip(s: &str, n: usize) -> String {
+    let mut out: String = s.chars().take(n).collect();
+    if s.chars().count() > n {
+        out.push('…');
+    }
+    out
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -88,6 +131,18 @@ impl Journal {
             }
             t
         };
+        append_trace_file(std::path::Path::new(TRACE_FILE), &done);
+        log::info!(
+            "trace: [{}] path={} spoken={}ms stt={:?} llm={:?} tts={:?} | user=«{}» -> answer=«{}»",
+            done.profile,
+            if done.path.is_empty() { &done.route } else { &done.path },
+            done.spoken_ms,
+            done.stt_ms,
+            done.llm_ms,
+            done.tts_ms,
+            clip(&done.text, 120),
+            clip(&done.answer, 120)
+        );
         if let Some(h) = self.on_remember.lock().unwrap().as_ref() {
             h(done);
         }
@@ -123,5 +178,39 @@ impl Journal {
     /// Очистить ленту чата в веб-панели (постоянная память не затрагивается).
     pub fn clear(&self) {
         self.st.lock().unwrap().items.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trace_file_is_valid_jsonl_and_trims() {
+        let dir = std::env::temp_dir().join(format!("jarvis-trace-{}", crate::settings::rand_hex(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("voice_trace.jsonl");
+        let turn = Turn {
+            id: 1,
+            text: "включи музыку".into(),
+            answer: "Включаю".into(),
+            spoken_ms: 900,
+            profile: "Рюк".into(),
+            path: "direct_music".into(),
+            filler: "Секунду…".into(),
+            ..Default::default()
+        };
+        append_trace_file(&path, &turn);
+        let v: serde_json::Value = serde_json::from_str(std::fs::read_to_string(&path).unwrap().lines().next().unwrap()).unwrap();
+        assert_eq!(v["spoken_ms"], 900);
+        assert_eq!(v["profile"], "Рюк");
+        assert_eq!(v["path"], "direct_music");
+        assert_eq!(v["filler"], "Секунду…");
+        let big = Turn { answer: "я".repeat(2000), ..Default::default() };
+        for _ in 0..200 {
+            append_trace_file(&path, &big);
+        }
+        assert!(std::fs::read_to_string(&path).unwrap().lines().count() <= 101);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
