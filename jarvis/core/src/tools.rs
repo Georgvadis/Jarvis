@@ -1824,7 +1824,13 @@ impl Tools {
                         if l.is_empty() { "Таймер сна".into() } else { l }
                     };
                     match sch.add_sleep_timer(label, total) {
-                        Ok(_) => format!("Поставил таймер сна на {}: выключу воспроизведение тихо, без сигнала.", crate::scheduler::format_duration_ru(total)),
+                        Ok(_) => {
+                            let (pname, pinst) = self.store.with(|s| {
+                                let p = s.active_profile();
+                                (p.name.clone(), p.prompt.clone())
+                            });
+                            crate::humanize::sleep_timer_reply(&crate::scheduler::format_duration_ru(total), &pname, &pinst)
+                        }
                         Err(e) => e,
                     }
                 }
@@ -2803,8 +2809,8 @@ pub(crate) fn format_yandex_music_cmd(query: &str) -> String {
     }
 }
 
-/// Короткое озвучиваемое подтверждение запуска Яндекс Музыки без служебных слов запроса.
-pub(crate) fn format_yandex_music_reply(query: &str) -> String {
+/// Запрос без глагола и упоминаний платформы: «музыку для сна».
+pub(crate) fn clean_yandex_music_query(query: &str) -> String {
     let mut s = query.to_lowercase().replace('ё', "е").replace('.', " ");
     s = s.split_whitespace().collect::<Vec<_>>().join(" ");
     for verb in ["включи ", "поставь ", "запусти ", "сыграй ", "воспроизведи "] {
@@ -2824,12 +2830,16 @@ pub(crate) fn format_yandex_music_reply(query: &str) -> String {
     ] {
         s = s.replace(phrase, " ");
     }
-    let clean = s
-        .split_whitespace()
+    s.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
         .trim_matches(|c: char| !c.is_alphanumeric())
-        .to_string();
+        .to_string()
+}
+
+/// Короткое озвучиваемое подтверждение запуска Яндекс Музыки без служебных слов запроса.
+pub(crate) fn format_yandex_music_reply(query: &str) -> String {
+    let clean = clean_yandex_music_query(query);
     if clean.is_empty() {
         "Включил Яндекс Музыку.".into()
     } else {

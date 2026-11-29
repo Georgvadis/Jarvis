@@ -31,6 +31,7 @@ mod music;
 mod engine;
 mod fastcmd;
 mod hardware;
+mod humanize;
 mod jlog;
 mod journal;
 mod led;

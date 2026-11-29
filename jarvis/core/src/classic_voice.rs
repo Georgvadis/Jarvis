@@ -518,6 +518,7 @@ impl Classic {
             self.dialog.annotate("уточнение",question);self.speak(context,question,generation,is_whisper).await?;self.dialog.finish_turn("");return Ok(());
         }
         let is_bedtime = ModeManager::is_bedtime_command(command);
+        let is_night = crate::humanize::is_night_hour(context.settings.now().hour());
         let active_mode = context.tools.modes.as_ref().map(|m| m.current()).unwrap_or_default();
         if active_mode.is_game()
             && let Some(games) = &context.tools.games
@@ -552,6 +553,7 @@ impl Classic {
             if let Some(control)=&context.tools.music_fast {
                 let answer=control(command.to_string()).await;
                 if let Some(answer)=answer{
+                    let answer = crate::humanize::music_start_reply(&answer, &context.profile.name, &context.instructions, is_night);
                     context.pending_user_text.lock().unwrap().clear();
                     self.dialog.on_bot(&answer);
                     let is_error = answer.starts_with("Не получилось:");
@@ -602,7 +604,7 @@ impl Classic {
                         let _ = eng.music.call(&context.host, "stop", serde_json::Value::Null).await;
                         let cmd = crate::tools::format_yandex_music_cmd(&query);
                         let res = match tokio::task::spawn_blocking(move || crate::alice::text(&cmd, true)).await {
-                            Ok(Ok(())) => crate::tools::format_yandex_music_reply(&query),
+                            Ok(Ok(())) => crate::humanize::yandex_music_reply(&query, &context.profile.name, &context.instructions, is_night),
                             Ok(Err(e)) => format!("Не получилось: {e}"),
                             Err(e) => format!("Не получилось: {e}"),
                         };
@@ -628,6 +630,7 @@ impl Classic {
                     if self.generation.load(Ordering::SeqCst) != generation {
                         return Ok(());
                     }
+                    let answer = crate::humanize::music_start_reply(&answer, &context.profile.name, &context.instructions, is_night);
                     context.pending_user_text.lock().unwrap().clear();
                     self.dialog.on_bot(&answer);
                     let is_error = answer.starts_with("Не получилось:");
@@ -712,7 +715,8 @@ impl Classic {
                     }
                 }
             );
-            let whisper_hint = if is_bedtime {
+            let night_hint = "\n[Сейчас глубокая ночь — отвечай спокойнее, мягче и короче, без лишней суеты.]";
+            let whisper_hint: String = if is_bedtime {
                 "\n[Режим «История на ночь»: расскажи тёплую, уютную, атмосферную и законченную историю перед сном. Если хозяин просит большую или длинную сказку — не торопись, раскрой сюжет подробно и образно (15–25 плавных предложений), без Markdown и без вопросов в конце.]"
             } else if is_whisper {
                 "\n[Хозяин говорит шёпотом — ответь максимально коротко, тихо и спокойно.]"
@@ -720,14 +724,41 @@ impl Classic {
                 "\n[Помни про свои два сегментных LED-глаза на переднем табло и световое кольцо сверху (бровей, носа и рта на экране нет — эмоции передают только форма глаз и цвет кольца): ставь уместные теги [happy], [wink], [sarcastic], [curious], [excited], [surprised], [sad], [angry], [whisper], [calm] перед предложениями, а при показе эмоций ставь нужный тег перед каждой фразой.]"
             } else {
                 ""
+            }
+            .to_string();
+            let whisper_hint = if is_night && !is_bedtime && !is_whisper {
+                format!("{whisper_hint}{night_hint}")
+            } else {
+                whisper_hint
             };
             let sys_prompt = ModeManager::build_prompt(
                 &active_mode,
                 &context.instructions,
                 crate::rules::BACKEND_RULES,
                 &extra,
-                whisper_hint,
+                &whisper_hint,
             );
+            let speech_started = Arc::new(AtomicBool::new(false));
+            let filler_handle = if prefetched_auth.is_none() {
+                let me_f = self.clone();
+                let ctx_f = context.clone();
+                let started = speech_started.clone();
+                let cmd_f = command.to_string();
+                Some(tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(1200)).await;
+                    if me_f.generation.load(Ordering::SeqCst) != generation || started.swap(true, Ordering::SeqCst) {
+                        return;
+                    }
+                    let filler = crate::humanize::wait_filler(&cmd_f, &ctx_f.profile.name, &ctx_f.instructions, is_night);
+                    if let Ok(pcm) = me_f.synthesize_one(&ctx_f, filler, None).await
+                        && me_f.generation.load(Ordering::SeqCst) == generation
+                    {
+                        let _ = me_f.send_pcm_samples(&pcm, generation).await;
+                    }
+                }))
+            } else {
+                None
+            };
             let t_llm0 = std::time::Instant::now();
             // Идём сразу в основной потоковый LLM без блокирующего ожидания локального Ollama;
             // при сбое облака ask_with_history_detail_pool сам переключится на локальный Ollama.
@@ -775,6 +806,8 @@ impl Classic {
                     Err(e) => { self.record_failure(context, llm_provider, crate::voice_error::Stage::Connect, &e); return Err(e); }
                 }
             };
+            speech_started.store(true, Ordering::SeqCst);
+            if let Some(h) = filler_handle { h.abort(); }
             self.dialog.set_timings(None, Some(t_llm0.elapsed().as_millis() as u64), None);
             close_after = active_mode == SpecialMode::Normal && reply.close_dialog && !crate::music::wants_keep_talking(text);
             let display_reply = strip_web_citations(&crate::sfx::strip_tags(&reply.text));
