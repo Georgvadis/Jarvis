@@ -110,7 +110,7 @@ impl Engine {
                             let _ = self.music.call(&self.host, "stop", serde_json::Value::Null).await;
                             let cmd = crate::tools::format_yandex_music_cmd(&query);
                             Some(match tokio::task::spawn_blocking(move || alice::text(&cmd, true)).await {
-                                Ok(Ok(())) => format!("Включил в Яндекс Музыке: {query}."),
+                                Ok(Ok(())) => crate::tools::format_yandex_music_reply(&query),
                                 Ok(Err(e)) => format!("Не получилось: {e}"),
                                 Err(e) => format!("Не получилось: {e}"),
                             })

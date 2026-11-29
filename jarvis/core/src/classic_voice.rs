@@ -558,18 +558,17 @@ impl Classic {
                     let is_proposal = answer.contains('?');
                     let is_silent_transport = !is_error
                         && !is_proposal
-                        && (answer.starts_with("Включил «")
-                            || matches!(
-                                answer.as_str(),
-                                "Переключаю."
-                                    | "Переключаю трек."
-                                    | "Предыдущий трек."
-                                    | "Продолжаю."
-                                    | "Пауза."
-                                    | "Выключил."
-                                    | "Перемотал."
-                                    | "С начала."
-                            ));
+                        && matches!(
+                            answer.as_str(),
+                            "Переключаю."
+                                | "Переключаю трек."
+                                | "Предыдущий трек."
+                                | "Продолжаю."
+                                | "Пауза."
+                                | "Выключил."
+                                | "Перемотал."
+                                | "С начала."
+                        );
                     if is_silent_transport {
                         let _ = self.send_pcm_samples(&thinking_chime_for("minimal"), generation).await;
                         self.dialog.finish_turn("");
@@ -603,7 +602,7 @@ impl Classic {
                         let _ = eng.music.call(&context.host, "stop", serde_json::Value::Null).await;
                         let cmd = crate::tools::format_yandex_music_cmd(&query);
                         let res = match tokio::task::spawn_blocking(move || crate::alice::text(&cmd, true)).await {
-                            Ok(Ok(())) => format!("Включил в Яндекс Музыке: {query}."),
+                            Ok(Ok(())) => crate::tools::format_yandex_music_reply(&query),
                             Ok(Err(e)) => format!("Не получилось: {e}"),
                             Err(e) => format!("Не получилось: {e}"),
                         };
@@ -637,17 +636,11 @@ impl Classic {
                         self.dialog.finish_turn("");
                         return Ok(());
                     }
-                    if is_queue {
-                        self.speak(context, &answer, generation, is_whisper).await?;
-                        self.dialog.finish_turn("");
-                        if eng.music.playing() {
-                            self.dialog.request_close();
-                        }
-                        return Ok(());
-                    }
-                    let _ = self.send_pcm_samples(&thinking_chime_for("minimal"), generation).await;
+                    self.speak(context, &answer, generation, is_whisper).await?;
                     self.dialog.finish_turn("");
-                    self.dialog.request_close();
+                    if !is_queue || eng.music.playing() {
+                        self.dialog.request_close();
+                    }
                     return Ok(());
                 }
             }
@@ -802,8 +795,9 @@ impl Classic {
         self.dialog.set_bot(&strip_web_citations(&crate::sfx::strip_tags(&answer)));
         if close_after {
             if !already_spoken {
-                let _ = self.send_pcm_samples(&thinking_chime_for("minimal"), generation).await;
+                self.speak(context, &answer, generation, is_whisper).await?;
             }
+            context.has_spoken_turn.store(false, Ordering::SeqCst);
             self.dialog.finish_turn("");
             self.dialog.request_close();
             return Ok(());

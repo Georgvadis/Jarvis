@@ -20,6 +20,8 @@ pub struct TimerEntry {
     pub label: String,
     pub fire_at_unix: i64,
     pub total_s: u64,
+    #[serde(default)]
+    pub stop_playback: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -167,6 +169,15 @@ impl Scheduler {
     }
 
     pub fn add_timer(&self, label: String, seconds: u64) -> Result<Value, String> {
+        self.push_timer(label, seconds, false)
+    }
+
+    /// Тихий таймер сна: по истечении останавливает музыку и фон без звукового сигнала.
+    pub fn add_sleep_timer(&self, label: String, seconds: u64) -> Result<Value, String> {
+        self.push_timer(label, seconds, true)
+    }
+
+    fn push_timer(&self, label: String, seconds: u64, stop_playback: bool) -> Result<Value, String> {
         let secs = seconds.clamp(1, 86400);
         let now = jiff::Timestamp::now().as_second();
         let clean_label = label.trim().chars().take(80).collect::<String>();
@@ -180,6 +191,7 @@ impl Scheduler {
             label: clean_label,
             fire_at_unix: now + secs as i64,
             total_s: secs,
+            stop_playback,
         };
         {
             let mut g = self.inner.lock().unwrap();
@@ -331,7 +343,9 @@ impl Scheduler {
                     expired.push(t);
                 } else {
                     let rem = (t.fire_at_unix - now_unix) as u64;
-                    min_rem = Some(min_rem.map_or(rem, |m| m.min(rem)));
+                    if !t.stop_playback {
+                        min_rem = Some(min_rem.map_or(rem, |m| m.min(rem)));
+                    }
                     kept.push(t);
                 }
             }
@@ -339,6 +353,15 @@ impl Scheduler {
         }
 
         for t in expired {
+            if t.stop_playback {
+                engine.journal.note("таймер сна", &t.label, "Воспроизведение остановлено");
+                let e = engine.clone();
+                tokio::spawn(async move {
+                    e.tools.stop_all_activities(Some(&e), true);
+                    e.music.stop_all(&e.host).await;
+                });
+                continue;
+            }
             let is_default_lbl = t.label == "Таймер" || t.label.is_empty();
             let speech = if is_default_lbl {
                 "[sfx:bell] Таймер вышел!".to_string()

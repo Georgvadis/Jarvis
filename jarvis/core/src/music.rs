@@ -612,8 +612,19 @@ fn classify_target(target: &str, shuffle: bool) -> Option<PlayIntent> {
     None
 }
 
+/// Составные команды и таймеры («включи музыку и выключи через час») нельзя исполнять как простой запуск музыки.
+fn has_compound_or_timer_clause(norm: &str) -> bool {
+    const MARKERS: &[&str] = &[
+        "таймер", "будильник", "напоминан", "выключи", "отключи", "выруби", "погаси",
+        "и останови", "и поставь", "и включи", "и сделай", "и расскажи", "и скажи",
+        "и проверь", "и открой", "и закрой", "и переключ", "и прибав", "и убав",
+        "и уменьш", "и убери", "а потом", "а затем", "после этого",
+    ];
+    MARKERS.iter().any(|m| norm.contains(m))
+}
+
 pub fn parse_play_intent(text: &str) -> Option<PlayIntent> {
-    if wants_keep_talking(text) {
+    if wants_keep_talking(text) || has_compound_or_timer_clause(&fastcmd::norm_text(text)) {
         return None;
     }
     let lower = text.to_lowercase().replace('ё', "е");
@@ -683,6 +694,7 @@ const DIRECT_TRACK_VERBS: &[&str] = &[
 /// лайки, плейлисты, «Мою волну» / Яндекс Музыку, добавление трека в очередь и конкретные треки.
 pub fn parse_direct_music_request(text: &str) -> Option<PlayDirect> {
     if wants_keep_talking(text)
+        || has_compound_or_timer_clause(&fastcmd::norm_text(text))
         || fastcmd::clarification(text).is_some()
         || recommendation(text)
         || fastcmd::profile_switch_target(text).is_some()
@@ -1779,6 +1791,10 @@ mod tests {
         assert!(parse_direct_music_request("включи песню которую мы слушали вчера").is_none());
         assert!(parse_direct_music_request("включи песню Кукушка и расскажи погоду").is_none());
         assert!(parse_direct_music_request("включи свет на кухне").is_none());
+        assert!(parse_direct_music_request("Включи музыку для сна в Яндекс.Музыке и выключи через час.").is_none());
+        assert!(parse_direct_music_request("включи мою волну и поставь таймер сна на 30 минут").is_none());
+        assert!(parse_direct_music_request("включи мои лайки и погаси свет").is_none());
+        assert!(parse_direct_music_request("Включи музыку для сна в Яндекс.Музыке").is_some());
         assert!(parse_direct_music_request("включи камин").is_none());
         assert!(parse_direct_music_request("включи песню Белый свет").is_none());
 

@@ -1263,7 +1263,7 @@ impl Tools {
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "action": {"type": "string", "enum": ["set", "list", "cancel_all"], "description": "set — поставить таймер/напоминание; list — какие таймеры идут; cancel_all — снять все таймеры"},
+                        "action": {"type": "string", "enum": ["set", "sleep", "list", "cancel_all"], "description": "set — поставить таймер/напоминание; sleep — тихий таймер сна: через N минут выключить музыку, Яндекс Музыку, фон и всё воспроизведение без сигнала; list — какие таймеры идут; cancel_all — снять все таймеры"},
                         "minutes": {"type": "number", "description": "длительность в минутах (для set)"},
                         "seconds": {"type": "integer", "description": "длительность в секундах (если указаны секунды, для set)"},
                         "label": {"type": "string", "description": "короткая подпись таймера или текст напоминания, например «Чай» или «Проверить духовку»"}
@@ -1467,7 +1467,7 @@ impl Tools {
             }
             let cmd = format_yandex_music_cmd(&q);
             return match tokio::task::spawn_blocking(move || crate::alice::text(&cmd, true)).await {
-                Ok(Ok(())) => format!("Включил в Яндекс Музыке: {q}."),
+                Ok(Ok(())) => format_yandex_music_reply(&q),
                 Ok(Err(e)) => format!("Не получилось включить Яндекс Музыку: {e}"),
                 Err(e) => format!("Ошибка запуска Яндекс Музыки: {e}"),
             };
@@ -1487,7 +1487,7 @@ impl Tools {
                     }
                     let cmd = format_yandex_music_cmd(&q);
                     return match tokio::task::spawn_blocking(move || crate::alice::text(&cmd, true)).await {
-                        Ok(Ok(())) => format!("Включил в Яндекс Музыке: {q}."),
+                        Ok(Ok(())) => format_yandex_music_reply(&q),
                         Ok(Err(e)) => format!("Не получилось включить Яндекс Музыку: {e}"),
                         Err(e) => format!("Ошибка запуска Яндекс Музыки: {e}"),
                     };
@@ -1810,6 +1810,22 @@ impl Tools {
                         "Активных таймеров и так не было.".into()
                     } else {
                         format!("Отменил таймеров: {n}.")
+                    }
+                }
+                "sleep" => {
+                    let mins_s = a.get("minutes").and_then(Value::as_f64).map(|m| (m * 60.0).round() as u64).unwrap_or(0);
+                    let secs_s = a.get("seconds").and_then(Value::as_u64).unwrap_or(0);
+                    if mins_s == 0 && secs_s == 0 {
+                        return "Уточните, через сколько минут выключить воспроизведение.".into();
+                    }
+                    let total = mins_s.saturating_add(secs_s).clamp(5, 86400);
+                    let label = {
+                        let l = field("label");
+                        if l.is_empty() { "Таймер сна".into() } else { l }
+                    };
+                    match sch.add_sleep_timer(label, total) {
+                        Ok(_) => format!("Поставил таймер сна на {}: выключу воспроизведение тихо, без сигнала.", crate::scheduler::format_duration_ru(total)),
+                        Err(e) => e,
                     }
                 }
                 _ => {
@@ -2787,6 +2803,40 @@ pub(crate) fn format_yandex_music_cmd(query: &str) -> String {
     }
 }
 
+/// Короткое озвучиваемое подтверждение запуска Яндекс Музыки без служебных слов запроса.
+pub(crate) fn format_yandex_music_reply(query: &str) -> String {
+    let mut s = query.to_lowercase().replace('ё', "е").replace('.', " ");
+    s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    for verb in ["включи ", "поставь ", "запусти ", "сыграй ", "воспроизведи "] {
+        if let Some(rest) = s.strip_prefix(verb) {
+            s = rest.to_string();
+            break;
+        }
+    }
+    for phrase in [
+        "в яндекс музыке",
+        "на яндекс музыке",
+        "в яндексе",
+        "на яндексе",
+        "яндекс музыку",
+        "яндекс музыке",
+        "яндекс музыка",
+    ] {
+        s = s.replace(phrase, " ");
+    }
+    let clean = s
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .to_string();
+    if clean.is_empty() {
+        "Включил Яндекс Музыку.".into()
+    } else {
+        format!("Включил в Яндекс Музыке: {clean}.")
+    }
+}
+
 fn normalize_list_key(raw: &str) -> String {
     let low = raw.trim().to_lowercase().replace('ё', "е");
     if low.is_empty()
@@ -3124,6 +3174,13 @@ fn parse_sleep_sound_intent(text: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn yandex_music_reply_is_clean() {
+        assert_eq!(format_yandex_music_reply("включи музыку для сна в яндекс музыке"), "Включил в Яндекс Музыке: музыку для сна.");
+        assert_eq!(format_yandex_music_reply("включи яндекс музыку"), "Включил Яндекс Музыку.");
+        assert_eq!(format_yandex_music_reply("моя волна"), "Включил в Яндекс Музыке: моя волна.");
+    }
 
     #[test]
     fn defs_load() {
