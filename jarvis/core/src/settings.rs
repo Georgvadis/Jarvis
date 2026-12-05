@@ -388,6 +388,8 @@ pub struct Settings {
     pub led: LedSettings,
     #[serde(default)]
     pub own_clock: bool,
+    #[serde(default)]
+    pub mute_alice_mic: bool,
     pub dev_mode: bool,
     pub onboarded: bool,
     pub plugins_warned: bool,
@@ -521,6 +523,7 @@ impl Default for Settings {
             home_use: BTreeMap::new(),
             led: default_led(),
             own_clock: false,
+            mute_alice_mic: false,
             dev_mode: false,
             onboarded: false,
             plugins_warned: false,

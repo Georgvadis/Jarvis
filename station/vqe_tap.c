@@ -21,11 +21,20 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 typedef void *(*vqe_output_fn)(void *, unsigned int, unsigned int, const float **, size_t *);
+typedef void (*spotter_submit_fn)(void *, const void *, size_t, void **);
 
 static vqe_output_fn real_output;
+static spotter_submit_fn real_submit;
+static spotter_submit_fn real_submit_seamless;
+static _Alignas(16) const unsigned char zero_audio[32768];
+static const char *mute_path = "/data/opt/jarvisd/mute_alice";
+static int mute_path_ready = 0;
+static int mute_cached = 0;
+static long long mute_checked_ms = -1000;
 static int sock = -1;
 static int ready;
 static struct sockaddr_un dest;
@@ -50,6 +59,9 @@ static void note_channel(unsigned int kind, unsigned int index, size_t frames) {
 static int setup_started = 0;
 
 static void setup(void) {
+    const char *m = getenv("JARVIS_MUTE_ALICE_FILE");
+    if (m && *m) mute_path = m;
+    __atomic_store_n(&mute_path_ready, 1, __ATOMIC_RELEASE);
     const char *path = getenv("JARVIS_MIC_SOCKET");
     if (!path || !*path) path = getenv("ALICE_CAPTURE_SOCKET");
     if (!path || !*path || strlen(path) >= sizeof dest.sun_path) {
@@ -121,4 +133,60 @@ void *YandexVqeC_GetOutputChannelData(void *engine, unsigned int kind, unsigned 
     }
     errno = saved;
     return err;
+}
+
+static long long now_ms(void) {
+    struct timespec t;
+    if (clock_gettime(CLOCK_MONOTONIC, &t) != 0) return 0;
+    return (long long)t.tv_sec * 1000LL + (long long)(t.tv_nsec / 1000000L);
+}
+
+static int alice_muted(void) {
+    if (!__atomic_load_n(&mute_path_ready, __ATOMIC_ACQUIRE)) {
+        const char *m = getenv("JARVIS_MUTE_ALICE_FILE");
+        if (m && *m) mute_path = m;
+        __atomic_store_n(&mute_path_ready, 1, __ATOMIC_RELEASE);
+    }
+    long long t = now_ms();
+    long long prev = __atomic_load_n(&mute_checked_ms, __ATOMIC_RELAXED);
+    if (t - prev >= 250 || t < prev) {
+        int muted = (access(mute_path, F_OK) == 0) ? 1 : 0;
+        __atomic_store_n(&mute_cached, muted, __ATOMIC_RELEASE);
+        __atomic_store_n(&mute_checked_ms, t, __ATOMIC_RELAXED);
+        return muted;
+    }
+    return __atomic_load_n(&mute_cached, __ATOMIC_ACQUIRE);
+}
+
+static void submit_maybe_muted(spotter_submit_fn *slot, const char *sym,
+                               void *sp, const void *data, size_t nbytes, void **err) {
+    int saved = errno;
+    spotter_submit_fn fn = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
+    if (!fn) {
+        fn = (spotter_submit_fn)dlsym(RTLD_NEXT, sym);
+        if (!fn) _exit(2);
+        __atomic_store_n(slot, fn, __ATOMIC_RELEASE);
+    }
+    if (!alice_muted() || !data || nbytes == 0) {
+        errno = saved;
+        fn(sp, data, nbytes, err);
+        return;
+    }
+    size_t off = 0;
+    while (off < nbytes) {
+        size_t chunk = nbytes - off;
+        if (chunk > sizeof zero_audio) chunk = sizeof zero_audio;
+        errno = saved;
+        fn(sp, zero_audio, chunk, err);
+        if (err && *err) return;
+        off += chunk;
+    }
+}
+
+void spotter_submit_raw_data(void *sp, const void *data, size_t nbytes, void **err) {
+    submit_maybe_muted(&real_submit, "spotter_submit_raw_data", sp, data, nbytes, err);
+}
+
+void spotter_submit_raw_data_seamless(void *sp, const void *data, size_t nbytes, void **err) {
+    submit_maybe_muted(&real_submit_seamless, "spotter_submit_raw_data_seamless", sp, data, nbytes, err);
 }

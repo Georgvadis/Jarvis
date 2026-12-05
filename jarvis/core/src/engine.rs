@@ -1308,19 +1308,7 @@ impl Engine {
             }
             self.journal.note("пауза", phrase, "");
         } else if has("громче") || has("тише") {
-            if self.music_playing() {
-                // Когда играет музыка — регулируем реальную громкость колонки на градированный шаг (не ниже 5)
-                let step = crate::tools::volume_step_for_phrase(phrase);
-                let delta = if has("тише") { -step } else { step };
-                let level = crate::speakervol::speaker_volume_for_command().unwrap_or(40) + delta;
-                let target = level.clamp(5, 100);
-                flash_volume_clock(self, target);
-                let _ = crate::speakervol::set_speaker_volume(target);
-                log::info!("Джарвис: «{phrase}» — громкость колонки {target}/100 (встроенный распознаватель)");
-                if !self.player.playing() {
-                    self.end_chat("изменили громкость музыки");
-                }
-            } else if self.player.playing() {
+            if should_spotcmd_handle_volume(true, self.player.playing(), self.music_playing()) {
                 let step = if has("тише") { -10 } else { 10 };
                 let mut v = 0;
                 // громкость голоса активного ассистента (только пока он реально говорит)
@@ -3243,4 +3231,17 @@ mod tests {
         super::Engine::normalize_wake_check_pcm(&mut loud, 5000.0);
         assert_eq!(loud, vec![5000, -5000]);
     }
+
+    #[test]
+    fn spotcmd_volume_guard_blocks_listening_hijack() {
+        assert!(super::should_spotcmd_handle_volume(false, false, true));
+        assert!(!super::should_spotcmd_handle_volume(false, false, false));
+        assert!(!super::should_spotcmd_handle_volume(true, false, true));
+        assert!(super::should_spotcmd_handle_volume(true, true, true));
+        assert!(super::should_spotcmd_handle_volume(true, true, false));
+    }
+}
+
+fn should_spotcmd_handle_volume(talking: bool, player_playing: bool, music_playing: bool) -> bool {
+    (!talking && music_playing) || (talking && player_playing)
 }

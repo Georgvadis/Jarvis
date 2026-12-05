@@ -287,7 +287,10 @@ async fn run(f: Flags, store: settings::Store) {
         mic.clone().run();
     }
     #[cfg(unix)]
-    alice::watch_mic(mic.clone());
+    {
+        alice::sync_mute_marker(&f.data, store.with(|s| s.mute_alice_mic));
+        alice::watch_mic(mic.clone());
+    }
     let (listener, det) = wake::Listener::new(&f.data, &store, host.wake_training());
     let player = {
         let st = store.clone();

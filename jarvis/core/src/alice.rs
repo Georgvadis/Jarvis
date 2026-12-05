@@ -523,6 +523,18 @@ fn inode(_: &std::fs::Metadata) -> u64 {
     1
 }
 
+pub const MUTE_ALICE_FILE: &str = "mute_alice";
+
+/// Синхронизировать маркер заглушки споттеров Алисы (`<data>/mute_alice`) для `vqe_tap.so`.
+pub fn sync_mute_marker(data: &std::path::Path, muted: bool) {
+    let path = data.join(MUTE_ALICE_FILE);
+    if muted {
+        let _ = std::fs::write(&path, "1\n");
+    } else {
+        let _ = std::fs::remove_file(&path);
+    }
+}
+
 const LAUNCH: &str = "/system/vendor/quasar/launch.json";
 const RESTART_MARK: &str = "/tmp/jarvisd/alice-mic-restarted"; // /tmp в памяти: не больше раза за загрузку
 const RUN_SCRIPT: &str = "/system/vendor/quasar/run.sh";
@@ -697,5 +709,19 @@ mod tests {
         vocalize_on(addr, "Длинная фраза", Duration::from_secs(3), || cancelled.load(Ordering::SeqCst)).unwrap();
         server.join().unwrap();
         assert!(got_cancel.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn sync_mute_marker_creates_and_removes_file() {
+        let dir = std::env::temp_dir().join(format!("jarvis-mute-marker-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let marker = dir.join(super::MUTE_ALICE_FILE);
+        assert!(!marker.exists());
+        super::sync_mute_marker(&dir, true);
+        assert!(marker.exists());
+        super::sync_mute_marker(&dir, false);
+        assert!(!marker.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

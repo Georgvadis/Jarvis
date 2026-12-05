@@ -65,6 +65,7 @@ fn patch_settings(s: &mut Settings, v: &Value) -> Result<(), std::io::Error> {
         "language",
         "led",
         "own_clock",
+        "mute_alice_mic",
         "train_mode",
         "train_limit_mb",
         "night",
@@ -204,6 +205,7 @@ pub async fn settings(State(app): State<App>, Json(v): Json<Value>) -> Response 
     let s = app.store.get();
     crate::jlog::set_timezone(&s.timezone);
     app.engine.leds.configure(&s.led_for());
+    crate::alice::sync_mute_marker(&app.engine.data, s.mute_alice_mic);
     if v.get("night").is_some() {
         let store = app.store.clone();
         tokio::task::spawn_blocking(move || crate::speakervol::night_cap(&store));
@@ -460,7 +462,7 @@ mod tests {
         s.vpn.insert("chatgpt".into(), true);
         patch_settings(
             &mut s,
-            &json!({"vpn":{"youtube":true},"volume":300,"radio":false,"wake_reply_enabled":false}),
+            &json!({"vpn":{"youtube":true},"volume":300,"radio":false,"wake_reply_enabled":false,"mute_alice_mic":true}),
         )
         .unwrap();
         assert_eq!(s.password_hash, "secret");
@@ -468,6 +470,7 @@ mod tests {
         assert_eq!(s.train_limit_mb, 100);
         assert!(s.radio_off);
         assert!(!s.wake_reply_enabled);
+        assert!(s.mute_alice_mic);
         assert!(s.wake_enabled);
         assert!(s.vpn["chatgpt"] && s.vpn["youtube"]);
         assert!(patch_settings(&mut s, &json!({"password_hash":"replace"})).is_err());
