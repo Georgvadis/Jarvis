@@ -297,7 +297,7 @@ async fn run_tool(tools: &Tools, defs: &[Value], call: &Call) -> Result<String, 
         return Err("Модель вызвала необъявленный инструмент".into());
     }
     let limit = match call.name.as_str() {
-        "play_music" => 30,
+        "play_music" | "manage_podcasts" => 30,
         "music_control" => 20,
         "look_at_screen" | "start_notebook_podcast" => 40,
         _ => 15,
@@ -322,7 +322,6 @@ fn local_ollama_schemas(defs: &[Value]) -> Vec<Value> {
                     Some("home_assistant" | "xiaomi_home" | "smart_life" | "smart_home")
                 )
         })
-        .take(16)
         .map(|def| {
             json!({
                 "type": "function",
@@ -914,6 +913,26 @@ fn decode(id:&str,response:&Value)->Result<(String,Vec<Call>),String>{
         assert_eq!(out.len(), 2);
         assert_eq!(out[0]["function"]["name"], "play_music");
         assert_eq!(out[1]["function"]["name"], "save_note");
+    }
+
+    #[test]
+    fn preserves_all_non_smart_home_tools_beyond_sixteen() {
+        let mut defs = vec![
+            json!({"type": "function", "name": "home_assistant", "description": "d", "parameters": {}}),
+            json!({"type": "function", "name": "smart_home", "description": "d", "parameters": {}}),
+        ];
+        for i in 0..22 {
+            defs.push(json!({
+                "type": "function",
+                "name": format!("tool_{i}"),
+                "description": "d",
+                "parameters": {}
+            }));
+        }
+        let out = local_ollama_schemas(&defs);
+        assert_eq!(out.len(), 22);
+        assert_eq!(out[0]["function"]["name"], "tool_0");
+        assert_eq!(out[21]["function"]["name"], "tool_21");
     }
 
     #[test]

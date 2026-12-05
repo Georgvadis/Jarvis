@@ -428,70 +428,7 @@ impl Classic {
                 let send_tg = low.contains("телеграм") || low.contains("telegram");
                 modes.reset(context.tools.ambient.as_deref());
                 if let (Some(courses), Some(eng)) = (context.tools.courses.clone(), context.tools.engine()) {
-                    tokio::spawn(async move {
-                        let mut notes = String::new();
-                        let mut new_cards: Vec<(String, String)> = Vec::new();
-                        let mut weak: Vec<String> = Vec::new();
-                        if !history.is_empty() {
-                            let mut transcript = String::new();
-                            for t in history.iter().rev().take(24).rev() {
-                                let who = if t.role == "user" { "Ученик" } else { "Репетитор" };
-                                transcript.push_str(&format!("{who}: {}\n", t.content));
-                            }
-                            let sys = r#"Подведи краткий итог пройденного голосового урока. Верни ТОЛЬКО JSON:
-{"notes":"Краткий конспект в 2–3 предложениях","cards":[{"front":"новое слово/правило","back":"перевод/объяснение"}],"weak_spots":["слабое место"]}"#;
-                            let s = eng.store.get();
-                            let p = s.active_profile();
-                            if let Ok(raw) = crate::llm::ask_with_pool(
-                                &eng.host,
-                                &s,
-                                &p,
-                                sys,
-                                &transcript,
-                                &eng.tools,
-                                Vec::new(),
-                                Some(&eng.gemini_pool),
-                            )
-                            .await
-                            {
-                                let trimmed = raw.trim();
-                                let slice = trimmed
-                                    .find('{')
-                                    .and_then(|a| trimmed.rfind('}').filter(|&b| b > a).map(|b| &trimmed[a..=b]))
-                                    .unwrap_or(trimmed);
-                                if let Ok(v) = serde_json::from_str::<serde_json::Value>(slice) {
-                                    if let Some(n) = v["notes"].as_str() {
-                                        notes = n.trim().to_string();
-                                    }
-                                    if let Some(arr) = v["cards"].as_array() {
-                                        for c in arr.iter().take(6) {
-                                            if let (Some(f), Some(b)) = (c["front"].as_str(), c["back"].as_str()) {
-                                                new_cards.push((f.to_string(), b.to_string()));
-                                            }
-                                        }
-                                    }
-                                    if let Some(arr) = v["weak_spots"].as_array() {
-                                        for w in arr.iter().take(3) {
-                                            if let Some(ws) = w.as_str() {
-                                                weak.push(ws.to_string());
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if let Ok(updated) = courses.complete_lesson(&course_id, lesson_idx, notes, new_cards, weak) {
-                            let md = crate::courses::CourseStore::build_summary_markdown(&updated, Some(lesson_idx));
-                            if send_tg {
-                                crate::telegram_bot::notify_telegram(&eng.host, &eng.proxy, &md).await;
-                            }
-                            if eng.store.with(|s| s.cybernotes_enabled) {
-                                let title = format!("Урок {} — {}", lesson_idx + 1, updated.lessons[lesson_idx].title);
-                                let folder = format!("Обучение/{}", updated.title);
-                                let _ = crate::tools::save_cybernote(&eng.host, &title, &md, &["обучение".into(), updated.subject.to_lowercase()], &folder).await;
-                            }
-                        }
-                    });
+                    crate::tools::spawn_finish_tutor_lesson(eng, courses, course_id, lesson_idx, history, send_tg);
                 }
                 let done_msg = if send_tg {
                     "Отлично поработали! Сохраняю итоги урока и отправляю конспект в Telegram."
@@ -3083,7 +3020,13 @@ fn is_pure_social_or_face_turn(command: &str) -> bool {
     const ACTION_KEYWORDS: &[&str] = &[
         "включи", "выключи", "поставь", "найди", "сколько", "погод", "таймер", "будильник",
         "громк", "тише", "музык", "песн", "заметк", "список", "экран", "телеграм", "напомни",
-        "запомни", "сценари", "режим", "игр", "книг", "новост", "курс ", "доллар",
+        "запомни", "сценари", "режим", "игр", "книг", "новост", "курс", "доллар",
+        "запусти", "открой", "закрой", "удали", "убери", "отмени", "измени", "обнови",
+        "сохрани", "запиши", "прочитай", "почитай", "подкаст", "урок", "блиц", "диджей",
+        "вайб", "переключ", "позови", "останови", "стоп", "фокус", "помодоро", "брифинг",
+        "сводк", "спор", "поспорь", "камин", "дожд", "океан", "радио", "шум", "поищи",
+        "погугл", "отправь", "скинь", "пришли", "вспомни", "забудь", "глав", "цитат",
+        "лайк", "трек", "следующ", "предыдущ", "пауз", "продолж",
     ];
     if ACTION_KEYWORDS.iter().any(|k| low.contains(k)) {
         return false;
@@ -3353,6 +3296,14 @@ fn wav(pcm:&[i16])->Vec<u8>{
         assert!(!is_pure_social_or_face_turn("Привет, включи музыку"));
         assert!(!is_pure_social_or_face_turn("Какая сейчас погода?"));
         assert!(!is_pure_social_or_face_turn("Поставь таймер на 5 минут"));
+        assert!(!is_pure_social_or_face_turn("Привет, запусти урок"));
+        assert!(!is_pure_social_or_face_turn("Привет, удали заметку"));
+        assert!(!is_pure_social_or_face_turn("Спасибо, отмени таймер"));
+        assert!(!is_pure_social_or_face_turn("Привет, включи подкаст"));
+        assert!(!is_pure_social_or_face_turn("Доброе утро, сделай брифинг"));
+        assert!(!is_pure_social_or_face_turn("Привет, перейди к 3 главе"));
+        assert!(!is_pure_social_or_face_turn("Привет, включи диджея"));
+        assert!(!is_pure_social_or_face_turn("Привет, отправь в телеграм"));
     }
 
     #[cfg(feature="lua")]

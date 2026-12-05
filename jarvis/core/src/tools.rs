@@ -1047,6 +1047,58 @@ impl Tools {
         if !live_parts.is_empty() {
             b += &format!(" Сейчас на колонке: {}.", live_parts.join("; "));
         }
+        let mut avail_parts: Vec<String> = Vec::new();
+        if let Some(sc) = &self.scenarios {
+            let summary = sc.custom_summary_json();
+            if let Some(arr) = summary.as_array() {
+                let names: Vec<&str> = arr
+                    .iter()
+                    .filter_map(|v| v["name"].as_str().map(str::trim).filter(|s| !s.is_empty()))
+                    .take(8)
+                    .collect();
+                if !names.is_empty() {
+                    avail_parts.push(format!("пользовательские сценарии: {}", names.join(", ")));
+                }
+            }
+        }
+        let (dj_presets, custom_radios) = self.store.with(|s| {
+            let presets: Vec<String> = s
+                .dj_presets
+                .iter()
+                .map(|p| p.trim().to_string())
+                .filter(|p| !p.is_empty())
+                .take(6)
+                .collect();
+            let radios: Vec<String> = s
+                .custom_radios
+                .iter()
+                .take(6)
+                .map(|r| format!("{} ({})", r.name, r.id))
+                .collect();
+            (presets, radios)
+        });
+        if !dj_presets.is_empty() {
+            avail_parts.push(format!("пресеты AI-DJ: {}", dj_presets.join(", ")));
+        }
+        if !custom_radios.is_empty() {
+            avail_parts.push(format!("свои радиостанции фона: {}", custom_radios.join(", ")));
+        }
+        if let Some(cs) = &self.courses {
+            let list = cs.list_json();
+            if let Some(arr) = list["courses"].as_array() {
+                let titles: Vec<&str> = arr
+                    .iter()
+                    .filter_map(|c| c["title"].as_str().map(str::trim).filter(|s| !s.is_empty()))
+                    .take(6)
+                    .collect();
+                if !titles.is_empty() {
+                    avail_parts.push(format!("курсы: {}", titles.join(", ")));
+                }
+            }
+        }
+        if !avail_parts.is_empty() {
+            b += &format!(" Доступно на колонке: {}.", avail_parts.join("; "));
+        }
         // Independent providers must not add their cold-start delays together.
         // Definitions are still prepared after context, so their first catalog is ready.
         let ha=async{if self.use_ch("homeassistant") && self.ha_alive().await{as_str(&self.vendor("homeassistant","context",Value::Null,Duration::from_secs(4)).await.unwrap_or_default())}else{String::new()}};
@@ -1224,18 +1276,43 @@ impl Tools {
                     "required": ["path"]
                 }
             }));
+            defs.push(json!({
+                "type": "function",
+                "name": "update_note",
+                "description": "Полностью обновить содержимое существующей заметки CyberNotes по её пути (path). Перед изменением прочитай заметку через read_note или search_notes, чтобы не потерять нужный текст.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string", "description": "путь к заметке из результатов search_notes (например «Голосовые заметки/Идея.md»)"},
+                        "content": {"type": "string", "description": "полный обновлённый Markdown-текст заметки"}
+                    },
+                    "required": ["path", "content"]
+                }
+            }));
+            defs.push(json!({
+                "type": "function",
+                "name": "delete_note",
+                "description": "Удалить заметку из CyberNotes по её пути (path), когда хозяин явно просит удалить заметку.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string", "description": "путь к заметке из результатов search_notes"}
+                    },
+                    "required": ["path"]
+                }
+            }));
         }
         if self.dj.is_some() && self.music.is_some() && self.host.provider("youtube").is_ok() {
             defs.push(json!({
                 "type": "function",
                 "name": "start_ai_dj",
-                "description": "Запустить персонального AI-DJ: колонка подберёт тематическую волну на YouTube под нужное настроение/вайб и будет делать короткие радио-подводки между треками.",
+                "description": "Управлять персональным AI-DJ на колонке: запустить волну по настроению или пресету (start), остановить (stop), переключить трек (next), лайкнуть текущий трек (like), скорректировать вайб на лету (vibe — например «поспокойнее» или «бодрее») или показать сохранённые пресеты (list_presets).",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "mood": {"type": "string", "description": "описание вайба/настроения, например «ночной Токио синтвейв» или «чилл аниме OST»"}
-                    },
-                    "required": ["mood"]
+                        "action": {"type": "string", "enum": ["start", "stop", "next", "like", "vibe", "list_presets"], "description": "действие с AI-DJ (по умолчанию start)"},
+                        "mood": {"type": "string", "description": "настроение/вайб или название пресета (для start) либо пожелание к вайбу (для vibe)"}
+                    }
                 }
             }));
         }
@@ -1252,6 +1329,19 @@ impl Tools {
                 }
             }
         }));
+        defs.push(json!({
+            "type": "function",
+            "name": "manage_podcasts",
+            "description": "Работа с архивом сохранённых выпусков подкастов колонки: показать список выпусков (list), включить/переслушать выпуск на колонке (play) или собрать MP3 и отправить выпуск в Telegram (send_telegram).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["list", "play", "send_telegram"], "description": "list — список выпусков; play — переслушать выпуск на колонке; send_telegram — отправить MP3 в Telegram"},
+                    "id_or_query": {"type": "string", "description": "id или часть названия выпуска (если не указано — берётся самый свежий выпуск)"}
+                },
+                "required": ["action"]
+            }
+        }));
         if self.ambient.is_some() {
             defs.push(json!({
                 "type": "function",
@@ -1261,7 +1351,7 @@ impl Tools {
                     "type": "object",
                     "properties": {
                         "action": {"type": "string", "enum": ["start", "stop", "volume", "sleep"], "description": "start — включить звук/радио; stop — выключить фон; volume — громкость фона; sleep — таймер отключения фона"},
-                        "preset": {"type": "string", "description": "fireplace (камин), rain (дождь), ocean (океан), white (мягкий шум), lofi, jazz, chill"},
+                        "preset": {"type": "string", "description": "fireplace (камин), rain (дождь), ocean (океан), white (мягкий шум), lofi, jazz, chill, либо id/название пользовательской радиостанции из контекста"},
                         "volume": {"type": "integer", "description": "громкость фона от 5 до 100 (для action=volume)"},
                         "sleep_minutes": {"type": "integer", "description": "через сколько минут выключить фон, 0 — отменить таймер (для action=sleep)"}
                     },
@@ -1273,14 +1363,15 @@ impl Tools {
             defs.push(json!({
                 "type": "function",
                 "name": "manage_timer",
-                "description": "Нативные таймеры и голосовые напоминания на колонке (без Алисы): поставить таймер или напоминание через N минут/секунд, проверить активные таймеры или отменить их.",
+                "description": "Нативные таймеры и голосовые напоминания на колонке (без Алисы): поставить таймер или напоминание через N минут/секунд, проверить активные таймеры, отменить один таймер или отменить все.",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "action": {"type": "string", "enum": ["set", "sleep", "list", "cancel_all"], "description": "set — поставить таймер/напоминание; sleep — тихий таймер сна: через N минут выключить музыку, Яндекс Музыку, фон и всё воспроизведение без сигнала; list — какие таймеры идут; cancel_all — снять все таймеры"},
-                        "minutes": {"type": "number", "description": "длительность в минутах (для set)"},
-                        "seconds": {"type": "integer", "description": "длительность в секундах (если указаны секунды, для set)"},
-                        "label": {"type": "string", "description": "короткая подпись таймера или текст напоминания, например «Чай» или «Проверить духовку»"}
+                        "action": {"type": "string", "enum": ["set", "sleep", "list", "cancel", "cancel_all"], "description": "set — поставить таймер/напоминание; sleep — тихий таймер сна: через N минут выключить музыку, Яндекс Музыку, фон и всё воспроизведение без сигнала; list — какие таймеры идут; cancel — отменить один конкретный таймер по названию или id; cancel_all — снять все таймеры"},
+                        "minutes": {"type": "number", "description": "длительность в минутах (для set/sleep)"},
+                        "seconds": {"type": "integer", "description": "длительность в секундах (если указаны секунды, для set/sleep)"},
+                        "label": {"type": "string", "description": "короткая подпись таймера или текст напоминания, например «Чай» или «Проверить духовку»"},
+                        "id_or_query": {"type": "string", "description": "id или часть названия таймера (для cancel; если активен один таймер — можно не указывать)"}
                     },
                     "required": ["action"]
                 }
@@ -1315,12 +1406,31 @@ impl Tools {
             defs.push(json!({
                 "type": "function",
                 "name": "control_book",
-                "description": "Управление аудиокнигой на колонке: пересказать суть («на чём остановились»), поставить на паузу, сохранить цитату в CyberNotes или поставить таймер сна для книги.",
+                "description": "Управление аудиокнигой на колонке: посмотреть список загруженных книг (list), начать или продолжить чтение (play), поставить на паузу (pause), перейти к главе по номеру (jump_chapter), пересказать суть (recap), сохранить цитату в CyberNotes (save_quote) или поставить таймер сна (sleep).",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "action": {"type": "string", "enum": ["recap", "pause", "save_quote", "sleep"]},
+                        "action": {"type": "string", "enum": ["list", "play", "pause", "jump_chapter", "recap", "save_quote", "sleep"]},
+                        "book": {"type": "string", "description": "название или id книги из списка (необязательно для play — если не указано, продолжится текущая или первая книга)"},
+                        "chapter": {"type": "integer", "description": "номер главы начиная с 1 (для jump_chapter)"},
                         "sleep_minutes": {"type": "integer", "description": "минуты до остановки книги (для sleep)"}
+                    },
+                    "required": ["action"]
+                }
+            }));
+        }
+        if self.courses.is_some() {
+            defs.push(json!({
+                "type": "function",
+                "name": "manage_courses",
+                "description": "Управление курсами и голосовым репетитором на колонке: посмотреть список курсов и прогресс (list), запустить/продолжить урок (start_lesson), запустить блиц-проверку по карточкам (blitz) или завершить текущий урок с сохранением конспекта (finish).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "action": {"type": "string", "enum": ["list", "start_lesson", "blitz", "finish"]},
+                        "course": {"type": "string", "description": "название, предмет или id курса (для start_lesson и blitz; если не указано — первый курс)"},
+                        "lesson": {"type": "integer", "description": "номер урока начиная с 1 (необязательно для start_lesson)"},
+                        "send_telegram": {"type": "boolean", "description": "true — отправить конспект урока в Telegram при завершении (для finish)"}
                     },
                     "required": ["action"]
                 }
@@ -1686,6 +1796,21 @@ impl Tools {
                 Err(e) => format!("Не удалось прочитать заметку: {e}"),
             };
         }
+        if name == "update_note" {
+            let path = field("path");
+            let content = a.get("content").and_then(Value::as_str).unwrap_or("").to_string();
+            return match update_cybernote(&self.host, &path, &content).await {
+                Ok(p) => format!("Обновил заметку «{p}» в CyberNotes."),
+                Err(e) => format!("Не удалось обновить заметку: {e}"),
+            };
+        }
+        if name == "delete_note" {
+            let path = field("path");
+            return match delete_cybernote(&self.host, &path).await {
+                Ok(()) => format!("Удалил заметку «{path}» из CyberNotes."),
+                Err(e) => format!("Не удалось удалить заметку: {e}"),
+            };
+        }
         if name == "search_notes" {
             let q = field("query");
             return match semantic_search_all(&self.host, self.memory.as_deref(), &q, 6).await {
@@ -1734,10 +1859,43 @@ impl Tools {
             && let Some(dj) = &self.dj
             && let Some(eng) = self.engine()
         {
-            let mood = field("mood");
-            return match dj.start(eng, mood.clone()) {
-                Ok(st) => format!("Запускаю волну «{}»!", st["station"].as_str().unwrap_or(&mood)),
-                Err(e) => e,
+            let act = resolve_dj_action(&a);
+            return match act.as_str() {
+                "stop" => {
+                    dj.stop(Some(&eng));
+                    "AI-DJ выключен.".into()
+                }
+                "next" => {
+                    if !dj.is_active() {
+                        "AI-DJ сейчас не запущен.".into()
+                    } else {
+                        dj.next_with(&eng);
+                        "Переключаю на следующий трек AI-DJ.".into()
+                    }
+                }
+                "like" => dj.like(&eng).await,
+                "list_presets" => {
+                    let presets = self.store.with(|s| s.dj_presets.clone());
+                    if presets.is_empty() {
+                        "Сохранённых пресетов AI-DJ пока нет.".into()
+                    } else {
+                        format!("Сохранённые пресеты AI-DJ: {}.", presets.join(", "))
+                    }
+                }
+                "vibe" => {
+                    let hint = field("mood");
+                    match dj.adjust_vibe(eng, hint.clone()) {
+                        Ok(st) => format!("Обновил вайб AI-DJ: «{}».", st["mood"].as_str().unwrap_or(&hint)),
+                        Err(e) => e,
+                    }
+                }
+                _ => {
+                    let mood = field("mood");
+                    match dj.start(eng, mood.clone()) {
+                        Ok(st) => format!("Запускаю волну «{}»!", st["station"].as_str().unwrap_or(&mood)),
+                        Err(e) => e,
+                    }
+                }
             };
         }
         if name == "start_notebook_podcast"
@@ -1789,9 +1947,30 @@ impl Tools {
                         "чилл" | "chill" => "chill",
                         other => other,
                     };
-                    match amb.start(if id.is_empty() { "fireplace" } else { id }) {
+                    let target = if id.is_empty() { "fireplace" } else { id };
+                    match amb.start(target) {
                         Ok(lbl) => format!("Включил фон: {lbl}."),
-                        Err(e) => format!("Не получилось включить фон: {e}"),
+                        Err(first_err) => {
+                            let matched_id = (!raw.is_empty()).then(|| {
+                                self.store.with(|s| {
+                                    s.custom_radios
+                                        .iter()
+                                        .find(|r| {
+                                            r.id.eq_ignore_ascii_case(&raw)
+                                                || r.name.to_lowercase().contains(&raw)
+                                        })
+                                        .map(|r| r.id.clone())
+                                })
+                            }).flatten();
+                            if let Some(cid) = matched_id {
+                                match amb.start(&cid) {
+                                    Ok(lbl) => format!("Включил фон: {lbl}."),
+                                    Err(e) => format!("Не получилось включить фон: {e}"),
+                                }
+                            } else {
+                                format!("Не получилось включить фон: {first_err}")
+                            }
+                        }
                     }
                 }
             };
@@ -1816,6 +1995,29 @@ impl Tools {
                             })
                             .collect();
                         format!("Активные таймеры: {}.", list.join("; "))
+                    }
+                }
+                "cancel" => {
+                    let timers = sch.active_timers_json();
+                    let arr = timers.as_array().map(Vec::as_slice).unwrap_or(&[]);
+                    if arr.is_empty() {
+                        return "Активных таймеров сейчас нет.".into();
+                    }
+                    let q = {
+                        let iq = field("id_or_query");
+                        if iq.is_empty() { field("label") } else { iq }
+                    };
+                    if let Some((id, lbl)) = match_timer_id(arr, &q) {
+                        if sch.cancel_timer(&id) {
+                            format!("Отменил таймер «{lbl}».")
+                        } else {
+                            "Таймер уже завершился.".into()
+                        }
+                    } else if q.is_empty() {
+                        let labels: Vec<&str> = arr.iter().filter_map(|t| t["label"].as_str()).collect();
+                        format!("Сейчас активно несколько таймеров ({}). Уточните, какой именно отменить.", labels.join(", "))
+                    } else {
+                        format!("Не нашёл активный таймер «{q}».")
                     }
                 }
                 "cancel_all" => {
@@ -1932,6 +2134,93 @@ impl Tools {
         {
             let action = field("action");
             return match action.as_str() {
+                "list" => {
+                    let srv = local_voice_url(&self.host);
+                    let resp = match crate::net::direct()
+                        .get(format!("{srv}/books"))
+                        .timeout(Duration::from_secs(6))
+                        .send()
+                        .await
+                    {
+                        Ok(r) if r.status().is_success() => r.json::<Value>().await.unwrap_or_default(),
+                        Ok(r) => return format!("Не удалось получить список книг (HTTP {}).", r.status()),
+                        Err(e) => return format!("Сервер книг недоступен: {e}"),
+                    };
+                    let books = resp["books"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+                    if books.is_empty() {
+                        "В библиотеке пока нет загруженных книг.".into()
+                    } else {
+                        let items: Vec<String> = books
+                            .iter()
+                            .take(10)
+                            .filter_map(|b| {
+                                let title = b["title"].as_str().unwrap_or("").trim();
+                                if title.is_empty() {
+                                    return None;
+                                }
+                                let author = b["author"].as_str().unwrap_or("").trim();
+                                if author.is_empty() {
+                                    Some(format!("«{title}»"))
+                                } else {
+                                    Some(format!("«{title}» ({author})"))
+                                }
+                            })
+                            .collect();
+                        format!("Загруженные книги: {}.", items.join("; "))
+                    }
+                }
+                "play" => {
+                    let query = field("book");
+                    let mut book_id: Option<String> = None;
+                    if !query.is_empty() {
+                        let srv = local_voice_url(&self.host);
+                        let resp = match crate::net::direct()
+                            .get(format!("{srv}/books"))
+                            .timeout(Duration::from_secs(6))
+                            .send()
+                            .await
+                        {
+                            Ok(r) if r.status().is_success() => r.json::<Value>().await.unwrap_or_default(),
+                            Ok(r) => return format!("Не удалось открыть библиотеку книг (HTTP {}).", r.status()),
+                            Err(e) => return format!("Сервер книг недоступен: {e}"),
+                        };
+                        let books = resp["books"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+                        if books.is_empty() {
+                            return "В библиотеке пока нет загруженных книг.".into();
+                        }
+                        if let Some((matched_id, _)) = match_book_id(books, &query) {
+                            book_id = Some(matched_id);
+                        } else {
+                            let avail: Vec<&str> = books
+                                .iter()
+                                .take(6)
+                                .filter_map(|b| b["title"].as_str())
+                                .collect();
+                            return format!("Не нашёл книгу «{query}». Доступные книги: {}.", avail.join(", "));
+                        }
+                    }
+                    match reader.start(eng, book_id, None).await {
+                        Ok(st) => {
+                            let t = st["title"].as_str().unwrap_or("").trim();
+                            if t.is_empty() {
+                                "Запустил чтение аудиокниги.".into()
+                            } else {
+                                format!("Включаю книгу «{t}».")
+                            }
+                        }
+                        Err(e) => e,
+                    }
+                }
+                "jump_chapter" => {
+                    let ch = a.get("chapter").and_then(Value::as_u64).unwrap_or(0);
+                    if ch == 0 {
+                        return "Укажите номер главы (начиная с 1).".into();
+                    }
+                    reader
+                        .jump_chapter(eng, None, (ch as usize).saturating_sub(1))
+                        .await
+                        .unwrap_or_else(|e| e)
+                }
                 "pause" => {
                     reader.stop();
                     "Чтение книги поставлено на паузу.".into()
@@ -2302,6 +2591,229 @@ impl Tools {
                 f.stop();
             }
             return "Всё остановила — полная тишина.".into();
+        }
+        if name == "manage_courses" {
+            let Some(courses) = &self.courses else {
+                return "Модуль курсов недоступен.".into();
+            };
+            let act = field("action").to_lowercase();
+            return match act.as_str() {
+                "list" => {
+                    let list = courses.list_json();
+                    let arr = list["courses"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+                    if arr.is_empty() {
+                        "Курсов пока нет — их можно создать в веб-панели.".into()
+                    } else {
+                        let items: Vec<String> = arr
+                            .iter()
+                            .take(10)
+                            .map(|c| {
+                                let title = c["title"].as_str().unwrap_or("Курс");
+                                let total = c["lessons"].as_array().map(Vec::len).unwrap_or(0);
+                                let cur = c["current_lesson"].as_u64().unwrap_or(0) as usize;
+                                let cards_len = c["cards"].as_array().map(Vec::len).unwrap_or(0);
+                                format!("«{title}» (урок {}/{}, карточек: {cards_len})", (cur + 1).min(total.max(1)), total)
+                            })
+                            .collect();
+                        format!("Доступные курсы: {}.", items.join("; "))
+                    }
+                }
+                "start_lesson" => {
+                    let Some(modes) = &self.modes else {
+                        return "Режим репетитора недоступен.".into();
+                    };
+                    let Some(course) = courses.find_by_id_or_name(&field("course")) else {
+                        return "Курсов пока нет — сначала создайте курс в веб-панели.".into();
+                    };
+                    if course.lessons.is_empty() {
+                        return format!("В курсе «{}» пока нет уроков.", course.title);
+                    }
+                    let idx = a
+                        .get("lesson")
+                        .and_then(Value::as_u64)
+                        .filter(|&n| n >= 1)
+                        .map(|n| ((n - 1) as usize).min(course.lessons.len().saturating_sub(1)))
+                        .unwrap_or_else(|| course.current_lesson.min(course.lessons.len().saturating_sub(1)));
+                    match courses.mark_lesson_started(&course.id, idx) {
+                        Ok((c, i)) => {
+                            let prompt = crate::courses::CourseStore::build_tutor_prompt(&c, i);
+                            let title = c.lessons[i].title.clone();
+                            modes.activate(
+                                crate::modes::SpecialMode::Tutor {
+                                    course_id: c.id.clone(),
+                                    lesson_idx: i,
+                                    title,
+                                    prompt,
+                                    bilingual: c.bilingual,
+                                },
+                                self.ambient.as_deref(),
+                            )
+                        }
+                        Err(e) => e,
+                    }
+                }
+                "blitz" => {
+                    let Some(modes) = &self.modes else {
+                        return "Режим репетитора недоступен.".into();
+                    };
+                    let Some(course) = courses.find_by_id_or_name(&field("course")) else {
+                        return "Курсов пока нет — сначала создайте курс в веб-панели.".into();
+                    };
+                    let prompt = crate::courses::CourseStore::build_blitz_prompt(&course);
+                    modes.activate(
+                        crate::modes::SpecialMode::Tutor {
+                            course_id: course.id.clone(),
+                            lesson_idx: course.current_lesson,
+                            title: format!("Блиц: {}", course.title),
+                            prompt,
+                            bilingual: course.bilingual,
+                        },
+                        self.ambient.as_deref(),
+                    )
+                }
+                "finish" => {
+                    let Some(modes) = &self.modes else {
+                        return "Режим репетитора недоступен.".into();
+                    };
+                    if let crate::modes::SpecialMode::Tutor { course_id, lesson_idx, .. } = modes.current() {
+                        let history = modes.history();
+                        let send_tg = a.get("send_telegram").and_then(Value::as_bool).unwrap_or(false);
+                        modes.reset(self.ambient.as_deref());
+                        if let Some(eng) = self.engine() {
+                            spawn_finish_tutor_lesson(eng, courses.clone(), course_id, lesson_idx, history, send_tg);
+                        }
+                        if send_tg {
+                            "Урок завершён! Сохраняю конспект и отправляю в Telegram.".into()
+                        } else {
+                            "Урок завершён! Сохраняю конспект и новые карточки.".into()
+                        }
+                    } else {
+                        "Сейчас не идёт активный урок.".into()
+                    }
+                }
+                _ => "Неизвестное действие с курсами.".into(),
+            };
+        }
+        if name == "manage_podcasts" {
+            let act = field("action").to_lowercase();
+            let srv = local_voice_url(&self.host);
+            let list_v = match crate::net::direct()
+                .get(format!("{srv}/podcasts"))
+                .timeout(Duration::from_secs(6))
+                .send()
+                .await
+            {
+                Ok(r) if r.status().is_success() => r.json::<Value>().await.unwrap_or_default(),
+                Ok(r) => return format!("Не удалось загрузить архив подкастов (HTTP {}).", r.status()),
+                Err(e) => return format!("Сервер подкастов недоступен: {e}"),
+            };
+            let episodes = list_v["episodes"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+            return match act.as_str() {
+                "list" => {
+                    if episodes.is_empty() {
+                        "В архиве пока нет сохранённых подкастов.".into()
+                    } else {
+                        let items: Vec<String> = episodes
+                            .iter()
+                            .take(8)
+                            .filter_map(|e| {
+                                let title = e["title"].as_str().unwrap_or("Выпуск").trim();
+                                let id = e["id"].as_str().unwrap_or("");
+                                if id.is_empty() {
+                                    None
+                                } else {
+                                    Some(format!("«{title}» (id: {id})"))
+                                }
+                            })
+                            .collect();
+                        format!("Сохранённые выпуски подкастов: {}.", items.join("; "))
+                    }
+                }
+                "play" => {
+                    let Some(eng) = self.engine() else {
+                        return "Воспроизведение недоступно.".into();
+                    };
+                    let Some(ep) = match_podcast_episode(episodes, &field("id_or_query")) else {
+                        return "Не нашёл такой выпуск в архиве подкастов.".into();
+                    };
+                    let id = ep["id"].as_str().unwrap_or("");
+                    if !valid_podcast_id(id) {
+                        return "Неверный идентификатор выпуска подкаста.".into();
+                    }
+                    let resp = match crate::net::direct()
+                        .get(format!("{srv}/podcasts/{id}"))
+                        .timeout(Duration::from_secs(6))
+                        .send()
+                        .await
+                    {
+                        Ok(r) if r.status().is_success() => r.json::<Value>().await.unwrap_or_default(),
+                        Ok(r) => return format!("Выпуск не найден (HTTP {}).", r.status()),
+                        Err(e) => return format!("Сервер подкастов недоступен: {e}"),
+                    };
+                    let title = resp["title"].as_str().unwrap_or("Выпуск").to_string();
+                    let turns: Vec<(String, String)> = resp["turns"]
+                        .as_array()
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|t| {
+                                    let txt = t["text"].as_str()?.trim().to_string();
+                                    if txt.is_empty() {
+                                        return None;
+                                    }
+                                    Some((t["speaker"].as_str().unwrap_or("").to_string(), txt))
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    match crate::debate::spawn_replay_podcast(eng, title.clone(), turns, None, None) {
+                        Ok(()) => format!("Включаю выпуск подкаста «{title}»!"),
+                        Err(e) => e,
+                    }
+                }
+                "send_telegram" => {
+                    let Some(eng) = self.engine() else {
+                        return "Отправка в Telegram недоступна.".into();
+                    };
+                    let Some(ep) = match_podcast_episode(episodes, &field("id_or_query")) else {
+                        return "Не нашёл такой выпуск в архиве подкастов.".into();
+                    };
+                    let id = ep["id"].as_str().unwrap_or("");
+                    if !valid_podcast_id(id) {
+                        return "Неверный идентификатор выпуска подкаста.".into();
+                    }
+                    let title = ep["title"].as_str().unwrap_or("Подкаст Jarvis").to_string();
+                    let base = srv.clone();
+                    let ep_id = id.to_string();
+                    let ep_title = title.clone();
+                    let host = self.host.clone();
+                    tokio::spawn(async move {
+                        let mp3_url = format!("{base}/podcasts/{ep_id}/mp3");
+                        match crate::net::direct().get(&mp3_url).timeout(Duration::from_secs(180)).send().await {
+                            Ok(resp) if resp.status().is_success() => match resp.bytes().await {
+                                Ok(bytes) => {
+                                    match crate::telegram_bot::send_audio_telegram(
+                                        &host,
+                                        &eng.proxy,
+                                        &bytes,
+                                        &format!("podcast-{ep_id}.mp3"),
+                                        &ep_title,
+                                    )
+                                    .await
+                                    {
+                                        Ok(()) => eng.journal.note("подкаст", &format!("MP3 «{ep_title}» отправлен в Telegram"), ""),
+                                        Err(e) => eng.journal.note("подкаст", &format!("Ошибка отправки MP3 в Telegram: {e}"), ""),
+                                    }
+                                }
+                                Err(e) => eng.journal.note("подкаст", &format!("Ошибка чтения MP3: {e}"), ""),
+                            },
+                            Ok(resp) => eng.journal.note("подкаст", &format!("Не удалось собрать MP3 подкаста (HTTP {})", resp.status()), ""),
+                            Err(e) => eng.journal.note("подкаст", &format!("jarvis-voice недоступен при сборке MP3: {e}"), ""),
+                        }
+                    });
+                    format!("Собираю MP3 выпуска «{title}» и отправляю в Telegram — скоро придёт.")
+                }
+                _ => "Неизвестное действие с подкастами.".into(),
+            };
         }
         if name == "manage_list" {
             let act = field("action").to_lowercase();
@@ -2683,6 +3195,68 @@ pub async fn read_cybernote(host: &Host, path: &str) -> Result<String, String> {
     } else {
         Ok(truncated)
     }
+}
+
+pub(crate) fn valid_note_path(p: &str) -> bool {
+    !p.is_empty()
+        && p.len() <= 300
+        && !p.starts_with('/')
+        && !p.contains('\\')
+        && !p.contains('\0')
+        && !p.chars().any(char::is_control)
+        && p.to_lowercase().ends_with(".md")
+        && p.split('/').all(|seg| !seg.is_empty() && seg != "." && seg != ".." && !seg.starts_with('.'))
+}
+
+pub(crate) fn valid_podcast_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+pub async fn update_cybernote(host: &Host, path: &str, content: &str) -> Result<String, String> {
+    let clean_path = path.trim();
+    if !valid_note_path(clean_path) {
+        return Err("Недопустимый путь заметки".into());
+    }
+    if content.trim().is_empty() || content.chars().count() > 100_000 || content.len() > 256_000 {
+        return Err("Текст заметки должен быть от 1 до 100000 символов".into());
+    }
+    let srv = local_voice_url(host);
+    let resp = crate::net::direct()
+        .put(format!("{srv}/notes/update"))
+        .json(&json!({"path": clean_path, "content": content}))
+        .timeout(Duration::from_secs(8))
+        .send()
+        .await
+        .map_err(|e| format!("Сервер заметок недоступен: {e}"))?;
+    let status = resp.status();
+    let v: Value = resp.json().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(v["detail"].as_str().unwrap_or("Не удалось обновить заметку").to_string());
+    }
+    Ok(clean_path.to_string())
+}
+
+pub async fn delete_cybernote(host: &Host, path: &str) -> Result<(), String> {
+    let clean_path = path.trim();
+    if !valid_note_path(clean_path) {
+        return Err("Недопустимый путь заметки".into());
+    }
+    let srv = local_voice_url(host);
+    let resp = crate::net::direct()
+        .delete(format!("{srv}/notes/delete"))
+        .query(&[("path", clean_path)])
+        .timeout(Duration::from_secs(6))
+        .send()
+        .await
+        .map_err(|e| format!("Сервер заметок недоступен: {e}"))?;
+    let status = resp.status();
+    let v: Value = resp.json().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(v["detail"].as_str().unwrap_or("Не удалось удалить заметку").to_string());
+    }
+    Ok(())
 }
 
 pub async fn search_cybernotes(host: &Host, query: &str) -> Result<String, String> {
@@ -3215,6 +3789,178 @@ fn parse_sleep_sound_intent(text: &str) -> Option<&'static str> {
     None
 }
 
+fn match_timer_id(timers: &[Value], query: &str) -> Option<(String, String)> {
+    if timers.is_empty() {
+        return None;
+    }
+    let q = query.trim().to_lowercase().replace('ё', "е");
+    if q.is_empty() {
+        if timers.len() == 1 {
+            let id = timers[0]["id"].as_str()?.to_string();
+            let lbl = timers[0]["label"].as_str().unwrap_or("Таймер").to_string();
+            return Some((id, lbl));
+        }
+        return None;
+    }
+    for t in timers {
+        let id = t["id"].as_str().unwrap_or("");
+        if !id.is_empty() && id.eq_ignore_ascii_case(&q) {
+            return Some((id.to_string(), t["label"].as_str().unwrap_or("Таймер").to_string()));
+        }
+    }
+    for t in timers {
+        let lbl = t["label"].as_str().unwrap_or("");
+        let lbl_norm = lbl.to_lowercase().replace('ё', "е");
+        if lbl_norm == q
+            && let Some(id) = t["id"].as_str()
+        {
+            return Some((id.to_string(), lbl.to_string()));
+        }
+    }
+    for t in timers {
+        let lbl = t["label"].as_str().unwrap_or("");
+        let lbl_norm = lbl.to_lowercase().replace('ё', "е");
+        if (lbl_norm.contains(&q) || (!lbl_norm.is_empty() && q.contains(&lbl_norm)))
+            && let Some(id) = t["id"].as_str()
+        {
+            return Some((id.to_string(), lbl.to_string()));
+        }
+    }
+    None
+}
+
+fn resolve_dj_action(a: &Value) -> String {
+    let raw = a.get("action").and_then(Value::as_str).unwrap_or("").trim().to_lowercase();
+    if raw.is_empty() { "start".into() } else { raw }
+}
+
+fn match_book_id(books: &[Value], query: &str) -> Option<(String, String)> {
+    let q = query.trim().to_lowercase().replace('ё', "е");
+    if q.is_empty() {
+        return None;
+    }
+    for b in books {
+        let id = b["id"].as_str().unwrap_or("");
+        if !id.is_empty() && id.eq_ignore_ascii_case(&q) {
+            return Some((id.to_string(), b["title"].as_str().unwrap_or("").to_string()));
+        }
+    }
+    for b in books {
+        let title = b["title"].as_str().unwrap_or("");
+        let author = b["author"].as_str().unwrap_or("");
+        let t_norm = title.to_lowercase().replace('ё', "е");
+        let a_norm = author.to_lowercase().replace('ё', "е");
+        if (t_norm.contains(&q) || a_norm.contains(&q))
+            && let Some(id) = b["id"].as_str()
+        {
+            return Some((id.to_string(), title.to_string()));
+        }
+    }
+    None
+}
+
+fn match_podcast_episode<'a>(episodes: &'a [Value], id_or_query: &str) -> Option<&'a Value> {
+    if episodes.is_empty() {
+        return None;
+    }
+    let q = id_or_query.trim().to_lowercase().replace('ё', "е");
+    if q.is_empty() {
+        return episodes.first();
+    }
+    if let Some(ep) = episodes.iter().find(|e| e["id"].as_str().unwrap_or("").eq_ignore_ascii_case(&q)) {
+        return Some(ep);
+    }
+    episodes.iter().find(|e| {
+        e["title"]
+            .as_str()
+            .unwrap_or("")
+            .to_lowercase()
+            .replace('ё', "е")
+            .contains(&q)
+    })
+}
+
+pub(crate) fn spawn_finish_tutor_lesson(
+    eng: Arc<crate::engine::Engine>,
+    courses: Arc<crate::courses::CourseStore>,
+    course_id: String,
+    lesson_idx: usize,
+    history: Vec<crate::llm::Turn>,
+    send_tg: bool,
+) {
+    tokio::spawn(async move {
+        let mut notes = String::new();
+        let mut new_cards: Vec<(String, String)> = Vec::new();
+        let mut weak: Vec<String> = Vec::new();
+        if !history.is_empty() {
+            let mut transcript = String::new();
+            for t in history.iter().rev().take(24).rev() {
+                let who = if t.role == "user" { "Ученик" } else { "Репетитор" };
+                transcript.push_str(&format!("{who}: {}\n", t.content));
+            }
+            let sys = r#"Подведи краткий итог пройденного голосового урока. Верни ТОЛЬКО JSON:
+{"notes":"Краткий конспект в 2–3 предложениях","cards":[{"front":"новое слово/правило","back":"перевод/объяснение"}],"weak_spots":["слабое место"]}"#;
+            let s = eng.store.get();
+            let p = s.active_profile();
+            if let Ok(raw) = crate::llm::ask_with_pool(
+                &eng.host,
+                &s,
+                &p,
+                sys,
+                &transcript,
+                &eng.tools,
+                Vec::new(),
+                Some(&eng.gemini_pool),
+            )
+            .await
+            {
+                let trimmed = raw.trim();
+                let slice = trimmed
+                    .find('{')
+                    .and_then(|a| trimmed.rfind('}').filter(|&b| b > a).map(|b| &trimmed[a..=b]))
+                    .unwrap_or(trimmed);
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(slice) {
+                    if let Some(n) = v["notes"].as_str() {
+                        notes = n.trim().to_string();
+                    }
+                    if let Some(arr) = v["cards"].as_array() {
+                        for c in arr.iter().take(6) {
+                            if let (Some(f), Some(b)) = (c["front"].as_str(), c["back"].as_str()) {
+                                new_cards.push((f.to_string(), b.to_string()));
+                            }
+                        }
+                    }
+                    if let Some(arr) = v["weak_spots"].as_array() {
+                        for w in arr.iter().take(3) {
+                            if let Some(ws) = w.as_str() {
+                                weak.push(ws.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Ok(updated) = courses.complete_lesson(&course_id, lesson_idx, notes, new_cards, weak) {
+            let md = crate::courses::CourseStore::build_summary_markdown(&updated, Some(lesson_idx));
+            if send_tg {
+                crate::telegram_bot::notify_telegram(&eng.host, &eng.proxy, &md).await;
+            }
+            if eng.store.with(|s| s.cybernotes_enabled) {
+                let title = format!("Урок {} — {}", lesson_idx + 1, updated.lessons[lesson_idx].title);
+                let folder = format!("Обучение/{}", updated.title);
+                let _ = save_cybernote(
+                    &eng.host,
+                    &title,
+                    &md,
+                    &["обучение".into(), updated.subject.to_lowercase()],
+                    &folder,
+                )
+                .await;
+            }
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3378,5 +4124,212 @@ mod tests {
             extract_diary_entry("Запиши мысль — проверить бэкап"),
             Some(("Мысль", "проверить бэкап".into()))
         );
+    }
+
+    #[test]
+    fn validates_note_paths_and_podcast_ids() {
+        assert!(valid_note_path("note.md"));
+        assert!(valid_note_path("Папка/Тест.MD"));
+        assert!(!valid_note_path(""));
+        assert!(!valid_note_path("/etc/a.md"));
+        assert!(!valid_note_path("../a.md"));
+        assert!(!valid_note_path(".hidden/a.md"));
+        assert!(!valid_note_path("a\\b.md"));
+        assert!(!valid_note_path("a.txt"));
+        assert!(!valid_note_path("a\n.md"));
+
+        assert!(valid_podcast_id("ep_123-abc"));
+        assert!(!valid_podcast_id(""));
+        assert!(!valid_podcast_id("../x"));
+        assert!(!valid_podcast_id("a/b"));
+        assert!(!valid_podcast_id("a b"));
+    }
+
+    #[test]
+    fn matches_timers_books_podcasts_and_dj_action() {
+        let one = vec![json!({"id": "t1", "label": "Чай"})];
+        assert_eq!(match_timer_id(&one, ""), Some(("t1".into(), "Чай".into())));
+
+        let two = vec![
+            json!({"id": "t1", "label": "Чай"}),
+            json!({"id": "t2", "label": "Запеканка с мёдом"}),
+        ];
+        assert_eq!(match_timer_id(&two, ""), None);
+        assert_eq!(match_timer_id(&two, "медом"), Some(("t2".into(), "Запеканка с мёдом".into())));
+        assert_eq!(match_timer_id(&two, "T1"), Some(("t1".into(), "Чай".into())));
+
+        assert_eq!(resolve_dj_action(&json!({"mood": "chill"})), "start");
+        assert_eq!(resolve_dj_action(&json!({"action": "STOP"})), "stop");
+
+        let eps = vec![
+            json!({"id": "ep2", "title": "Свежий выпуск про ИИ"}),
+            json!({"id": "ep1", "title": "Старый выпуск"}),
+        ];
+        assert_eq!(match_podcast_episode(&eps, "").unwrap()["id"], "ep2");
+        assert_eq!(match_podcast_episode(&eps, "старый").unwrap()["id"], "ep1");
+        assert_eq!(match_podcast_episode(&eps, "EP2").unwrap()["id"], "ep2");
+
+        let books = vec![
+            json!({"id": "b1", "title": "Дюна", "author": "Фрэнк Герберт"}),
+            json!({"id": "b2", "title": "Война и мир", "author": "Лев Толстой"}),
+        ];
+        assert_eq!(match_book_id(&books, ""), None);
+        assert_eq!(match_book_id(&books, "дюна"), Some(("b1".into(), "Дюна".into())));
+        assert_eq!(match_book_id(&books, "толстой"), Some(("b2".into(), "Война и мир".into())));
+        assert_eq!(match_book_id(&books, "B1"), Some(("b1".into(), "Дюна".into())));
+    }
+
+    #[tokio::test]
+    async fn definitions_and_context_expose_full_toolset_and_live_catalogs() {
+        let dir = std::env::temp_dir().join(format!("jarvis-tools-defs-{}", crate::settings::rand_hex(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("courses.json"),
+            json!({
+                "courses": [{
+                    "id": "eng-1",
+                    "title": "Английский для путешествий",
+                    "subject": "English",
+                    "level": "A2",
+                    "lessons": [{"title": "В аэропорту", "status": "todo"}]
+                }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let store = Store::open(dir.join("settings.json")).unwrap();
+        store
+            .update(|s| -> std::io::Result<()> {
+                s.cybernotes_enabled = true;
+                s.dj_presets = vec!["Ночной синтвейв".into()];
+                s.custom_radios = vec![crate::settings::CustomRadio {
+                    id: "my_jazz".into(),
+                    name: "Домашний джаз".into(),
+                    url: "https://example.com/jazz.mp3".into(),
+                }];
+                Ok(())
+            })
+            .unwrap();
+        let host = Host::new(dir.clone(), crate::plugins::Hooks::default());
+        let scenarios = crate::scenarios::ScenarioStore::load(dir.clone());
+        scenarios
+            .create(
+                "Ночной чилл".into(),
+                "ночной чилл".into(),
+                "moon".into(),
+                vec![crate::scenarios::ScenarioStep {
+                    kind: "ambient".into(),
+                    value: "rain".into(),
+                    number: None,
+                }],
+            )
+            .unwrap();
+
+        let mut tools = Tools::new(host.clone(), store.clone());
+        tools.scheduler = Some(crate::scheduler::Scheduler::load(dir.clone(), store.clone()));
+        tools.courses = Some(crate::courses::CourseStore::load(dir.clone()));
+        tools.modes = Some(crate::modes::ModeManager::new());
+        tools.scenarios = Some(scenarios);
+        tools.dj = Some(crate::dj::AiDj::new());
+        tools.reader = Some(crate::reader::BookReader::new());
+        tools.ambient = Some(crate::ambient::Ambient::new(host, store));
+        tools.music = Some(Arc::new(|_| Box::pin(async { String::new() })));
+
+        let defs = tools.definitions().await;
+        let find_def = |n: &str| defs.iter().find(|d| d["name"] == n).cloned();
+
+        assert!(find_def("update_note").is_some());
+        assert!(find_def("delete_note").is_some());
+        assert!(find_def("manage_courses").is_some());
+        assert!(find_def("manage_podcasts").is_some());
+
+        let book = find_def("control_book").unwrap();
+        let book_actions = book["parameters"]["properties"]["action"]["enum"].as_array().unwrap();
+        assert!(book_actions.iter().any(|v| v == "play"));
+        assert!(book_actions.iter().any(|v| v == "list"));
+        assert!(book_actions.iter().any(|v| v == "jump_chapter"));
+
+        let timer = find_def("manage_timer").unwrap();
+        let timer_actions = timer["parameters"]["properties"]["action"]["enum"].as_array().unwrap();
+        assert!(timer_actions.iter().any(|v| v == "cancel"));
+
+        if let Some(dj) = find_def("start_ai_dj") {
+            assert!(dj["parameters"]["properties"]["action"]["enum"].as_array().unwrap().iter().any(|v| v == "stop"));
+            assert!(dj["parameters"].get("required").is_none());
+        }
+
+        let ctx = tools.context().await;
+        assert!(ctx.contains("Ночной чилл"));
+        assert!(ctx.contains("Ночной синтвейв"));
+        assert!(ctx.contains("Домашний джаз (my_jazz)"));
+        assert!(ctx.contains("Английский для путешествий"));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn manage_timer_cancel_and_courses_dispatch_work() {
+        let dir = std::env::temp_dir().join(format!("jarvis-tools-disp-{}", crate::settings::rand_hex(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("courses.json"),
+            json!({
+                "courses": [{
+                    "id": "jp-1",
+                    "title": "Японский старт",
+                    "subject": "Japanese",
+                    "level": "N5",
+                    "bilingual": true,
+                    "lessons": [{"title": "Хирагана", "status": "todo"}],
+                    "cards": [{"front": "あ", "back": "а"}]
+                }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let store = Store::open(dir.join("settings.json")).unwrap();
+        let host = Host::new(dir.clone(), crate::plugins::Hooks::default());
+        let sch = crate::scheduler::Scheduler::load(dir.clone(), store.clone());
+        let modes = crate::modes::ModeManager::new();
+        let mut tools = Tools::new(host, store);
+        tools.scheduler = Some(sch.clone());
+        tools.courses = Some(crate::courses::CourseStore::load(dir.clone()));
+        tools.modes = Some(modes.clone());
+
+        let r1 = tools.call("manage_timer", r#"{"action":"set","minutes":5,"label":"Чай"}"#).await;
+        assert!(r1.contains("Чай"));
+        let r2 = tools.call("manage_timer", r#"{"action":"set","minutes":10,"label":"Пицца"}"#).await;
+        assert!(r2.contains("Пицца"));
+
+        let ambig = tools.call("manage_timer", r#"{"action":"cancel"}"#).await;
+        assert!(ambig.contains("несколько"));
+        assert_eq!(sch.active_timers_json().as_array().unwrap().len(), 2);
+
+        let c1 = tools.call("manage_timer", r#"{"action":"cancel","id_or_query":"чай"}"#).await;
+        assert!(c1.contains("Чай"));
+        assert_eq!(sch.active_timers_json().as_array().unwrap().len(), 1);
+
+        let c2 = tools.call("manage_timer", r#"{"action":"cancel"}"#).await;
+        assert!(c2.contains("Пицца"));
+        assert!(sch.active_timers_json().as_array().unwrap().is_empty());
+
+        let cl = tools.call("manage_courses", r#"{"action":"list"}"#).await;
+        assert!(cl.contains("Японский старт"));
+        let fin_idle = tools.call("manage_courses", r#"{"action":"finish"}"#).await;
+        assert!(fin_idle.contains("не идёт"));
+
+        let started = tools.call("manage_courses", r#"{"action":"start_lesson","course":"Японский","lesson":1}"#).await;
+        assert!(!started.is_empty());
+        assert!(matches!(modes.current(), crate::modes::SpecialMode::Tutor { .. }));
+
+        let fin = tools.call("manage_courses", r#"{"action":"finish"}"#).await;
+        assert!(fin.contains("Урок завершён"));
+        assert_eq!(modes.current(), crate::modes::SpecialMode::Normal);
+
+        let blitz = tools.call("manage_courses", r#"{"action":"blitz","course":"jp-1"}"#).await;
+        assert!(!blitz.is_empty());
+        assert!(matches!(modes.current(), crate::modes::SpecialMode::Tutor { .. }));
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

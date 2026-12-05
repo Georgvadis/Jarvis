@@ -662,7 +662,7 @@ pub async fn ask_codex_with_history_detail_stream(
             if !defs.iter().any(|d|d["name"]==name){return Err("Модель вызвала необъявленный инструмент".into());}
             let args = c.get("arguments").and_then(Value::as_str).unwrap_or("");
             let limit = match name {
-                "play_music" => 30,
+                "play_music" | "manage_podcasts" => 30,
                 "music_control" => 20,
                 "look_at_screen" | "start_notebook_podcast" => 40,
                 _ => 15,
