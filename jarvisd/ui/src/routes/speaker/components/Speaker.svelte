@@ -56,7 +56,7 @@
     },
   ];
 
-  const nightDefaults = { enabled: false, from: "23:00", to: "08:00", voice: 20, bright: 10, speaker: 3 };
+  const nightDefaults = { enabled: false, from: "23:00", to: "08:00", voice: 20, bright: 10, speaker: 30 };
 </script>
 
 <script>

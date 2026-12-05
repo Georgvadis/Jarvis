@@ -692,20 +692,26 @@ async fn handle_message(
     }
 
     if cmd == "/vol" || cmd == "громкость" {
+        if rest.is_empty() {
+            return match crate::speakervol::speaker_volume() {
+                Some(cur) => format!("Текущая громкость: {cur}/100. Задать: /vol 35"),
+                None => "Укажите число от 0 до 100, например: /vol 35".into(),
+            };
+        }
         if let Ok(lvl) = rest.parse::<i64>() {
-            let lvl = lvl.clamp(0, 10);
-            let res = tokio::task::spawn_blocking(move || crate::speakervol::set_alice_volume(lvl))
+            let lvl = lvl.clamp(0, 100);
+            let res = tokio::task::spawn_blocking(move || crate::speakervol::set_speaker_volume(lvl))
                 .await
                 .unwrap_or_else(|e| Err(e.to_string()));
             return match res {
                 Ok(()) => {
                     crate::engine::flash_volume_clock(engine, lvl);
-                    format!("Громкость: {lvl}/10")
+                    format!("Громкость: {lvl}/100")
                 }
                 Err(e) => format!("Ошибка громкости: {e}"),
             };
         }
-        return "Укажите число от 0 до 10, например: /vol 5".into();
+        return "Укажите число от 0 до 100, например: /vol 35".into();
     }
 
     if cmd == "/focus" {
@@ -970,7 +976,7 @@ fn format_status_text(engine: &Engine, ambient: &Ambient, focus: &Focus) -> Stri
         .map(|m| m.status()["mode"].as_str().unwrap_or("normal").to_string())
         .unwrap_or_else(|| "normal".into());
     let vol_str = crate::speakervol::speaker_volume()
-        .map(|v| format!("{v}/10"))
+        .map(|v| format!("{v}/100"))
         .unwrap_or_else(|| "—".into());
     let mut lines = vec![
         format!("🎛 Jarvis ({})", crate::version()),
@@ -1080,15 +1086,15 @@ async fn handle_menu_callback(
             }
         }
         "m:vd" | "m:vu" => {
-            let cur = crate::speakervol::speaker_volume().unwrap_or(5);
-            let target = (cur + if data == "m:vu" { 1 } else { -1 }).clamp(0, 10);
-            let res = tokio::task::spawn_blocking(move || crate::speakervol::set_alice_volume(target))
+            let cur = crate::speakervol::speaker_volume().unwrap_or(40);
+            let target = (cur + if data == "m:vu" { 8 } else { -8 }).clamp(0, 100);
+            let res = tokio::task::spawn_blocking(move || crate::speakervol::set_speaker_volume(target))
                 .await
                 .unwrap_or_else(|e| Err(e.to_string()));
             match res {
                 Ok(()) => {
                     crate::engine::flash_volume_clock(engine, target);
-                    (format!("Громкость: {target}/10"), None)
+                    (format!("Громкость: {target}/100"), None)
                 }
                 Err(e) => (clip_tg(&format!("Ошибка громкости: {e}"), 180), None),
             }

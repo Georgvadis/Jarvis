@@ -95,23 +95,24 @@ impl AiDj {
                 }
             }
 
-            let orig_vol = tokio::task::spawn_blocking(|| crate::speakervol::speaker_volume().unwrap_or(5))
+            let orig_vol = tokio::task::spawn_blocking(|| crate::speakervol::speaker_volume().unwrap_or(40))
                 .await
-                .unwrap_or(5)
-                .clamp(2, 10);
-            if orig_vol > 1 {
-                let steps = (orig_vol - 1) as u64;
-                let step_ms = (20_000 / steps.max(1)).clamp(1500, 6000);
-                for lvl in (1..orig_vol).rev() {
+                .unwrap_or(40)
+                .clamp(15, 100);
+            if orig_vol > 10 {
+                let n_steps = 10i64;
+                let step_ms = 20_000 / n_steps as u64;
+                for i in 1..=n_steps {
+                    let lvl = orig_vol - ((orig_vol - 10) * i + n_steps / 2) / n_steps;
                     let still_ok = {
                         let g = me.st.lock().unwrap();
                         g.sleep_gen == s_gen && g.sleep_until_unix > 0
                     };
                     if !still_ok {
-                        let _ = tokio::task::spawn_blocking(move || crate::speakervol::set_alice_volume(orig_vol)).await;
+                        let _ = tokio::task::spawn_blocking(move || crate::speakervol::set_speaker_volume(orig_vol)).await;
                         return;
                     }
-                    let _ = tokio::task::spawn_blocking(move || crate::speakervol::set_alice_volume(lvl)).await;
+                    let _ = tokio::task::spawn_blocking(move || crate::speakervol::set_speaker_volume(lvl)).await;
                     tokio::time::sleep(Duration::from_millis(step_ms)).await;
                 }
             }
@@ -132,7 +133,7 @@ impl AiDj {
             engine.music.stop_all(&engine.host).await;
             engine.journal.note("музыка", "Таймер сна: музыка выключена", "");
             tokio::time::sleep(Duration::from_millis(800)).await;
-            let _ = tokio::task::spawn_blocking(move || crate::speakervol::set_alice_volume(orig_vol)).await;
+            let _ = tokio::task::spawn_blocking(move || crate::speakervol::set_speaker_volume(orig_vol)).await;
         });
         self.status()
     }

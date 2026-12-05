@@ -11,6 +11,8 @@
  *     'X' (0x58) + 0:         мгновенный стоп (snd_pcm_drop + close) → "OK\n"
  *     'D' (0x44) + 0:         доиграть буфер и закрыть (snd_pcm_drain + close) → "OK\n"
  *     'V' (0x56) + 0:         прочитать Master в % (0..100, или -1) → "VOL <n>\n"
+ *     'R' (0x52) + 0:         прочитать Master в сыром виде (0..255, или -1) → "RAW <n>\n"
+ *     'S' (0x53) + raw:       плавно/напрямую выставить Master (0..255) → "OK\n" / "ERR\n"
  *     'Q' (0x51) + 0:         выход
  *
  *   Также поддерживает однократный запуск `alsasink --vol` → печатает процент Master и выходит.
@@ -60,6 +62,7 @@ static void (*fn_selem_id_set_name)(snd_mixer_selem_id_t *, const char *);
 static snd_mixer_elem_t *(*fn_mixer_find_selem)(snd_mixer_t *, const snd_mixer_selem_id_t *);
 static int (*fn_selem_get_range)(snd_mixer_elem_t *, long *, long *);
 static int (*fn_selem_get_vol)(snd_mixer_elem_t *, int, long *);
+static int (*fn_selem_set_vol_all)(snd_mixer_elem_t *, long);
 
 #define LOAD_SYM(var, name)                                     \
     do {                                                        \
@@ -99,6 +102,7 @@ static int load_alsa(void) {
     *(void **)&fn_mixer_find_selem = dlsym(lib, "snd_mixer_find_selem");
     *(void **)&fn_selem_get_range = dlsym(lib, "snd_mixer_selem_get_playback_volume_range");
     *(void **)&fn_selem_get_vol = dlsym(lib, "snd_mixer_selem_get_playback_volume");
+    *(void **)&fn_selem_set_vol_all = dlsym(lib, "snd_mixer_selem_set_playback_volume_all");
     return 1;
 }
 
@@ -117,7 +121,7 @@ static int read_exact(int fd, void *buf, size_t n) {
     return 1;
 }
 
-static int read_master_percent_card(const char *card) {
+static int read_master_scaled_card(const char *card, long scale_max) {
     if (!fn_mixer_open || !fn_mixer_close || !fn_mixer_attach || !fn_mixer_selem_register ||
         !fn_mixer_load || !fn_selem_id_sizeof || !fn_selem_id_set_index || !fn_selem_id_set_name ||
         !fn_mixer_find_selem || !fn_selem_get_range || !fn_selem_get_vol) {
@@ -125,7 +129,7 @@ static int read_master_percent_card(const char *card) {
     }
     snd_mixer_t *h = NULL;
     if (fn_mixer_open(&h, 0) < 0 || !h) return -1;
-    int pct = -1;
+    int out = -1;
     if (fn_mixer_attach(h, card) >= 0 &&
         fn_mixer_selem_register(h, NULL, NULL) >= 0 &&
         fn_mixer_load(h) >= 0) {
@@ -144,7 +148,7 @@ static int read_master_percent_card(const char *card) {
                         long long val = (long long)cur - (long long)lo;
                         if (val < 0) val = 0;
                         if (val > span) val = span;
-                        pct = (int)((val * 100LL + span / 2LL) / span);
+                        out = (int)((val * (long long)scale_max + span / 2LL) / span);
                     }
                 }
                 free(sid);
@@ -152,13 +156,66 @@ static int read_master_percent_card(const char *card) {
         }
     }
     fn_mixer_close(h);
-    return pct;
+    return out;
 }
 
 static int read_master_percent(void) {
-    int p = read_master_percent_card("hw:0");
-    if (p < 0) p = read_master_percent_card("default");
+    int p = read_master_scaled_card("hw:0", 100);
+    if (p < 0) p = read_master_scaled_card("default", 100);
     return p;
+}
+
+static int read_master_raw(void) {
+    int r = read_master_scaled_card("hw:0", 255);
+    if (r < 0) r = read_master_scaled_card("default", 255);
+    return r;
+}
+
+static int set_master_raw_card(const char *card, int target_raw) {
+    if (!fn_mixer_open || !fn_mixer_close || !fn_mixer_attach || !fn_mixer_selem_register ||
+        !fn_mixer_load || !fn_selem_id_sizeof || !fn_selem_id_set_index || !fn_selem_id_set_name ||
+        !fn_mixer_find_selem || !fn_selem_get_range || !fn_selem_set_vol_all) {
+        return -1;
+    }
+    if (target_raw < 0) target_raw = 0;
+    if (target_raw > 255) target_raw = 255;
+    snd_mixer_t *h = NULL;
+    if (fn_mixer_open(&h, 0) < 0 || !h) return -1;
+    int rc = -1;
+    if (fn_mixer_attach(h, card) >= 0 &&
+        fn_mixer_selem_register(h, NULL, NULL) >= 0 &&
+        fn_mixer_load(h) >= 0) {
+        size_t sz = fn_selem_id_sizeof();
+        if (sz > 0 && sz <= 4096) {
+            snd_mixer_selem_id_t *sid = calloc(1, sz);
+            if (sid) {
+                fn_selem_id_set_index(sid, 0);
+                fn_selem_id_set_name(sid, "Master");
+                snd_mixer_elem_t *elem = fn_mixer_find_selem(h, sid);
+                if (elem) {
+                    long lo = 0, hi = 0;
+                    if (fn_selem_get_range(elem, &lo, &hi) >= 0 && hi > lo) {
+                        long long span = (long long)hi - (long long)lo;
+                        long target = lo + (long)(((long long)target_raw * span + 127LL) / 255LL);
+                        if (target < lo) target = lo;
+                        if (target > hi) target = hi;
+                        if (fn_selem_set_vol_all(elem, target) >= 0) {
+                            rc = 0;
+                        }
+                    }
+                }
+                free(sid);
+            }
+        }
+    }
+    fn_mixer_close(h);
+    return rc;
+}
+
+static int set_master_raw(int target_raw) {
+    int rc = set_master_raw_card("hw:0", target_raw);
+    if (rc < 0) rc = set_master_raw_card("default", target_raw);
+    return rc;
 }
 
 static void close_pcm(snd_pcm_t **pcm, int drain) {
@@ -273,6 +330,11 @@ int main(int argc, char **argv) {
             printf("OK\n");
         } else if (op == 'V') {
             printf("VOL %d\n", read_master_percent());
+        } else if (op == 'R') {
+            printf("RAW %d\n", read_master_raw());
+        } else if (op == 'S') {
+            int raw = (arg > 255) ? 255 : (int)arg;
+            printf("%s\n", set_master_raw(raw) == 0 ? "OK" : "ERR");
         } else if (op == 'Q') {
             close_pcm(&pcm, 0);
             break;

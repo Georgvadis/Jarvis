@@ -777,15 +777,27 @@ impl Tools {
 
     async fn fast_volume_command(&self, text: &str) -> Option<String> {
         let intent = parse_volume_intent(text)?;
-        let cur = tokio::task::spawn_blocking(crate::speakervol::speaker_volume)
+        let cur_opt = tokio::task::spawn_blocking(crate::speakervol::speaker_volume)
             .await
             .ok()
-            .flatten()
-            .unwrap_or(5);
+            .flatten();
+        if intent == VolumeIntent::Get {
+            return Some(match cur_opt {
+                Some(cur) => {
+                    if let Some(eng) = self.engine() {
+                        crate::engine::flash_volume_clock(&eng, cur);
+                    }
+                    format!("Сейчас громкость {cur} из 100.")
+                }
+                None => "Не удалось прочитать текущую громкость колонки.".into(),
+            });
+        }
+        let cur = cur_opt.unwrap_or(40);
         let raw_target = match intent {
-            VolumeIntent::Up(step) => (cur + step).min(10),
-            VolumeIntent::Down(step) => (cur - step).max(1),
-            VolumeIntent::Set(level) => level.clamp(0, 10),
+            VolumeIntent::Get => unreachable!(),
+            VolumeIntent::Up(step) => (cur + step).min(100),
+            VolumeIntent::Down(step) => (cur - step).max(5),
+            VolumeIntent::Set(level) => level.clamp(0, 100),
         };
         let muted_media = raw_target == 0;
         let target = if muted_media {
@@ -797,21 +809,21 @@ impl Tools {
                     let _ = m.transport(&h, "pause", Value::Null).await;
                 });
             }
-            1
+            10
         } else {
             raw_target
         };
         if let Some(eng) = self.engine() {
             crate::engine::flash_volume_clock(&eng, target);
         }
-        match tokio::task::spawn_blocking(move || crate::speakervol::set_alice_volume(target))
+        match tokio::task::spawn_blocking(move || crate::speakervol::set_speaker_volume(target))
             .await
             .unwrap_or_else(|e| Err(e.to_string()))
         {
             Ok(()) => Some(if muted_media {
-                "Выключил звук медиа и убавил громкость до минимума, чтобы меня было слышно.".into()
+                "Выключил звук медиа и убавил громкость до 10 из 100, чтобы меня было слышно.".into()
             } else {
-                format!("Поставил громкость {target} из 10.")
+                format!("Поставил громкость {target} из 100.")
             }),
             Err(e) => Some(spoken_err("громкость", e, "Не удалось изменить громкость колонки.")),
         }
@@ -1071,10 +1083,18 @@ impl Tools {
             b += " Сейчас действует ночной режим — говори чуть спокойнее и мягче.";
         }
         let mut live_parts: Vec<String> = Vec::new();
+        if let Ok(Some(vol)) = tokio::task::spawn_blocking(crate::speakervol::speaker_volume).await {
+            live_parts.push(format!("громкость колонки: {vol} из 100"));
+        }
         if let Some(amb) = &self.ambient
             && let Some(lbl) = amb.current_label()
         {
-            live_parts.push(format!("фоновый звук «{lbl}»"));
+            let av = amb.status()["volume"].as_i64().unwrap_or(0);
+            if av > 0 {
+                live_parts.push(format!("фоновый звук «{lbl}» (громкость фона {av}%)"));
+            } else {
+                live_parts.push(format!("фоновый звук «{lbl}»"));
+            }
         }
         if let Some(eng) = self.engine() {
             let ms = eng.music.state();
@@ -1507,12 +1527,13 @@ impl Tools {
         defs.push(json!({
             "type": "function",
             "name": "set_speaker_volume",
-            "description": "Изменить громкость самой колонки тихо и напрямую (без Алисы): сделать громче, тише, выключить звук или выставить точный уровень от 0 до 10.",
+            "description": "Узнать или плавно изменить громкость самой колонки напрямую (без Алисы) по шкале от 0 до 100: узнать текущий уровень (get), выставить точное значение (set, например 21, 23, 100), сделать громче (up), тише (down) или выключить звук (mute).",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["set", "up", "down", "mute"], "description": "set — точный уровень 0..10; up — громче; down — тише; mute — без звука"},
-                    "level": {"type": "integer", "description": "уровень громкости от 0 до 10 (для set)"}
+                    "action": {"type": "string", "enum": ["get", "set", "up", "down", "mute"], "description": "get — узнать текущую громкость; set — точный уровень 0..100; up — громче; down — тише; mute — без звука"},
+                    "level": {"type": "integer", "description": "уровень громкости от 0 до 100 (для set)"},
+                    "step": {"type": "integer", "description": "на сколько единиц изменить от 1 до 50 (для up/down, по умолчанию 8)"}
                 },
                 "required": ["action"]
             }
@@ -1599,7 +1620,7 @@ impl Tools {
                         "days": {"type": "array", "items": {"type": "integer"}, "description": "дни недели 1..7 (1=Пн, 7=Вс); пустой массив — каждый день"},
                         "routine_action": {"type": "string", "enum": ["say", "briefing", "scenario", "ambient", "dj"], "description": "что сделать в это время: say (озвучить фразу, по умолчанию), briefing (брифинг), scenario (сценарий), ambient (фоновый звук), dj (AI-DJ)"},
                         "payload": {"type": "string", "description": "фраза для say, имя сценария (morning/work/evening/sleep), пресет фона (fireplace/rain/ocean/lofi) или настроение DJ"},
-                        "volume": {"type": "integer", "description": "громкость 1..10 (необязательно)"},
+                        "volume": {"type": "integer", "description": "громкость 1..100 (необязательно)"},
                         "id_or_query": {"type": "string", "description": "id, время «08:30», часть названия или «all» (для toggle/delete)"},
                         "enabled": {"type": "boolean", "description": "включить или выключить (для toggle)"},
                         "confirmed": {"type": "boolean", "description": "true — только после явного подтверждения хозяина в следующем ответе"}
@@ -2220,16 +2241,28 @@ impl Tools {
         }
         if name == "set_speaker_volume" {
             let action = field("action");
-            let cur = tokio::task::spawn_blocking(crate::speakervol::speaker_volume)
+            let cur_opt = tokio::task::spawn_blocking(crate::speakervol::speaker_volume)
                 .await
                 .ok()
-                .flatten()
-                .unwrap_or(5);
+                .flatten();
+            if action == "get" {
+                return match cur_opt {
+                    Some(cur) => {
+                        if let Some(eng) = self.engine() {
+                            crate::engine::flash_volume_clock(&eng, cur);
+                        }
+                        format!("Сейчас громкость колонки {cur} из 100.")
+                    }
+                    None => "Не удалось прочитать текущую громкость колонки.".into(),
+                };
+            }
+            let cur = cur_opt.unwrap_or(40);
+            let step = a.get("step").and_then(Value::as_i64).unwrap_or(8).clamp(1, 50);
             let raw_target = match action.as_str() {
-                "up" => (cur + 2).min(10),
-                "down" => (cur - 2).max(1),
+                "up" => (cur + step).min(100),
+                "down" => (cur - step).max(5),
                 "mute" => 0,
-                _ => a.get("level").and_then(Value::as_i64).unwrap_or(cur).clamp(0, 10),
+                _ => a.get("level").and_then(Value::as_i64).unwrap_or(cur).clamp(0, 100),
             };
             let muted_media = raw_target == 0;
             let target = if muted_media {
@@ -2237,21 +2270,21 @@ impl Tools {
                 if let Some(eng) = self.engine() {
                     let _ = eng.music.transport(&self.host, "pause", Value::Null).await;
                 }
-                1
+                10
             } else {
                 raw_target
             };
             if let Some(eng) = self.engine() {
                 crate::engine::flash_volume_clock(&eng, target);
             }
-            return match tokio::task::spawn_blocking(move || crate::speakervol::set_alice_volume(target))
+            return match tokio::task::spawn_blocking(move || crate::speakervol::set_speaker_volume(target))
                 .await
                 .unwrap_or_else(|e| Err(e.to_string()))
             {
                 Ok(()) => if muted_media {
-                    "Выключил звук медиа и поставил громкость на 1 из 10, чтобы меня было слышно.".into()
+                    "Выключил звук медиа и поставил громкость на 10 из 100, чтобы меня было слышно.".into()
                 } else {
-                    format!("Громкость колонки теперь {target} из 10.")
+                    format!("Громкость колонки теперь {target} из 100.")
                 },
                 Err(e) => format!("Не удалось изменить громкость: {e}"),
             };
@@ -3492,9 +3525,9 @@ pub fn run_scenario(engine: Arc<crate::engine::Engine>, id: &str) -> Result<Stri
     match id.trim().to_lowercase().as_str() {
         "work" => {
             engine.tools.stop_for(&engine, "focus");
-            crate::engine::flash_volume_clock(&engine, 4);
+            crate::engine::flash_volume_clock(&engine, 40);
             std::thread::spawn(|| {
-                let _ = crate::speakervol::set_alice_volume(4);
+                let _ = crate::speakervol::set_speaker_volume(40);
             });
             if let Some(amb) = &engine.tools.ambient {
                 let _ = amb.set_volume(35);
@@ -3510,9 +3543,9 @@ pub fn run_scenario(engine: Arc<crate::engine::Engine>, id: &str) -> Result<Stri
         }
         "evening" | "relax" => {
             engine.tools.stop_for(&engine, "dj");
-            crate::engine::flash_volume_clock(&engine, 5);
+            crate::engine::flash_volume_clock(&engine, 50);
             std::thread::spawn(|| {
-                let _ = crate::speakervol::set_alice_volume(5);
+                let _ = crate::speakervol::set_speaker_volume(50);
             });
             if engine.host.provider("youtube").is_ok()
                 && let Some(dj) = &engine.tools.dj
@@ -3528,9 +3561,9 @@ pub fn run_scenario(engine: Arc<crate::engine::Engine>, id: &str) -> Result<Stri
         }
         "sleep" => {
             engine.tools.stop_all_activities(Some(&engine), true);
-            crate::engine::flash_volume_clock(&engine, 2);
+            crate::engine::flash_volume_clock(&engine, 20);
             std::thread::spawn(|| {
-                let _ = crate::speakervol::set_alice_volume(2);
+                let _ = crate::speakervol::set_speaker_volume(20);
             });
             if let Some(amb) = &engine.tools.ambient {
                 let _ = amb.set_volume(35);
@@ -3542,15 +3575,15 @@ pub fn run_scenario(engine: Arc<crate::engine::Engine>, id: &str) -> Result<Stri
         }
         "morning" => {
             engine.tools.stop_all_activities(Some(&engine), true);
-            crate::engine::flash_volume_clock(&engine, 5);
+            crate::engine::flash_volume_clock(&engine, 50);
             std::thread::spawn(|| {
-                let _ = crate::speakervol::set_alice_volume(5);
+                let _ = crate::speakervol::set_speaker_volume(50);
             });
             if let Some(amb) = &engine.tools.ambient {
                 let _ = amb.set_volume(40);
                 let _ = amb.start("jazz");
             }
-            engine.journal.note("сценарий", "Утренний режим", "Джаз + громкость 5");
+            engine.journal.note("сценарий", "Утренний режим", "Джаз + громкость 50");
             Ok("Доброе утро! Утренний режим включён.".into())
         }
         _ => {
@@ -3753,6 +3786,7 @@ fn handle_manage_list(data_dir: &std::path::Path, list_key: &str, action: &str, 
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum VolumeIntent {
+    Get,
     Up(i64),
     Down(i64),
     Set(i64),
@@ -3804,13 +3838,93 @@ pub(crate) fn is_volume_command(text: &str) -> bool {
     parse_volume_intent(text).is_some()
 }
 
+fn parse_ru_number_0_100(tokens: &[&str]) -> Option<i64> {
+    let unit = |t: &str| -> Option<i64> {
+        match t {
+            "ноль" => Some(0),
+            "один" | "одну" | "единицу" => Some(1),
+            "два" | "две" | "двойку" => Some(2),
+            "три" | "тройку" => Some(3),
+            "четыре" | "четверку" => Some(4),
+            "пять" | "пятерку" => Some(5),
+            "шесть" | "шестерку" => Some(6),
+            "семь" | "семерку" => Some(7),
+            "восемь" | "восьмерку" => Some(8),
+            "девять" | "девятку" => Some(9),
+            _ => None,
+        }
+    };
+    let teen_or_ten = |t: &str| -> Option<i64> {
+        match t {
+            "десять" | "десятку" => Some(10),
+            "одиннадцать" => Some(11),
+            "двенадцать" => Some(12),
+            "тринадцать" => Some(13),
+            "четырнадцать" => Some(14),
+            "пятнадцать" => Some(15),
+            "шестнадцать" => Some(16),
+            "семнадцать" => Some(17),
+            "восемнадцать" => Some(18),
+            "девятнадцать" => Some(19),
+            _ => None,
+        }
+    };
+    let tens = |t: &str| -> Option<i64> {
+        match t {
+            "двадцать" => Some(20),
+            "тридцать" => Some(30),
+            "сорок" => Some(40),
+            "пятьдесят" => Some(50),
+            "шестьдесят" => Some(60),
+            "семьдесят" => Some(70),
+            "восемьдесят" => Some(80),
+            "девяносто" => Some(90),
+            _ => None,
+        }
+    };
+    for (i, &raw) in tokens.iter().enumerate() {
+        let tok = raw.trim_matches(|c: char| matches!(c, '%' | ',' | '.' | '!' | '?'));
+        if let Ok(v) = tok.parse::<i64>()
+            && (0..=100).contains(&v)
+        {
+            return Some(v);
+        }
+        match tok {
+            "максимум" | "максимальную" | "максимально" | "полную" | "сто" | "сотня" | "сотню" => {
+                return Some(100);
+            }
+            "половину" | "половина" => return Some(50),
+            "минимум" | "минимальную" => return Some(10),
+            _ => {}
+        }
+        if let Some(t) = tens(tok) {
+            let u = tokens
+                .get(i + 1)
+                .and_then(|nxt| unit(nxt.trim_matches(|c: char| matches!(c, '%' | ',' | '.' | '!' | '?'))))
+                .unwrap_or(0);
+            return Some(t + u);
+        }
+        if let Some(v) = teen_or_ten(tok).or_else(|| unit(tok)) {
+            return Some(v);
+        }
+    }
+    None
+}
+
 fn parse_volume_intent(text: &str) -> Option<VolumeIntent> {
     let n = fastcmd::norm_text(text);
     let bare = fastcmd::strip_lead(&n);
     let bare = bare.strip_prefix("пожалуйста ").unwrap_or(&bare);
     let bare = bare.strip_suffix(" пожалуйста").unwrap_or(bare);
     let wc = bare.split_whitespace().count();
-    if wc == 0 || wc > 6 {
+    if wc == 0 || wc > 8 {
+        return None;
+    }
+    if bare.contains(" и ")
+        || bare.contains(" а потом ")
+        || bare.contains(" заодно ")
+        || bare.contains(" после ")
+    {
         return None;
     }
     if bare.contains("фон")
@@ -3830,6 +3944,44 @@ fn parse_volume_intent(text: &str) -> Option<VolumeIntent> {
     }
     if matches!(
         bare,
+        "какая громкость"
+            | "какая сейчас громкость"
+            | "какая громкость сейчас"
+            | "какой уровень громкости"
+            | "какой сейчас уровень громкости"
+            | "сколько громкость"
+            | "сколько сейчас громкость"
+            | "громкость какая"
+            | "на сколько громкость"
+            | "на сколько сейчас громкость"
+            | "на какой громкости"
+            | "текущая громкость"
+            | "уровень громкости"
+            | "проверь громкость"
+            | "подскажи громкость"
+            | "скажи громкость"
+            | "скажи какая громкость"
+            | "скажи какая сейчас громкость"
+    ) {
+        return Some(VolumeIntent::Get);
+    }
+    let tokens: Vec<&str> = bare.split_whitespace().collect();
+    if (bare.contains("громче") || bare.contains("прибав") || bare.contains("увелич"))
+        && let Some(pos) = tokens.iter().position(|&t| t == "на")
+        && let Some(step) = parse_ru_number_0_100(&tokens[pos + 1..])
+        && (1..=50).contains(&step)
+    {
+        return Some(VolumeIntent::Up(step));
+    }
+    if (bare.contains("тише") || bare.contains("убав") || bare.contains("уменьш"))
+        && let Some(pos) = tokens.iter().position(|&t| t == "на")
+        && let Some(step) = parse_ru_number_0_100(&tokens[pos + 1..])
+        && (1..=50).contains(&step)
+    {
+        return Some(VolumeIntent::Down(step));
+    }
+    if matches!(
+        bare,
         "громче"
             | "сделай громче"
             | "погромче"
@@ -3842,7 +3994,13 @@ fn parse_volume_intent(text: &str) -> Option<VolumeIntent> {
             | "сильно громче"
             | "намного громче"
     ) {
-        let step = if bare.contains("сильно") || bare.contains("намного") { 2 } else { 1 };
+        let step = if bare.contains("сильно") || bare.contains("намного") {
+            15
+        } else if bare.contains("чуть") || bare.contains("немного") {
+            5
+        } else {
+            8
+        };
         return Some(VolumeIntent::Up(step));
     }
     if matches!(
@@ -3861,52 +4019,38 @@ fn parse_volume_intent(text: &str) -> Option<VolumeIntent> {
             | "сильно тише"
             | "намного тише"
     ) {
-        let step = if bare.contains("сильно") || bare.contains("намного") { 2 } else { 1 };
+        let step = if bare.contains("сильно") || bare.contains("намного") {
+            15
+        } else if bare.contains("чуть") || bare.contains("немного") {
+            5
+        } else {
+            8
+        };
         return Some(VolumeIntent::Down(step));
     }
     if matches!(bare, "выключи звук" | "без звука" | "заглуши" | "убери звук") {
         return Some(VolumeIntent::Set(0));
     }
-    if bare.contains("громкост") || bare.contains("звук") {
-        let mut num: Option<i64> = None;
-        for tok in bare.split_whitespace() {
-            if let Ok(v) = tok.parse::<i64>() {
-                num = Some(v);
-                break;
-            }
-            let word_num = match tok {
-                "ноль" => Some(0),
-                "один" | "единицу" => Some(1),
-                "два" | "двойку" => Some(2),
-                "три" | "тройку" => Some(3),
-                "четыре" | "четверку" => Some(4),
-                "пять" | "пятерку" => Some(5),
-                "шесть" => Some(6),
-                "семь" => Some(7),
-                "восемь" => Some(8),
-                "девять" => Some(9),
-                "десять" | "максимум" => Some(10),
-                _ => None,
-            };
-            if word_num.is_some() {
-                num = word_num;
-                break;
-            }
-        }
-        if let Some(raw_n) = num
-            && (bare.contains("поставь")
-                || bare.contains("сделай")
-                || bare.contains("установи")
-                || bare.contains("включи")
-                || bare.starts_with("громкость "))
-        {
-            let lvl = if raw_n > 10 && raw_n <= 100 {
-                (raw_n + 5) / 10
-            } else {
-                raw_n
-            };
-            return Some(VolumeIntent::Set(lvl.clamp(0, 10)));
-        }
+    if (bare.contains("громкост") || bare.contains("звук"))
+        && let Some(raw_n) = parse_ru_number_0_100(&tokens)
+        && (bare.contains("поставь")
+            || bare.contains("сделай")
+            || bare.contains("установи")
+            || bare.contains("включи")
+            || bare.contains("выстав")
+            || bare.contains("подним")
+            || bare.contains("опуст")
+            || bare.contains("убав")
+            || bare.contains("прибав")
+            || bare.starts_with("громкость ")
+            || bare.starts_with("звук "))
+    {
+        let lvl = if (bare.contains("из 10") || bare.contains("из десяти")) && raw_n <= 10 {
+            raw_n * 10
+        } else {
+            raw_n
+        };
+        return Some(VolumeIntent::Set(lvl.clamp(0, 100)));
     }
     None
 }
@@ -4200,10 +4344,20 @@ mod tests {
         assert_eq!(format_time_date_reply("какое сегодня число", &dt).as_deref(), Some("Сегодня 26 ноября, четверг."));
         assert_eq!(format_time_date_reply("сколько времени лететь до токио", &dt), None);
 
-        assert_eq!(parse_volume_intent("сделай потише"), Some(VolumeIntent::Down(1)));
-        assert_eq!(parse_volume_intent("чуть громче"), Some(VolumeIntent::Up(1)));
-        assert_eq!(parse_volume_intent("сильно громче"), Some(VolumeIntent::Up(2)));
+        assert_eq!(parse_volume_intent("какая сейчас громкость"), Some(VolumeIntent::Get));
+        assert_eq!(parse_volume_intent("какой уровень громкости"), Some(VolumeIntent::Get));
+        assert_eq!(parse_volume_intent("сделай потише"), Some(VolumeIntent::Down(8)));
+        assert_eq!(parse_volume_intent("чуть громче"), Some(VolumeIntent::Up(5)));
+        assert_eq!(parse_volume_intent("сильно громче"), Some(VolumeIntent::Up(15)));
+        assert_eq!(parse_volume_intent("прибавь громкость на 3"), Some(VolumeIntent::Up(3)));
+        assert_eq!(parse_volume_intent("убавь звук на 4"), Some(VolumeIntent::Down(4)));
         assert_eq!(parse_volume_intent("поставь громкость на 6"), Some(VolumeIntent::Set(6)));
+        assert_eq!(parse_volume_intent("сделай громкость 21"), Some(VolumeIntent::Set(21)));
+        assert_eq!(parse_volume_intent("поставь громкость двадцать три"), Some(VolumeIntent::Set(23)));
+        assert_eq!(parse_volume_intent("сделай громкость 100"), Some(VolumeIntent::Set(100)));
+        assert_eq!(parse_volume_intent("громкость на максимум"), Some(VolumeIntent::Set(100)));
+        assert_eq!(parse_volume_intent("поставь громкость 5 из 10"), Some(VolumeIntent::Set(50)));
+        assert_eq!(parse_volume_intent("сделай громкость 25 и поставь таймер на 5 минут"), None);
         assert_eq!(parse_volume_intent("громкость фона на 50"), None);
         assert_eq!(parse_volume_intent("говори чуть быстрее"), None);
 

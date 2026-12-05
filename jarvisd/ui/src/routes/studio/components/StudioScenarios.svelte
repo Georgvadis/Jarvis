@@ -81,7 +81,7 @@
       icon: "sun",
       phrase: "доброе утро",
       steps: [
-        { kind: "volume", value: "", number: 5 },
+        { kind: "volume", value: "", number: 50 },
         { kind: "briefing", value: "", number: null },
         { kind: "music", value: "бодрый утренний джаз", number: null },
       ],
@@ -92,7 +92,7 @@
       phrase: "включи кинотеатр",
       steps: [
         { kind: "alice", value: "выключи свет", number: null },
-        { kind: "volume", value: "", number: 7 },
+        { kind: "volume", value: "", number: 70 },
         { kind: "pc", value: "media_play_pause", number: null },
       ],
     },
@@ -101,7 +101,7 @@
       icon: "briefcase",
       phrase: "пора работать",
       steps: [
-        { kind: "volume", value: "", number: 3 },
+        { kind: "volume", value: "", number: 30 },
         { kind: "ambient", value: "lofi", number: 60 },
         { kind: "focus", value: "", number: 25 },
       ],
@@ -112,7 +112,7 @@
       phrase: "спокойной ночи",
       steps: [
         { kind: "stop_all", value: "", number: null },
-        { kind: "volume", value: "", number: 2 },
+        { kind: "volume", value: "", number: 20 },
         { kind: "led", value: "#ff9900", number: 45 },
         { kind: "ambient", value: "rain", number: 60 },
         { kind: "pc", value: "lock_screen", number: null },
@@ -161,7 +161,7 @@
   let name = $state("");
   let phrase = $state("");
   let ic = $state("sparkles");
-  let steps = $state([{ kind: "volume", value: "", number: 5 }]);
+  let steps = $state([{ kind: "volume", value: "", number: 40 }]);
 
   let ambientOptions = $derived(
     Array.isArray($activity.ambient?.presets) && $activity.ambient.presets.length
@@ -189,7 +189,7 @@
     name = "";
     phrase = "";
     ic = "sparkles";
-    steps = [{ kind: "volume", value: "", number: 5 }];
+    steps = [{ kind: "volume", value: "", number: 40 }];
   }
 
   function applyTemplate(tpl) {
@@ -244,7 +244,7 @@
 
   function changeKind(idx, kind) {
     const next = { kind, value: "", number: null };
-    if (kind === "volume") next.number = 5;
+    if (kind === "volume") next.number = 40;
     else if (kind === "ambient") next.value = ambientOptions[0]?.id || "rain";
     else if (kind === "dj") next.value = "Ночной Токио";
     else if (kind === "music") next.value = "";
@@ -443,7 +443,7 @@
                 </select>
 
                 {#if step.kind === "volume"}
-                  <input type="number" min="0" max="10" aria-label="Громкость" bind:value={step.number} disabled={busy} placeholder="0..10">
+                  <input type="number" min="0" max="100" aria-label="Громкость" bind:value={step.number} disabled={busy} placeholder="0..100">
                 {:else if step.kind === "music"}
                   <input type="text" maxlength="160" aria-label="Запрос музыки" bind:value={step.value} disabled={busy} placeholder="Трек, артист или жанр">
                 {:else if step.kind === "ambient"}

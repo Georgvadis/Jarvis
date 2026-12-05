@@ -238,7 +238,7 @@
 .volume {
   grid-area: volume;
   display: grid;
-  grid-template-columns: 18px minmax(0, 1fr) 2ch;
+  grid-template-columns: 18px minmax(0, 1fr) 3.5ch;
   align-items: center;
   gap: 10px;
   width: 100%;

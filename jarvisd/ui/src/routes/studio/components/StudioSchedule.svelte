@@ -379,8 +379,8 @@
               <label for="sched-r-vol">Громкость</label>
               <select id="sched-r-vol" bind:value={rVolume} disabled={busy}>
                 <option value="">Текущая</option>
-                {#each [2, 3, 4, 5, 6, 7, 8, 9, 10] as v (v)}
-                  <option value={String(v)}>{v} / 10</option>
+                {#each [10, 20, 25, 30, 40, 50, 60, 70, 80, 90, 100] as v (v)}
+                  <option value={String(v)}>{v}%</option>
                 {/each}
               </select>
             </div>
@@ -434,7 +434,7 @@
                 <div class="sched-top">
                   <span class="sched-time">{r.time}</span>
                   <strong>{r.title}</strong>
-                  {#if r.volume}<span class="badge">гр. {r.volume}</span>{/if}
+                  {#if r.volume}<span class="badge">гр. {r.volume}%</span>{/if}
                 </div>
                 <div class="sched-meta">
                   <span>{ACTION_META[r.action]?.label || r.action}</span>

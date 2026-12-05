@@ -1340,10 +1340,10 @@ pub fn volume_loop(music: Arc<Music>, host: Arc<Host>, duck: impl Fn() -> bool +
                 if !alice_duck_checked && alice_saved_vol.is_none() {
                     alice_duck_checked = true;
                     if let Ok(Some(cur)) = tokio::task::spawn_blocking(crate::speakervol::speaker_volume).await
-                        && cur > 2
+                        && cur > 20
                     {
                         alice_saved_vol = Some(cur);
-                        let _ = tokio::task::spawn_blocking(|| crate::speakervol::set_alice_volume(2)).await;
+                        let _ = tokio::task::spawn_blocking(|| crate::speakervol::set_speaker_volume(20)).await;
                     }
                 }
             } else {
@@ -1351,9 +1351,9 @@ pub fn volume_loop(music: Arc<Music>, host: Arc<Host>, duck: impl Fn() -> bool +
                 if !is_duck
                     && let Some(saved) = alice_saved_vol.take()
                     && let Ok(Some(cur)) = tokio::task::spawn_blocking(crate::speakervol::speaker_volume).await
-                    && cur <= 2
+                    && cur <= 22
                 {
-                    let _ = tokio::task::spawn_blocking(move || crate::speakervol::set_alice_volume(saved)).await;
+                    let _ = tokio::task::spawn_blocking(move || crate::speakervol::set_speaker_volume(saved)).await;
                 }
             }
 

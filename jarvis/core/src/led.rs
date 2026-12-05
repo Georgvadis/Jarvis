@@ -1074,17 +1074,19 @@ impl Leds {
         self.write_clock_masks(masks, colon, 0.45);
     }
 
-    /// Кратко показать уровень громкости `U 06` / `U --` на LED-дисплее на 2 сек (включая режим разговора).
+    /// Кратко показать уровень громкости `U 21` / `U100` / `U --` на LED-дисплее на 2 сек (включая режим разговора).
     pub fn flash_clock_volume(self: &Arc<Self>, vol: i64, night: bool) {
         const DIGIT: [u8; 10] = [
             0b0111111, 0b0000110, 0b1011011, 0b1001111, 0b1100110,
             0b1101101, 0b1111101, 0b0000111, 0b1111111, 0b1101111,
         ];
-        let v = vol.clamp(0, 10) as usize;
+        let v = vol.clamp(0, 100) as usize;
         let masks = if v == 0 {
             [0b0111110, 0, 0b1000000, 0b1000000] // U  --
+        } else if v >= 100 {
+            [0b0111110, DIGIT[1], DIGIT[0], DIGIT[0]] // U100
         } else {
-            [0b0111110, 0, DIGIT[v / 10], DIGIT[v % 10]] // U  06
+            [0b0111110, 0, DIGIT[v / 10], DIGIT[v % 10]] // U  21
         };
         let bright = if night { 0.16 } else { 0.45 };
         let gen_id = self.clock_flash_gen.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
@@ -1771,16 +1773,26 @@ mod tests {
             inner: inner.clone(),
             clock_flash_gen: AtomicU64::new(0),
         });
-        leds.flash_clock_volume(6, false);
+        leds.flash_clock_volume(23, false);
         {
             let mut st = inner.st.lock().unwrap();
             assert!(st.clock_flash.is_some());
             assert!(st.clock_override);
-            // U (0b0111110) has bit 0 (a0) = 0; digit 6 (0b1111101) has bit 6 (g3) = 1
+            // U (0b0111110) has bit 0 (a0) = 0; digit 2/3 has bit 6 (g3) = 1
             assert_eq!(st.clock[0].last, 0);
             assert!(st.clock[1].last > 0);
             st.frame();
             assert!(st.clock[1].last > 0);
+        }
+        leds.flash_clock_volume(100, false);
+        {
+            let st = inner.st.lock().unwrap();
+            let masks = st.clock_flash.unwrap().0;
+            // U100 -> second digit is 1 (0b0000110)
+            assert_eq!(masks[0], 0b0111110);
+            assert_eq!(masks[1], 0b0000110);
+            assert_eq!(masks[2], 0b0111111);
+            assert_eq!(masks[3], 0b0111111);
         }
         let _ = std::fs::remove_dir_all(dir);
     }

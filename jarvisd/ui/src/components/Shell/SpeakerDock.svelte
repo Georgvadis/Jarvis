@@ -2,14 +2,15 @@
   import { onMount } from "svelte";
   import { api, icon, toast } from "#helpers/core.js";
   import { activity, refreshActivity, runActivityNext, stopActivityItem } from "#state/activity.js";
-  import { artOf, musicAct, musicData, setArt, setVolume, subscribeMusic, subscribeVolume } from "#state/player.js";
+  import { artOf, musicAct, musicData, mountVolume, setArt, setVolume, subscribeMusic } from "#state/player.js";
 
   let { orb, liveItems = [] } = $props();
 
   let state = $state.raw(null);
   let cover = $state();
+  let volEl = $state();
   let volume = $state(null);
-  let lastNonZero = 5;
+  let lastNonZero = 35;
   let pending = $state("");
   let talkBusy = $state(false);
 
@@ -24,14 +25,14 @@
   let topActivity = $derived(!active && liveItems.length ? liveItems[0] : null);
   let progressPct = $derived(active && state?.dur > 0 ? Math.min(100, Math.max(0, ((state.pos || 0) / state.dur) * 100)) : 0);
 
-  const steps = Array.from({ length: 10 }, (_, i) => i + 1);
-
   onMount(() => {
     const offMusic = subscribeMusic((snap) => { state = snap; });
-    const offVol = subscribeVolume((lvl) => {
-      volume = lvl;
-      if (lvl > 0) lastNonZero = lvl;
-    });
+    const offVol = volEl
+      ? mountVolume(volEl, (lvl) => {
+          volume = lvl;
+          if (lvl > 0) lastNonZero = lvl;
+        })
+      : () => {};
     void musicData();
     return () => {
       offMusic();
@@ -162,18 +163,8 @@
     <button type="button" class="ib" disabled={volume === null} aria-label={volume === 0 ? "Включить звук" : "Выключить звук"} onclick={toggleMute}>
       {@html icon(volume === 0 ? "mute" : "voice")}
     </button>
-    <div class="dock-steps" role="group" aria-label="Уровень громкости">
-      {#each steps as step (step)}
-        <button
-          type="button"
-          class="dock-step"
-          class:on={volume !== null && step <= volume}
-          aria-label={`Громкость ${step}`}
-          onclick={() => setVolume(step)}
-        ></button>
-      {/each}
-    </div>
-    <span class="dock-vol-num">{volume ?? "–"}</span>
+    <div class="dock-slider" bind:this={volEl}></div>
+    <span class="dock-vol-num">{volume !== null ? `${volume}%` : "–"}</span>
   </div>
 
   <button type="button" class="dock-talk" class:live={isTalking} disabled={talkBusy} onclick={toggleTalk}>

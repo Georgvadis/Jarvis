@@ -271,10 +271,10 @@ impl ScenarioStore {
                         }
                     }
                     "volume" => {
-                        let lvl = step.number.unwrap_or(5).clamp(0, 10);
+                        let lvl = step.number.unwrap_or(40).clamp(0, 100);
                         let e = engine.clone();
                         let _ = tokio::task::spawn_blocking(move || {
-                            if crate::speakervol::set_alice_volume(lvl).is_ok() {
+                            if crate::speakervol::set_speaker_volume(lvl).is_ok() {
                                 crate::engine::flash_volume_clock(&e, lvl);
                             }
                         })
@@ -554,7 +554,7 @@ fn normalize_scenario(
             return Err(format!("Недопустимое действие ПК в сценарии: {val}"));
         }
         let number = match kind.as_str() {
-            "volume" => Some(s.number.unwrap_or(5).clamp(0, 10)),
+            "volume" => Some(s.number.unwrap_or(40).clamp(0, 100)),
             "focus" => Some(s.number.unwrap_or(25).clamp(1, 99)),
             "timer" => Some(s.number.unwrap_or(5).clamp(1, 1440)),
             "wait" => Some(s.number.unwrap_or(10).clamp(1, 7200)),

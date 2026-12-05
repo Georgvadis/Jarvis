@@ -64,7 +64,7 @@ pub struct NightSettings {
 
 impl Default for NightSettings {
     fn default() -> Self {
-        NightSettings { enabled: false, from: "23:00".into(), to: "08:00".into(), voice: 20, bright: 10, speaker: 3 }
+        NightSettings { enabled: false, from: "23:00".into(), to: "08:00".into(), voice: 20, bright: 10, speaker: 30 }
     }
 }
 
@@ -80,7 +80,10 @@ impl NightSettings {
         }
         self.voice = self.voice.clamp(5, 100);
         self.bright = self.bright.clamp(0, 100);
-        self.speaker = self.speaker.clamp(1, 10);
+        if (1..=9).contains(&self.speaker) {
+            self.speaker *= 10;
+        }
+        self.speaker = self.speaker.clamp(10, 100);
     }
 }
 
@@ -1078,5 +1081,18 @@ mod tests {
         assert_eq!(cp.effective_llm_model(), "gemini-3.8-flash");
         assert_eq!(cp.effective_tts_engine(), "my-tts");
         assert_eq!(cp.tts_model, "");
+    }
+
+    #[test]
+    fn night_speaker_migrates_legacy_1_to_9_scale_and_stays_idempotent() {
+        let mut legacy = NightSettings { speaker: 3, ..Default::default() };
+        legacy.fill();
+        assert_eq!(legacy.speaker, 30);
+        legacy.fill();
+        assert_eq!(legacy.speaker, 30);
+
+        let mut exact = NightSettings { speaker: 25, ..Default::default() };
+        exact.fill();
+        assert_eq!(exact.speaker, 25);
     }
 }

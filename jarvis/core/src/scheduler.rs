@@ -517,7 +517,7 @@ fn normalize_routine_fields(
         clean_title
     };
     let clean_payload = payload.trim().chars().take(300).collect();
-    let clean_vol = volume.map(|v| v.clamp(1, 10));
+    let clean_vol = volume.map(|v| v.clamp(1, 100));
     Ok((clean_title, hhmm_norm, clean_days, action, clean_payload, clean_vol))
 }
 
@@ -547,7 +547,7 @@ async fn execute_routine(engine: Arc<Engine>, r: RoutineEntry) {
     engine.journal.note("расписание", &r.title, "");
     if let Some(vol) = r.volume {
         let _ = tokio::task::spawn_blocking(move || {
-            let _ = crate::speakervol::set_alice_volume(vol.clamp(1, 10));
+            let _ = crate::speakervol::set_speaker_volume(vol.clamp(1, 100));
         })
         .await;
     }

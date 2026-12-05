@@ -1,11 +1,9 @@
-//! Громкость самой колонки (её слышно у Алисы, музыки и Джарвиса). Ставим через Алису — «громче»/«тише»
-//! беззвучными запросами, чтобы её шкала и кольцо остались в согласии; читаем из журнала Алисы и ALSA (Master).
+//! Громкость самой колонки (0..100%): прямое и плавное управление аппаратным микшером ALSA `Master`
+//! (0..255, −60..0 дБ) через постоянный процесс `alsasink` без fork `amixer` и без вмешательства Алисы.
 //! Плюс ночной режим: пока ночь, громкость колонки не выше заданной.
 
-use crate::{alice, led::Leds, settings::Store};
+use crate::{led::Leds, settings::Store};
 use std::{
-    collections::HashMap,
-    io::{Read, Seek, SeekFrom},
     process::Command,
     sync::{
         LazyLock, Mutex,
@@ -16,20 +14,14 @@ use std::{
 
 #[derive(Default)]
 struct Vol {
-    set: Option<i64>, // что попросили последним — пока шагаем к нему, панель показывает его
+    set: Option<i64>, // целевой уровень 0..100 — пока шагаем к нему, панель показывает его
     set_at: Option<Instant>,
-    busy: bool, // фоновый шагатель идёт к set
+    busy: bool, // фоновый плавный шагатель идёт к set
     last_known: Option<i64>,
-    // Уровень, который насчитали сами: журнал Алисы пишет уровень не на каждую смену (Мини 3),
-    // поэтому помним, какой уровень при каком проценте Master.
-    last_stamp: String,
-    by_pct: HashMap<i64, f64>,
-    // последний прочитанный процент Master (amixer — отдельный процесс, не чаще раза в 3 с)
+    // последний прочитанный уровень 0..10 для voice_trim (не чаще раза в 3 с)
     pct: Option<f64>,
     pct_at: Option<Instant>,
     pct_busy: bool,
-    log_meta: [(u64, u64); 4],
-    log_cached: (Option<f64>, String),
 }
 
 static VOL: LazyLock<Mutex<Vol>> = LazyLock::new(Mutex::default);
@@ -43,108 +35,62 @@ fn recent(t: Option<Instant>, d: Duration) -> bool {
     t.is_some_and(|t| t.elapsed() < d)
 }
 
-/// Громкость колонки 0..10 (None — неизвестна).
+pub fn pct_to_raw(pct: i64) -> i64 {
+    ((pct.clamp(0, 100) * 255) + 50) / 100
+}
+
+pub fn raw_to_pct(raw: i64) -> i64 {
+    ((raw.clamp(0, 255) * 100) + 127) / 255
+}
+
+/// Плавная косинусная кривая (ease-in-out) от `from_raw` до `to_raw` в шкале 0..255.
+pub fn ramp_steps(from_raw: i64, to_raw: i64) -> Vec<i64> {
+    let from = from_raw.clamp(0, 255);
+    let to = to_raw.clamp(0, 255);
+    if from == to {
+        return Vec::new();
+    }
+    let delta = (to - from).abs();
+    let n_steps = if delta <= 3 { delta } else { (delta / 2).clamp(6, 28) };
+    let mut out = Vec::with_capacity(n_steps as usize);
+    let mut prev = from;
+    for i in 1..=n_steps {
+        let t = i as f64 / n_steps as f64;
+        let eased = 0.5 - 0.5 * (std::f64::consts::PI * t).cos();
+        let val = (from as f64 + (to - from) as f64 * eased).round() as i64;
+        let val = val.clamp(0, 255);
+        if val != prev {
+            out.push(val);
+            prev = val;
+        }
+    }
+    if out.last().copied() != Some(to) {
+        out.push(to);
+    }
+    out
+}
+
+/// Громкость колонки 0..100 (None — неизвестна).
 pub fn speaker_volume() -> Option<i64> {
     {
         let v = VOL.lock().unwrap();
         if let Some(set) = v.set
-            && (v.busy || recent(v.set_at, Duration::from_secs(3)))
+            && (v.busy || recent(v.set_at, Duration::from_secs(2)))
         {
             return Some(set);
         }
     }
-    if let Some(lvl) = current_volume().map(|v| (v.round() as i64).clamp(0, 10)) {
-        VOL.lock().unwrap().last_known = Some(lvl);
-        return Some(lvl);
+    if let Some(pct) = master_percent().map(|p| p.clamp(0, 100)) {
+        let mut v = VOL.lock().unwrap();
+        v.last_known = Some(pct);
+        v.pct = Some(pct as f64 / 10.0);
+        v.pct_at = Some(Instant::now());
+        return Some(pct);
     }
     VOL.lock().unwrap().last_known
 }
 
-/// Уровень Алисы 0..10 с половинками: свежая строка журнала, иначе то, что знаем про текущий процент Master,
-/// иначе последняя строка журнала, иначе грубо по Master.
-fn current_volume() -> Option<f64> {
-    let (v, stamp) = alice_volume_log();
-    let pct = master_percent();
-    let mut st = VOL.lock().unwrap();
-    if let Some(v) = v
-        && stamp != st.last_stamp
-    {
-        st.last_stamp = stamp;
-        if let Some(p) = pct {
-            st.by_pct.insert(p, v);
-        }
-        return Some(v);
-    }
-    if let Some(known) = pct.and_then(|p| st.by_pct.get(&p)) {
-        return Some(*known);
-    }
-    if let Some(v) = v {
-        if let Some(p) = pct
-            && st.by_pct.is_empty()
-        {
-            st.by_pct.insert(p, v); // первое чтение: считаем журнал верным для текущего Master
-        }
-        return Some(v);
-    }
-    pct.map(|p| (p as f64 / 10.0).round())
-}
-
-/// Журналы Алисы: «glagol … Changed volume to 0.7». Маленькие (ротация на ~110 КБ) — смотрим и предыдущий файл.
-const VOL_LOGS: [&str; 4] = [
-    "/data/quasar/daemons_logs/glagold.log",
-    "/data/quasar/daemons_logs/maind.log",
-    "/data/quasar/daemons_logs/glagold.log.1",
-    "/data/quasar/daemons_logs/maind.log.1",
-];
 const MARKER: &str = "Changed volume to ";
-
-/// Самая свежая по времени строка с уровнем из всех журналов: уровень и её метка.
-fn alice_volume_log() -> (Option<f64>, String) {
-    let mut meta = [(0u64, 0u64); 4];
-    for (i, p) in VOL_LOGS.iter().enumerate() {
-        if let Ok(m) = std::fs::metadata(p) {
-            let mtime = m
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_secs().saturating_mul(1_000_000_000).saturating_add(d.subsec_nanos() as u64))
-                .unwrap_or(0);
-            meta[i] = (m.len(), mtime);
-        }
-    }
-    if meta == [(0, 0); 4] {
-        return (None, String::new());
-    }
-    {
-        let st = VOL.lock().unwrap();
-        if st.log_meta == meta {
-            return st.log_cached.clone();
-        }
-    }
-    let mut best: (Option<f64>, String) = (None, String::new());
-    for p in VOL_LOGS {
-        if let (Some(v), stamp) = last_volume_in(p)
-            && stamp >= best.1
-        {
-            best = (Some(v), stamp);
-        }
-    }
-    let mut st = VOL.lock().unwrap();
-    st.log_meta = meta;
-    st.log_cached = best.clone();
-    best
-}
-
-fn last_volume_in(path: &str) -> (Option<f64>, String) {
-    let Ok(mut f) = std::fs::File::open(path) else { return (None, String::new()) };
-    let size = f.metadata().map(|m| m.len()).unwrap_or(0);
-    let off = size.saturating_sub(64 << 10);
-    let mut buf = Vec::new();
-    if f.seek(SeekFrom::Start(off)).is_err() || f.read_to_end(&mut buf).is_err() {
-        return (None, String::new());
-    }
-    parse_volume_line(&String::from_utf8_lossy(&buf))
-}
 
 /// Последняя строка «Changed volume to X» (ищем с конца, без регулярки): уровень 0..10 с половинками и время строки.
 pub fn parse_volume_line(b: &str) -> (Option<f64>, String) {
@@ -184,7 +130,7 @@ impl Drop for MixerProc {
 
 static MIXER_HELPER: LazyLock<Mutex<Option<MixerProc>>> = LazyLock::new(Mutex::default);
 
-fn master_percent_alsasink() -> Option<i64> {
+fn alsasink_cmd(op: u8, arg: u8, prefix: &str) -> Option<String> {
     use std::io::{BufRead, Write};
     use std::process::Stdio;
     let mut guard = MIXER_HELPER.lock().ok()?;
@@ -203,21 +149,35 @@ fn master_percent_alsasink() -> Option<i64> {
         }
         if let Some(m) = guard.as_mut() {
             let mut line = String::new();
-            let ok = m.stdin.write_all(&[b'V', 0, 0, 0, 0]).is_ok()
+            let ok = m.stdin.write_all(&[op, arg, 0, 0, 0]).is_ok()
                 && m.stdin.flush().is_ok()
                 && m.stdout.read_line(&mut line).ok().is_some_and(|n| n > 0);
             if ok {
-                if let Some(rest) = line.trim().strip_prefix("VOL ")
-                    && let Ok(v) = rest.trim().parse::<i64>()
-                {
-                    return (v >= 0).then_some(v);
+                let trimmed = line.trim();
+                if prefix.is_empty() {
+                    return Some(trimmed.to_string());
                 }
-                return None;
+                return trimmed.strip_prefix(prefix).map(|rest| rest.trim().to_string());
             }
             *guard = None;
         }
     }
     None
+}
+
+fn master_percent_alsasink() -> Option<i64> {
+    let val = alsasink_cmd(b'V', 0, "VOL ")?.parse::<i64>().ok()?;
+    (val >= 0).then_some(val)
+}
+
+fn master_raw_alsasink() -> Option<i64> {
+    let val = alsasink_cmd(b'R', 0, "RAW ")?.parse::<i64>().ok()?;
+    (val >= 0).then_some(val)
+}
+
+fn set_master_raw_alsasink(raw: i64) -> bool {
+    let arg = raw.clamp(0, 255) as u8;
+    alsasink_cmd(b'S', arg, "").is_some_and(|s| s == "OK")
 }
 
 /// Регулятор Master в процентах (через постоянный `alsasink` без fork `amixer`, с откатом на `amixer`).
@@ -235,36 +195,66 @@ fn master_percent() -> Option<i64> {
     rest[..j].parse().ok()
 }
 
-/// Поставить уровень Алисы lvl (0..10). Сразу возвращается: шагает фоновый поток, а частые нажатия
-/// в панели просто меняют цель. Шаги — «громче»/«тише»: их Алиса выполняет на колонке сама, без облака
-/// и без ответа голосом. Шаг засчитываем по свежей строке журнала или по сдвигу Master.
-pub fn set_alice_volume(lvl: i64) -> Result<(), String> {
-    std::net::TcpStream::connect_timeout(&([127, 0, 0, 1], 9875).into(), Duration::from_secs(1)).map_err(|e| format!("Алиса недоступна: {e}"))?;
+fn master_raw() -> Option<i64> {
+    master_raw_alsasink().or_else(|| master_percent().map(pct_to_raw))
+}
+
+fn set_master_raw(raw: i64) -> Result<(), String> {
+    let raw = raw.clamp(0, 255);
+    if set_master_raw_alsasink(raw) {
+        return Ok(());
+    }
+    let pct_arg = format!("{}%", raw_to_pct(raw));
+    let out = Command::new("amixer")
+        .args(["-c", "0", "sset", "Master", &pct_arg])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .or_else(|| Command::new("amixer").args(["sset", "Master", &pct_arg]).output().ok().filter(|o| o.status.success()));
+    if out.is_some() {
+        Ok(())
+    } else {
+        Err("Не удалось выставить громкость через ALSA".into())
+    }
+}
+
+/// Плавно выставить громкость колонки (0..100%). Сразу возвращается: фоновый поток
+/// шагает по косинусной кривой в ALSA Master; частые сдвиги в панели плавно перенацеливаются.
+pub fn set_speaker_volume(pct: i64) -> Result<(), String> {
+    if master_raw().is_none() {
+        return Err("Не удалось обратиться к микшеру колонки".into());
+    }
     let start = {
-        let clamped = lvl.clamp(0, 10);
+        let clamped = pct.clamp(0, 100);
         let mut v = VOL.lock().unwrap();
         v.set = Some(clamped);
         v.last_known = Some(clamped);
         v.set_at = Some(Instant::now());
+        v.pct = Some(clamped as f64 / 10.0);
+        v.pct_at = Some(Instant::now());
         let start = !v.busy;
         v.busy = true;
         start
     };
     VOL_GEN.fetch_add(1, Ordering::Relaxed);
     if start {
-        std::thread::spawn(worker);
+        std::thread::spawn(ramp_worker);
     }
     Ok(())
 }
 
-/// Если аппаратная громкость колонки равна 0, поднимаем её до минимально слышимого уровня (2 ночью / 3 днём),
+pub fn set_alice_volume(pct: i64) -> Result<(), String> {
+    set_speaker_volume(pct)
+}
+
+/// Если аппаратная громкость колонки равна 0, поднимаем её до минимально слышимого уровня (20 ночью / 30 днём),
 /// чтобы голос ассистента не пропадал впустую.
 pub fn ensure_audible_for_voice(night: bool) -> Option<i64> {
     if speaker_volume() != Some(0) {
         return None;
     }
-    let floor = if night { 2 } else { 3 };
-    if set_alice_volume(floor).is_err() {
+    let floor = if night { 20 } else { 30 };
+    if set_speaker_volume(floor).is_err() {
         return None;
     }
     for _ in 0..9 {
@@ -280,63 +270,36 @@ fn finish() -> i64 {
     let mut v = VOL.lock().unwrap();
     v.busy = false;
     v.set_at = Some(Instant::now());
-    let lvl = v.set.unwrap_or(0);
-    v.last_known = Some(lvl);
+    let pct = v.set.unwrap_or(0);
+    v.last_known = Some(pct);
+    v.pct = Some(pct as f64 / 10.0);
+    v.pct_at = Some(Instant::now());
     VOL_GEN.fetch_add(1, Ordering::Relaxed);
-    lvl
+    pct
 }
 
-fn worker() {
-    let Some(mut cur) = current_volume() else {
-        let lvl = finish();
-        let _ = alice::text(&format!("громкость {lvl}"), true);
-        return;
-    };
-    for _ in 0..30 {
-        let lvl = VOL.lock().unwrap().set.unwrap_or(0);
-        if cur.round() as i64 == lvl {
+fn ramp_worker() {
+    let mut cur_raw = master_raw().unwrap_or_else(|| pct_to_raw(VOL.lock().unwrap().last_known.unwrap_or(40)));
+    for _ in 0..64 {
+        let target_pct = VOL.lock().unwrap().set.unwrap_or(0).clamp(0, 100);
+        let target_raw = pct_to_raw(target_pct);
+        if cur_raw == target_raw {
             finish();
             return;
         }
-        let (dir, word) = if cur > lvl as f64 { (-1.0, "тише") } else { (1.0, "громче") };
-        let (_, stamp0) = alice_volume_log();
-        let pct0 = master_percent();
-        if let Err(e) = alice::text(word, true) {
-            log::info!("громкость: {e}");
-            break;
-        }
-        let mut changed = false;
-        // до 2 с: журнал — каждые 50 мс, Master — раз в 250 мс, если журнал молчит
-        for j in 0..40 {
-            std::thread::sleep(Duration::from_millis(50));
-            if let (Some(v), stamp) = alice_volume_log()
-                && stamp != stamp0
-            {
-                cur = v;
-                changed = true;
-            } else if j % 5 == 4
-                && let (Some(p), Some(p0)) = (master_percent(), pct0)
-                && p != p0
-            {
-                cur = (cur.round() + dir).clamp(0.0, 10.0);
-                changed = true;
-            }
-            if changed {
+        let steps = ramp_steps(cur_raw, target_raw);
+        for step_raw in steps {
+            if VOL.lock().unwrap().set.unwrap_or(0).clamp(0, 100) != target_pct {
                 break;
             }
-        }
-        if !changed {
-            let lvl = finish();
-            log::info!("громкость: шаг «{word}» не сработал — прошу у Алисы «громкость {lvl}»");
-            let _ = alice::text(&format!("громкость {lvl}"), true);
-            return;
-        }
-        if let Some(p) = master_percent() {
-            let (_, stamp) = alice_volume_log();
-            let mut v = VOL.lock().unwrap();
-            v.by_pct.insert(p, cur);
-            if !stamp.is_empty() {
-                v.last_stamp = stamp;
+            if let Err(e) = set_master_raw(step_raw) {
+                log::warn!("громкость ALSA: {e}");
+                finish();
+                return;
+            }
+            cur_raw = step_raw;
+            if cur_raw != target_raw {
+                std::thread::sleep(Duration::from_millis(12));
             }
         }
     }
@@ -358,9 +321,9 @@ pub fn voice_trim(level: f64) -> f64 {
 pub fn speaker_level() -> f64 {
     let mut v = VOL.lock().unwrap();
     if let Some(set) = v.set
-        && recent(v.set_at, Duration::from_secs(4))
+        && (v.busy || recent(v.set_at, Duration::from_secs(4)))
     {
-        return set as f64;
+        return set as f64 / 10.0;
     }
     if !recent(v.pct_at, Duration::from_secs(3)) && !v.pct_busy {
         v.pct_busy = true;
@@ -429,5 +392,34 @@ mod tests {
         assert_eq!(stamp, "2026-11-17 03:14:57.123");
         assert_eq!(parse_volume_line("Changed volume to 1.7\n").0, None);
         assert!((voice_trim(3.0) - 1.0).abs() < 1e-9 && voice_trim(10.0) < 0.2);
+    }
+
+    #[test]
+    fn pct_raw_roundtrip_all_0_to_100() {
+        for pct in 0..=100 {
+            let raw = pct_to_raw(pct);
+            assert!((0..=255).contains(&raw));
+            assert_eq!(raw_to_pct(raw), pct, "roundtrip failed for {pct}");
+        }
+        assert_eq!(pct_to_raw(21), 54);
+        assert_eq!(pct_to_raw(23), 59);
+        assert_eq!(pct_to_raw(100), 255);
+    }
+
+    #[test]
+    fn ramp_steps_are_monotonic_smooth_and_exact() {
+        assert!(ramp_steps(50, 50).is_empty());
+
+        let up = ramp_steps(0, 100);
+        assert!(up.len() >= 6 && up.len() <= 28);
+        assert_eq!(up.last().copied(), Some(100));
+        assert!(up.windows(2).all(|w| w[0] < w[1]));
+
+        let down = ramp_steps(200, 54);
+        assert_eq!(down.last().copied(), Some(54));
+        assert!(down.windows(2).all(|w| w[0] > w[1]));
+
+        let tiny = ramp_steps(54, 56);
+        assert_eq!(tiny, vec![55, 56]);
     }
 }

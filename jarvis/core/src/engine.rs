@@ -1283,9 +1283,9 @@ impl Engine {
                 return;
             }
             if has("громче") || has("тише") {
-                let level = (crate::speakervol::speaker_volume().unwrap_or(5) + if has("тише") { -1 } else { 1 }).clamp(1, 10);
+                let level = (crate::speakervol::speaker_volume().unwrap_or(40) + if has("тише") { -8 } else { 8 }).clamp(5, 100);
                 flash_volume_clock(self, level);
-                let _ = crate::speakervol::set_alice_volume(level);
+                let _ = crate::speakervol::set_speaker_volume(level);
             }
             return;
         }
@@ -1306,12 +1306,12 @@ impl Engine {
             self.journal.note("пауза", phrase, "");
         } else if has("громче") || has("тише") {
             if self.music_playing() {
-                // Когда играет музыка — регулируем реальную громкость колонки на ±1 (не ниже 1) и сразу возвращаем музыку
-                let level = crate::speakervol::speaker_volume().unwrap_or(5) + if has("тише") { -1 } else { 1 };
-                let target = level.clamp(1, 10);
+                // Когда играет музыка — регулируем реальную громкость колонки на ±8% (не ниже 5) и сразу возвращаем музыку
+                let level = crate::speakervol::speaker_volume().unwrap_or(40) + if has("тише") { -8 } else { 8 };
+                let target = level.clamp(5, 100);
                 flash_volume_clock(self, target);
-                let _ = crate::speakervol::set_alice_volume(target);
-                log::info!("Джарвис: «{phrase}» — громкость колонки {target}/10 (встроенный распознаватель)");
+                let _ = crate::speakervol::set_speaker_volume(target);
+                log::info!("Джарвис: «{phrase}» — громкость колонки {target}/100 (встроенный распознаватель)");
                 if !self.player.playing() {
                     self.end_chat("изменили громкость музыки");
                 }

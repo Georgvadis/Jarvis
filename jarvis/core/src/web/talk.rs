@@ -429,7 +429,7 @@ pub async fn scenarios_generate(
 {"name":"Короткое название (2–4 слова)","phrase":"короткая голосовая фраза запуска","icon":"sparkles|sun|moon|flame|briefcase|coffee|bolt|music|monitor|lock|radio|home|heart|gamepad","steps":[{"kind":"...","value":"...","number":null}]}
 Допустимые kind:
 - "stop_all": остановить всё (value:"", number:null)
-- "volume": громкость колонки 0..10 (value:"", number:5)
+- "volume": громкость колонки 0..100 (value:"", number:40)
 - "ambient": фон ("rain"|"fireplace"|"ocean"|"white"|"lofi"|"jazz"|"chill", number: минуты сна или null)
 - "dj": AI-DJ волна (value:"настроение", number:null)
 - "music": музыка YouTube (value:"запрос трека/жанра", number:null)
@@ -1020,13 +1020,13 @@ pub async fn notify(
     ok()
 }
 
-/// Громкость колонки 0..10 из панели.
+/// Громкость колонки 0..100 из панели.
 pub async fn volume(State(app): State<App>, body: axum::body::Bytes) -> Response {
     let Some(lvl) = serde_json::from_slice::<serde_json::Value>(&body).ok().and_then(|v| v.get("level").or(v.get("Level")).and_then(|x| x.as_i64())) else {
         return super::bad("пустой запрос");
     };
-    let lvl = lvl.clamp(0, 10);
-    match tokio::task::spawn_blocking(move || crate::speakervol::set_alice_volume(lvl)).await.unwrap_or_else(|e| Err(e.to_string())) {
+    let lvl = lvl.clamp(0, 100);
+    match tokio::task::spawn_blocking(move || crate::speakervol::set_speaker_volume(lvl)).await.unwrap_or_else(|e| Err(e.to_string())) {
         Ok(()) => {
             crate::engine::flash_volume_clock(&app.engine, lvl);
             reply(StatusCode::OK, json!({"volume": lvl}))

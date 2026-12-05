@@ -291,7 +291,7 @@ function volumeLevel() {
 
 export function mountVolume(element, onLevel) {
   let previewing = false;
-  const slider = jelly(element, { label: "Громкость колонки", min: 0, max: 10, step: 1, value: volumeLevel() ?? 5,
+  const slider = jelly(element, { label: "Громкость колонки", min: 0, max: 100, step: 1, keyStep: 5, format: (v) => `${v}%`, value: volumeLevel() ?? 40,
     onInput(level) {
       previewing = true;
       onLevel(level);
@@ -342,7 +342,7 @@ export function setVolume(level) {
         refreshVolume();
       }
     }
-  }, 250);
+  }, 120);
 }
 
 export async function music(body, btn) {

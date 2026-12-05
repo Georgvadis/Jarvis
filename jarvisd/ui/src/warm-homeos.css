@@ -630,7 +630,7 @@ body.hearth-lit::after {
 
 .dock {
   position: relative;
-  overflow: hidden;
+  overflow: visible;
   pointer-events: auto;
   width: min(940px, 100%);
   min-height: 64px;
@@ -720,20 +720,8 @@ body.hearth-lit::after {
   flex: none;
 }
 .dock-vol .ib { border-color: transparent; width: 28px; height: 28px; }
-.dock-steps { display: flex; align-items: center; gap: 3px; }
-.dock-step {
-  width: 7px; height: 18px; padding: 0;
-  border: 0; border-radius: 3.5px;
-  background: var(--raise2);
-  cursor: pointer;
-  transition: background-color .14s, transform .14s var(--spring), box-shadow .14s;
-}
-.dock-step:hover { transform: scaleY(1.2); background: color-mix(in srgb, var(--acc) 65%, var(--raise2)); }
-.dock-step.on {
-  background: var(--acc);
-  box-shadow: 0 0 8px -2px var(--acc-glow);
-}
-.dock-vol-num { width: 18px; text-align: right; font: 650 11.5px/1 var(--mono); color: var(--fg2); }
+.dock-slider { width: 112px; display: flex; align-items: center; }
+.dock-vol-num { min-width: 34px; text-align: right; font: 650 11.5px/1 var(--mono); font-variant-numeric: tabular-nums; color: var(--fg2); }
 
 .dock-talk {
   height: 38px; padding: 0 15px;
