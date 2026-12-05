@@ -177,7 +177,7 @@ impl Music {
                 | "prev"
         ) {
             24
-        } else if matches!(op, "play_liked" | "play_playlist") {
+        } else if matches!(op, "play_liked" | "play_playlist" | "play_wave") {
             28
         } else if matches!(
             op,
@@ -199,6 +199,7 @@ impl Music {
                 | "play_id"
                 | "play_liked"
                 | "play_playlist"
+                | "play_wave"
                 | "enqueue"
                 | "propose"
                 | "related"
@@ -256,6 +257,9 @@ impl Music {
                 PlayIntent::Playlist { query, shuffle } => {
                     self.play_playlist(host, &query, shuffle, queue).await
                 }
+                PlayIntent::Wave { mood, fresh } => {
+                    self.play_wave(host, &mood, fresh, queue).await
+                }
             };
         }
         let propose = recommendation(query);
@@ -265,10 +269,10 @@ impl Music {
         // Для музыкальных запросов (не подкастов/интервью/видео) используем встроенный в плагин
         // YouTube Music поиск (с его пулом/VPN, фолбэк-кандидатами и радио без повторных поисков).
         if !propose && !is_spoken_video_query(query) {
-            if !queue && is_mood_playlist_query(query) {
-                let pl_res = self.play_playlist(host, query, true, false).await;
-                if !pl_res.starts_with("Не получилось:") {
-                    return pl_res;
+            if !queue && (is_mood_playlist_query(query) || is_generic_music_query(query)) {
+                let w_res = self.play_wave(host, query, false, false).await;
+                if !w_res.starts_with("Не получилось:") {
+                    return w_res;
                 }
             }
             let generic = is_generic_music_query(query);
@@ -356,6 +360,47 @@ impl Music {
                 "{s} Ролик ещё не включён. Дождись ответа человека и передай его в music_control."
             ),
             Ok(v) => format!("Включил с YouTube: {}.", title(&v)),
+            Err(e) => format!("Не получилось: {e}"),
+        }
+    }
+
+    pub async fn play_wave(
+        &self,
+        host: &Host,
+        mood: &str,
+        fresh: bool,
+        queue: bool,
+    ) -> String {
+        if !queue {
+            self.pause_alice_if_playing().await;
+        }
+        let args = json!({
+            "mood": mood.trim(),
+            "fresh": fresh,
+            "queue": queue,
+        });
+        match self.call(host, "play_wave", args).await {
+            Ok(v) => {
+                let shown = track_display(&v["track"], "YouTube Music");
+                let wave = v["wave"].as_str().unwrap_or("").trim();
+                let pl = v["playlist"].as_str().unwrap_or("").trim();
+                if queue {
+                    format!("Добавил волну в очередь: {shown}.")
+                } else if !pl.is_empty() {
+                    format!("Запускаю «{pl}» в YouTube Music: {shown}.")
+                } else if !wave.is_empty() {
+                    format!("Запускаю «{wave}» в YouTube Music: {shown}.")
+                } else {
+                    format!("Включил в YouTube Music: {shown}.")
+                }
+            }
+            Err(e) if e == "Неизвестная команда плеера" => {
+                if mood.trim().is_empty() {
+                    self.play_liked(host, true, queue).await
+                } else {
+                    self.play_playlist(host, mood, true, queue).await
+                }
+            }
             Err(e) => format!("Не получилось: {e}"),
         }
     }
@@ -466,12 +511,14 @@ impl Music {
 pub enum PlayIntent {
     Liked { shuffle: bool },
     Playlist { query: String, shuffle: bool },
+    Wave { mood: String, fresh: bool },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlayDirect {
     Liked { shuffle: bool },
     Playlist { query: String, shuffle: bool },
+    Wave { mood: String, fresh: bool },
     Yandex { query: String },
     Queue { query: String },
     Track { query: String },
@@ -600,6 +647,54 @@ fn classify_target(target: &str, shuffle: bool) -> Option<PlayIntent> {
     if LIKED_TARGETS.contains(&target) {
         return Some(PlayIntent::Liked { shuffle });
     }
+    if matches!(
+        target,
+        "мою волну"
+            | "моя волна"
+            | "волну"
+            | "волна"
+            | "радиоволну"
+            | "радиоволна"
+            | "супермикс"
+            | "музыку"
+            | "музыка"
+            | "какую-нибудь музыку"
+            | "какую нибудь музыку"
+            | "что-нибудь послушать"
+            | "что нибудь послушать"
+    ) {
+        return Some(PlayIntent::Wave {
+            mood: String::new(),
+            fresh: false,
+        });
+    }
+    if matches!(
+        target,
+        "другую музыку"
+            | "какую-то другую музыку"
+            | "какую то другую музыку"
+            | "что-нибудь другое"
+            | "что нибудь другое"
+            | "другую песню"
+            | "другую волну"
+            | "другой плейлист"
+            | "новую волну"
+            | "смени волну"
+    ) {
+        return Some(PlayIntent::Wave {
+            mood: "other".into(),
+            fresh: true,
+        });
+    }
+    if let Some(rest) = target.strip_prefix("волна ").or_else(|| target.strip_prefix("волну ")) {
+        let mood = rest.trim();
+        if !mood.is_empty() {
+            return Some(PlayIntent::Wave {
+                mood: mood.to_string(),
+                fresh: false,
+            });
+        }
+    }
     for prefix in PLAYLIST_PREFIXES {
         if let Some(rest) = target.strip_prefix(prefix) {
             let name = rest.trim();
@@ -608,6 +703,12 @@ fn classify_target(target: &str, shuffle: bool) -> Option<PlayIntent> {
             }
             if LIKED_TARGETS.contains(&name) || matches!(name, "из лайков" | "из моих лайков") {
                 return Some(PlayIntent::Liked { shuffle });
+            }
+            if matches!(name, "другой" | "другое") {
+                return Some(PlayIntent::Wave {
+                    mood: "other".into(),
+                    fresh: true,
+                });
             }
             return Some(PlayIntent::Playlist {
                 query: name.to_string(),
@@ -660,7 +761,7 @@ pub fn parse_query_intent(query: &str) -> Option<PlayIntent> {
 const DIRECT_MUSIC_BLOCKLIST: &[&str] = &[
     "свет", "ламп", "люстр", "лент", "торшер", "пылесос", "пылик", "кондиц", "кондей",
     "розетк", "увлажнит", "чайник", "телевизор", "сценари", "штор", "обогрев", "вентилятор",
-    "камин", "дожд", "океан", "прибой", "белый шум", "шум для сна", "таймер", "будильник",
+    "камин", "дожд", "океан", "прибой", "белый шум", "шум для сна", "звук для сна", "звуки для сна", "фон для сна", "таймер", "будильник",
     "напоминан", "громкост", "ночной режим", "диджей", "вайб", "книг", "сказк", "урок",
     "курс", "игр", "квест", "викторин", "переводчик", "профил", "ассистент", "повтор",
     "репит", "пауз", "подкаст", "спор", "радио", "блютуз", "bluetooth",
@@ -712,6 +813,7 @@ pub fn parse_direct_music_request(text: &str) -> Option<PlayDirect> {
         return Some(match intent {
             PlayIntent::Liked { shuffle } => PlayDirect::Liked { shuffle },
             PlayIntent::Playlist { query, shuffle } => PlayDirect::Playlist { query, shuffle },
+            PlayIntent::Wave { mood, fresh } => PlayDirect::Wave { mood, fresh },
         });
     }
     let norm = fastcmd::norm_text(text);
@@ -743,11 +845,11 @@ pub fn parse_direct_music_request(text: &str) -> Option<PlayDirect> {
         return None;
     }
     if DIRECT_TRACK_VERBS.iter().any(|v| stripped.starts_with(v))
-        && (stripped.contains("моя волн")
-            || stripped.contains("мою волн")
-            || stripped.contains("яндекс музык")
+        && (stripped.contains("яндекс музык")
             || stripped.contains("на яндекс")
-            || stripped.contains("в яндекс"))
+            || stripped.contains("в яндекс")
+            || ((stripped.contains("моя волн") || stripped.contains("мою волн"))
+                && stripped.contains("яндекс")))
         && !stripped.contains("алис")
     {
         return Some(PlayDirect::Yandex {
@@ -759,11 +861,37 @@ pub fn parse_direct_music_request(text: &str) -> Option<PlayDirect> {
     {
         return None;
     }
+    if matches!(
+        stripped,
+        "хочу другую музыку"
+            | "хочу какую-то другую музыку"
+            | "хочу какую то другую музыку"
+            | "давай другую музыку"
+            | "поставь что-нибудь другое"
+            | "смени волну"
+            | "переключи волну"
+            | "другой плейлист"
+            | "интересный плейлист"
+            | "популярные плейлисты"
+            | "плейлисты разные популярные"
+    ) {
+        let is_popular = stripped.contains("популярн");
+        return Some(PlayDirect::Wave {
+            mood: if is_popular { "party".into() } else { "other".into() },
+            fresh: !is_popular,
+        });
+    }
     let after_verb = DIRECT_TRACK_VERBS
         .iter()
         .find_map(|v| stripped.strip_prefix(v))?;
     let explicit_yt = fastcmd::youtube_request(text);
     let (cleaned_after, _) = clean_play_tokens(after_verb);
+    if !explicit_yt && is_mood_playlist_query(&cleaned_after) {
+        return Some(PlayDirect::Wave {
+            mood: cleaned_after,
+            fresh: false,
+        });
+    }
     let target = if let Some(rest) = [
         "песню ",
         "песня ",
@@ -1835,16 +1963,39 @@ mod tests {
         );
         assert_eq!(
             parse_direct_music_request("включи мою волну"),
-            Some(PlayDirect::Yandex { query: "включи мою волну".into() })
+            Some(PlayDirect::Wave { mood: String::new(), fresh: false })
+        );
+        assert_eq!(
+            parse_direct_music_request("включи мою волну в яндекс музыке"),
+            Some(PlayDirect::Yandex { query: "включи мою волну в яндекс музыке".into() })
+        );
+        assert_eq!(
+            parse_direct_music_request("включи музыку"),
+            Some(PlayDirect::Wave { mood: String::new(), fresh: false })
+        );
+        assert_eq!(
+            parse_direct_music_request("хочу какую-то другую музыку"),
+            Some(PlayDirect::Wave { mood: "other".into(), fresh: true })
+        );
+        assert_eq!(
+            parse_direct_music_request("включи музыку для сна"),
+            Some(PlayDirect::Wave { mood: "музыку для сна".into(), fresh: false })
+        );
+        assert_eq!(
+            parse_direct_music_request("включи бодрую музыку"),
+            Some(PlayDirect::Wave { mood: "бодрую музыку".into(), fresh: false })
         );
         assert_eq!(
             parse_direct_music_request("включи мои лайки вперемешку"),
             Some(PlayDirect::Liked { shuffle: true })
         );
-        // Generic / conversational / smart-home requests must stay on LLM / other paths
-        assert!(parse_direct_music_request("включи музыку").is_none());
-        assert!(parse_direct_music_request("включи бодрую музыку").is_none());
-        assert!(parse_direct_music_request("включи песню для работы").is_none());
+        assert_eq!(
+            parse_direct_music_request("включи песню для работы"),
+            Some(PlayDirect::Wave { mood: "песню для работы".into(), fresh: false })
+        );
+        assert!(parse_direct_music_request("включи звуки для сна").is_none());
+        // Conversational / smart-home / compound requests must stay on LLM / other paths
+        assert!(parse_direct_music_request("включи музыку для сна и поставь таймер на 30 минут").is_none());
         assert!(parse_direct_music_request("включи песню которую мы слушали вчера").is_none());
         assert!(parse_direct_music_request("включи песню Кукушка и расскажи погоду").is_none());
         assert!(parse_direct_music_request("включи свет на кухне").is_none());

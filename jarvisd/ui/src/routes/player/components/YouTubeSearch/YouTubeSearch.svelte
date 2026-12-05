@@ -156,6 +156,25 @@
     })();
   }
 
+  const WAVE_MOODS = [
+    { mood: "sleep", label: "Сон", ic: "moon" },
+    { mood: "chill", label: "Релакс", ic: "waves" },
+    { mood: "focus", label: "Фокус", ic: "sparkles" },
+    { mood: "energy", label: "Энергия", ic: "bolt" },
+    { mood: "party", label: "Хиты", ic: "music" },
+    { mood: "other", label: "Другая", ic: "shuffle", fresh: true },
+  ];
+
+  async function startWave(mood = "", fresh = false) {
+    if (busy || !pluginReady) return;
+    busy = true;
+    try {
+      await playMusicAction({ action: "wave", mood, fresh });
+    } finally {
+      busy = false;
+    }
+  }
+
   function itemMeta(item) {
     if (item.kind === "playlist") {
       return [item.Author, item.Count || "Плейлист YouTube"].filter(Boolean).join(" · ");
@@ -166,6 +185,31 @@
 
 {#if pluginReady}
   <section class={["card", styles.section]} aria-labelledby="yt-search-title">
+    <div class={styles.waveBar} role="group" aria-label="Радиоволна YouTube Music">
+      <button
+        type="button"
+        class={["btn primary", styles.waveMain]}
+        disabled={busy}
+        onclick={() => startWave("", false)}
+      >
+        {@html icon("radio")}
+        <span>Моя волна</span>
+      </button>
+      <div class={styles.waveMoods}>
+        {#each WAVE_MOODS as item (item.mood)}
+          <button
+            type="button"
+            class={["btn sm ghost", styles.waveMood]}
+            disabled={busy}
+            onclick={() => startWave(item.mood, Boolean(item.fresh))}
+          >
+            {@html icon(item.ic)}
+            <span>{item.label}</span>
+          </button>
+        {/each}
+      </div>
+    </div>
+
     <div class="card-head">
       <div>
         <h2 id="yt-search-title">Поиск на YouTube</h2>

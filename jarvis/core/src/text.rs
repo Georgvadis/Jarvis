@@ -153,6 +153,19 @@ impl Engine {
                             self.tools.stop_audio_for_standalone_music();
                             Some(self.music.play_playlist(&self.host, &query, shuffle, false).await)
                         }
+                        crate::music::PlayDirect::Wave { mood, fresh } if has_yt => {
+                            self.tools.stop_audio_for_standalone_music();
+                            Some(self.music.play_wave(&self.host, &mood, fresh, false).await)
+                        }
+                        crate::music::PlayDirect::Wave { mood, .. } if use_ym && mood.is_empty() => {
+                            self.tools.stop_audio_for_standalone_music();
+                            let _ = self.music.call(&self.host, "stop", serde_json::Value::Null).await;
+                            Some(match tokio::task::spawn_blocking(move || alice::text("включи мою волну", true)).await {
+                                Ok(Ok(())) => crate::tools::format_yandex_music_reply("моя волна"),
+                                Ok(Err(e)) => format!("Не получилось: {e}"),
+                                Err(e) => format!("Не получилось: {e}"),
+                            })
+                        }
                         crate::music::PlayDirect::Yandex { query } if use_ym => {
                             self.tools.stop_audio_for_standalone_music();
                             let _ = self.music.call(&self.host, "stop", serde_json::Value::Null).await;

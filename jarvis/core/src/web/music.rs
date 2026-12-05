@@ -59,6 +59,14 @@ pub async fn post(State(app): State<App>, Json(v): Json<Value>) -> Response {
                 }),
             )
         }
+        "wave" => (
+            "play_wave",
+            json!({
+                "mood": v["mood"].as_str().unwrap_or("").trim(),
+                "fresh": v["fresh"] == true,
+                "queue": v["queue"] == true
+            }),
+        ),
         "pause" | "resume" | "next" | "prev" | "stop" => (action, Value::Null),
         "seek" => match v["sec"].as_f64().filter(|s| s.is_finite() && *s >= 0.0) {
             Some(sec) => ("seek", json!({"delta":sec,"abs":true})),

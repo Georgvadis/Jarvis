@@ -173,6 +173,7 @@
         <div class={styles.chips}>
           <span class="chip">{yandex ? "через Алису" : "через Джарвиса"}</span>
           {#if state.album}<span class="chip">Альбом «{state.album}»</span>{/if}
+          {#if !yandex && state.wave}<span class="chip">{state.wave}</span>{/if}
           {#if !yandex && state.radio}<span class="chip">радио</span>{/if}
           {#if !yandex && state.repeat}<span class="chip">повтор</span>{/if}
         </div>

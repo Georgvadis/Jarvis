@@ -536,6 +536,20 @@ impl Classic {
                         context.tools.stop_audio_for_standalone_music();
                         Some((eng.music.play_playlist(&context.host, &query, shuffle, false).await, false))
                     }
+                    crate::music::PlayDirect::Wave { mood, fresh } if has_yt => {
+                        context.tools.stop_audio_for_standalone_music();
+                        Some((eng.music.play_wave(&context.host, &mood, fresh, false).await, false))
+                    }
+                    crate::music::PlayDirect::Wave { mood, .. } if use_ym && mood.is_empty() => {
+                        context.tools.stop_audio_for_standalone_music();
+                        let _ = eng.music.call(&context.host, "stop", serde_json::Value::Null).await;
+                        let res = match tokio::task::spawn_blocking(move || crate::alice::text("включи мою волну", true)).await {
+                            Ok(Ok(())) => crate::humanize::yandex_music_reply("моя волна", &context.profile.name, &context.instructions, is_night),
+                            Ok(Err(e)) => format!("Не получилось: {e}"),
+                            Err(e) => format!("Не получилось: {e}"),
+                        };
+                        Some((res, false))
+                    }
                     crate::music::PlayDirect::Yandex { query } if use_ym => {
                         context.tools.stop_audio_for_standalone_music();
                         let _ = eng.music.call(&context.host, "stop", serde_json::Value::Null).await;

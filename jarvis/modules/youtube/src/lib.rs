@@ -81,6 +81,9 @@ struct State {
     proposal: Option<(Instant, VecDeque<Track>)>,
     personal: bool,
     music_mode: bool,
+    allow_long_radio: bool,
+    last_wave_playlist: String,
+    wave_label: String,
     repeat: bool,
     error: String,
     task: Option<JoinHandle<()>>,
@@ -151,7 +154,8 @@ impl State {
             "loading":matches!(self.phase, Phase::Loading | Phase::Buffering), "track":if active{self.track.clone()}else{Track::default()},
             "pos":if active{self.pos}else{0.0}, "dur":if active{self.dur()}else{0.0},
             "client":self.stream.as_ref().map_or("",|v|v.client), "next":next, "queue":self.queue.len(),
-            "radio":radio, "repeat":self.repeat, "liked":liked, "liked_ids":liked_ids, "history":history, "error":self.error
+            "radio":radio, "repeat":self.repeat, "liked":liked, "liked_ids":liked_ids, "history":history, "error":self.error,
+            "wave": if active { self.wave_label.as_str() } else { "" }
         })
     }
 }
@@ -399,6 +403,8 @@ impl Youtube {
             if !pause {
                 state.proposal = None;
                 state.prefetched = None;
+                state.wave_label.clear();
+                state.allow_long_radio = false;
                 state.error.clear();
             }
             (active, state.generation, state.task.take(), save_bytes)
@@ -1023,7 +1029,8 @@ impl Youtube {
 
     async fn related_for(&self, id: &str, music_mode: bool) -> Result<Vec<Track>, String> {
         if music_mode {
-            match self.remote.related_music(id).await {
+            let allow_long = self.state.lock().unwrap().allow_long_radio;
+            match self.remote.related_music_mode(id, allow_long).await {
                 Ok(tracks) if !tracks.is_empty() => {
                     let state = self.state.lock().unwrap();
                     let fresh: Vec<Track> = tracks
@@ -1083,6 +1090,7 @@ impl Youtube {
         let mut push_prev_before_switch: Option<Track> = None;
         let mut push_front_queue: Option<Track> = None;
         let mut next_music_mode: Option<bool> = None;
+        let mut next_allow_long: Option<bool> = None;
         let (tracks, start) = match op {
             "play" => {
                 if let Some(pid) = playlist_id_from_url(&query) {
@@ -1108,9 +1116,10 @@ impl Youtube {
                     return Ok(res["track"].clone());
                 }
                 let generic = args["generic"] == true;
+                let allow_long = args["allow_long"] == true || remote::is_sleep_or_ambient_query(&query);
                 let mut songs = self
                     .remote
-                    .search_music_songs(&query)
+                    .search_music_songs_mode(&query, allow_long)
                     .await
                     .unwrap_or_default();
                 if songs.is_empty() {
@@ -1162,6 +1171,7 @@ impl Youtube {
                     st.related.clear();
                 }
                 next_music_mode = Some(true);
+                next_allow_long = Some(allow_long);
                 (songs.into_iter().take(4).collect(), 0.0)
             }
             "play_id" => {
@@ -1298,6 +1308,9 @@ impl Youtube {
             if st.generation == generation {
                 if let Some(mm) = next_music_mode {
                     st.music_mode = mm;
+                }
+                if let Some(al) = next_allow_long {
+                    st.allow_long_radio = al;
                 }
                 if let Some(prev) = push_prev_before_switch {
                     st.push_prev(prev);
@@ -1541,6 +1554,7 @@ impl Youtube {
             }
             "play_liked" => self.play_liked_op(args).await,
             "play_playlist" => self.play_playlist_op(args).await,
+            "play_wave" => self.play_wave_op(args).await,
             "enqueue" => {
                 let _lock = self.request.lock().await;
                 let explicit_id = text(&args["id"]).trim().to_string();
@@ -1792,7 +1806,14 @@ impl Youtube {
             }
         }
         let headers = self.auth_headers().await.unwrap_or_default();
-        let tracks = self.remote.playlist_tracks(id, headers, 100).await?;
+        let tracks = if id.starts_with("RDCLAK") || id.starts_with("RDAM") {
+            match self.remote.ytm_playlist_tracks(id, 100, true).await {
+                Ok(t) if !t.is_empty() => t,
+                _ => self.remote.playlist_tracks(id, headers, 100).await?,
+            }
+        } else {
+            self.remote.playlist_tracks(id, headers, 100).await?
+        };
         let mut cache = self.library_cache.lock().await;
         if cache.items.len() >= 24 {
             cache.items.clear();
@@ -1918,6 +1939,46 @@ impl Youtube {
             }
         }
 
+        let allow_long = remote::is_sleep_or_ambient_query(&raw_query);
+        let last_pl = self.state.lock().unwrap().last_wave_playlist.clone();
+        if let Ok(mut ytm_pls) = self.remote.search_ytm_playlists(&raw_query).await
+            && !ytm_pls.is_empty()
+        {
+            if shuffle && ytm_pls.len() > 1 {
+                let mut indices: Vec<usize> = (0..ytm_pls.len().min(6))
+                    .filter(|&i| ytm_pls[i].id != last_pl)
+                    .collect();
+                if indices.is_empty() {
+                    indices = (0..ytm_pls.len().min(6)).collect();
+                }
+                let seed = random::<8>().map(u64::from_le_bytes).unwrap_or(0) as usize;
+                let pick = indices[seed % indices.len()];
+                if pick > 0 {
+                    ytm_pls.swap(0, pick);
+                }
+            }
+            for pl in ytm_pls.into_iter().take(4) {
+                if let Ok(tracks) = self.remote.ytm_playlist_tracks(&pl.id, 100, allow_long).await
+                    && !tracks.is_empty()
+                {
+                    let (started, count) = self
+                        .play_track_list(lock, tracks, index, shuffle, queue)
+                        .await?;
+                    {
+                        let mut st = self.state.lock().unwrap();
+                        st.allow_long_radio = allow_long;
+                        st.last_wave_playlist = pl.id.clone();
+                        st.wave_label = pl.title.clone();
+                    }
+                    return Ok(json!({
+                        "track": started,
+                        "count": count,
+                        "playlist": pl.title
+                    }));
+                }
+            }
+        }
+
         if let Ok(mut found) = self.remote.search_playlists(&raw_query, HeaderMap::new()).await {
             if shuffle && found.len() > 1 {
                 let cap = found.len().min(4);
@@ -1928,29 +1989,301 @@ impl Youtube {
                 }
             }
             for pl in found.into_iter().take(4) {
-                if let Ok(tracks) = self.load_playlist_items(&pl.id, false).await
-                    && !tracks.is_empty()
-                {
-                    let (started, count) = self
-                        .play_track_list(lock, tracks, index, shuffle, queue)
-                        .await?;
-                    return Ok(json!({
-                        "track": started,
-                        "count": count,
-                        "playlist": pl.title
-                    }));
+                if let Ok(raw_tracks) = self.load_playlist_items(&pl.id, false).await {
+                    let tracks: Vec<Track> = raw_tracks
+                        .into_iter()
+                        .filter(|t| !remote::is_spam_music_track_mode(&t.title, &t.author, 0, allow_long))
+                        .collect();
+                    if !tracks.is_empty() {
+                        let (started, count) = self
+                            .play_track_list(lock, tracks, index, shuffle, queue)
+                            .await?;
+                        {
+                            let mut st = self.state.lock().unwrap();
+                            st.allow_long_radio = allow_long;
+                            st.last_wave_playlist = pl.id.clone();
+                        }
+                        return Ok(json!({
+                            "track": started,
+                            "count": count,
+                            "playlist": pl.title
+                        }));
+                    }
                 }
             }
         }
 
-        let tracks = self.search(&format!("{raw_query} плейлист"), false).await?;
-        if tracks.is_empty() {
-            return Err("Плейлист не найден на YouTube".into());
+        let mut songs = self
+            .remote
+            .search_music_songs_mode(&raw_query, allow_long)
+            .await
+            .unwrap_or_default();
+        if songs.is_empty() {
+            return Err("Плейлист не найден в YouTube Music".into());
+        }
+        if shuffle && songs.len() > 1 {
+            let seed = random::<8>().map(u64::from_le_bytes).unwrap_or(0) as usize;
+            let pick = seed % songs.len().min(6);
+            if pick > 0 {
+                songs.swap(0, pick);
+            }
+        }
+        if let Ok(rel) = self.remote.related_music_mode(&songs[0].id, allow_long).await {
+            for t in rel {
+                if !songs.iter().any(|s| s.id == t.id) {
+                    songs.push(t);
+                }
+            }
         }
         let (started, count) = self
-            .play_track_list(lock, tracks, index, shuffle, queue)
+            .play_track_list(lock, songs, index, false, queue)
             .await?;
+        self.state.lock().unwrap().allow_long_radio = allow_long;
         Ok(json!({"track": started, "count": count, "playlist": ""}))
+    }
+
+    async fn play_wave_op(self: &Arc<Self>, args: &Value) -> Result<Value, String> {
+        let lock = self.request.lock().await;
+        let mood = text(&args["mood"]).trim().to_string();
+        let fresh = args["fresh"] == true;
+        let queue = args["queue"] == true;
+        let low = mood.to_lowercase().replace('ё', "е");
+        let allow_long = remote::is_sleep_or_ambient_query(&low);
+        let is_other = fresh
+            || matches!(
+                low.as_str(),
+                "other" | "другая" | "другую" | "другое" | "смени" | "новая" | "новое"
+            );
+        let is_personal_wave = low.is_empty()
+            || matches!(low.as_str(), "my" | "моя" | "моя волна" | "супермикс" | "supermix");
+
+        let (cur_id, cur_author, recent_ids, last_pl) = {
+            let st = self.state.lock().unwrap();
+            let mut recent: Vec<(String, String)> = st
+                .history
+                .values()
+                .map(|e| (e.updated.clone(), e.track.id.clone()))
+                .collect();
+            recent.sort_by(|a, b| b.0.cmp(&a.0));
+            let recent_ids: HashSet<String> = recent.into_iter().take(12).map(|(_, id)| id).collect();
+            (
+                st.track.id.clone(),
+                st.track.author.to_lowercase(),
+                recent_ids,
+                st.last_wave_playlist.clone(),
+            )
+        };
+
+        let mut picked_wave = String::new();
+        let mut picked_playlist = String::new();
+        let mut picked_pl_id = String::new();
+        let mut tracks: Vec<Track> = Vec::new();
+        let mut should_shuffle = true;
+
+        if !is_personal_wave && !is_other {
+            if let Some((label, params)) = remote::ytm_mood_category(&low) {
+                if let Ok(pls) = self.remote.ytm_mood_playlists(params).await
+                    && !pls.is_empty()
+                {
+                    let mut cands: Vec<&remote::Playlist> =
+                        pls.iter().take(8).filter(|p| p.id != last_pl).collect();
+                    if cands.is_empty() {
+                        cands = pls.iter().take(8).collect();
+                    }
+                    let seed = random::<8>().map(u64::from_le_bytes).unwrap_or(0) as usize;
+                    let start = seed % cands.len();
+                    for off in 0..cands.len().min(3) {
+                        let pl = cands[(start + off) % cands.len()];
+                        if let Ok(t) = self.remote.ytm_playlist_tracks(&pl.id, 60, allow_long).await
+                            && !t.is_empty()
+                        {
+                            picked_wave = format!("Волна: {label}");
+                            picked_playlist = pl.title.clone();
+                            picked_pl_id = pl.id.clone();
+                            tracks = t;
+                            break;
+                        }
+                    }
+                }
+            }
+            if tracks.is_empty()
+                && let Ok(pls) = self.remote.search_ytm_playlists(&mood).await
+                && !pls.is_empty()
+            {
+                let mut cands: Vec<&remote::Playlist> =
+                    pls.iter().take(5).filter(|p| p.id != last_pl).collect();
+                if cands.is_empty() {
+                    cands = pls.iter().take(5).collect();
+                }
+                let seed = random::<8>().map(u64::from_le_bytes).unwrap_or(0) as usize;
+                let start = seed % cands.len();
+                for off in 0..cands.len().min(3) {
+                    let pl = cands[(start + off) % cands.len()];
+                    if let Ok(t) = self.remote.ytm_playlist_tracks(&pl.id, 60, allow_long).await
+                        && !t.is_empty()
+                    {
+                        picked_wave = format!("Волна: {mood}");
+                        picked_playlist = pl.title.clone();
+                        picked_pl_id = pl.id.clone();
+                        tracks = t;
+                        break;
+                    }
+                }
+            }
+            if tracks.is_empty()
+                && let Ok(songs) = self.remote.search_music_songs_mode(&mood, allow_long).await
+                && !songs.is_empty()
+            {
+                let seed_idx = {
+                    let avail: Vec<usize> = songs
+                        .iter()
+                        .enumerate()
+                        .take(8)
+                        .filter(|(_, t)| t.id != cur_id && !recent_ids.contains(&t.id))
+                        .map(|(i, _)| i)
+                        .collect();
+                    let pool = if avail.is_empty() {
+                        (0..songs.len().min(6)).collect::<Vec<_>>()
+                    } else {
+                        avail
+                    };
+                    let seed = random::<8>().map(u64::from_le_bytes).unwrap_or(0) as usize;
+                    pool[seed % pool.len()]
+                };
+                let seed_track = songs[seed_idx].clone();
+                let mut wave = vec![seed_track.clone()];
+                if let Ok(rel) = self
+                    .remote
+                    .related_music_mode(&seed_track.id, allow_long)
+                    .await
+                {
+                    for t in rel {
+                        if !wave.iter().any(|x| x.id == t.id) {
+                            wave.push(t);
+                        }
+                    }
+                }
+                picked_wave = format!("Волна: {mood}");
+                should_shuffle = false;
+                tracks = wave;
+            }
+        } else {
+            // Личная «Моя волна» или «Другая музыка»: пробуем от случайного лайкнутого трека -> RDAMVM
+            if let Ok(headers) = self.auth_headers().await
+                && !headers.is_empty()
+            {
+                let cached = {
+                    let cache = self.library_cache.lock().await;
+                    cache
+                        .liked
+                        .as_ref()
+                        .filter(|(at, _)| at.elapsed() < LIBRARY_CACHE_TTL)
+                        .map(|(_, v)| v.clone())
+                };
+                let liked = match cached {
+                    Some(v) => v,
+                    None => self.remote.liked_tracks(headers, 100).await.unwrap_or_default(),
+                };
+                if !liked.is_empty() {
+                    let mut cands: Vec<&Track> = liked
+                        .iter()
+                        .filter(|t| {
+                            t.id != cur_id
+                                && (!is_other
+                                    || (!recent_ids.contains(&t.id)
+                                        && (cur_author.is_empty()
+                                            || t.author.to_lowercase() != cur_author)))
+                        })
+                        .collect();
+                    if cands.is_empty() {
+                        cands = liked.iter().filter(|t| t.id != cur_id).collect();
+                    }
+                    if cands.is_empty() {
+                        cands = liked.iter().collect();
+                    }
+                    let seed = random::<8>().map(u64::from_le_bytes).unwrap_or(0) as usize;
+                    let chosen = cands[seed % cands.len()].clone();
+                    if let Ok(rel) = self.remote.related_music_mode(&chosen.id, false).await
+                        && !rel.is_empty()
+                    {
+                        let mut wave = Vec::new();
+                        if !is_other {
+                            wave.push(chosen);
+                        }
+                        for t in rel {
+                            if t.id != cur_id
+                                && (!is_other
+                                    || cur_author.is_empty()
+                                    || t.author.to_lowercase() != cur_author)
+                                && !wave.iter().any(|x| x.id == t.id)
+                            {
+                                wave.push(t);
+                            }
+                        }
+                        if !wave.is_empty() {
+                            picked_wave = if is_other {
+                                "Другая волна".into()
+                            } else {
+                                "Моя волна".into()
+                            };
+                            should_shuffle = false;
+                            tracks = wave;
+                        }
+                    } else {
+                        picked_wave = "Моя волна".into();
+                        tracks = liked;
+                    }
+                }
+            }
+            // Фолбэк (без аккаунта или если лайков мало): случайное настроение YTM
+            if tracks.is_empty() {
+                let seed = random::<8>().map(u64::from_le_bytes).unwrap_or(0) as usize;
+                let n = remote::YTM_DISCOVERY_MOODS.len();
+                for off in 0..n {
+                    let (label, params) = remote::YTM_DISCOVERY_MOODS[(seed + off) % n];
+                    if let Ok(pls) = self.remote.ytm_mood_playlists(params).await
+                        && !pls.is_empty()
+                    {
+                        let mut cands: Vec<&remote::Playlist> =
+                            pls.iter().take(6).filter(|p| p.id != last_pl).collect();
+                        if cands.is_empty() {
+                            cands = pls.iter().take(6).collect();
+                        }
+                        let pl = cands[(seed / 3) % cands.len()];
+                        if let Ok(t) = self.remote.ytm_playlist_tracks(&pl.id, 60, false).await
+                            && !t.is_empty()
+                        {
+                            picked_wave = format!("Волна: {label}");
+                            picked_playlist = pl.title.clone();
+                            picked_pl_id = pl.id.clone();
+                            tracks = t;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        if tracks.is_empty() {
+            return Err("Не удалось запустить радиоволну YouTube Music".into());
+        }
+        let (started, count) = self
+            .play_track_list(lock, tracks, 0, should_shuffle, queue)
+            .await?;
+        {
+            let mut st = self.state.lock().unwrap();
+            st.allow_long_radio = allow_long;
+            if !picked_pl_id.is_empty() {
+                st.last_wave_playlist = picked_pl_id;
+            }
+            st.wave_label = picked_wave.clone();
+        }
+        Ok(json!({
+            "track": started,
+            "count": count,
+            "wave": picked_wave,
+            "playlist": picked_playlist
+        }))
     }
 
     async fn play_track_list(

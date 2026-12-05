@@ -753,6 +753,15 @@ impl Remote {
         Ok(parse_playlists(section))
     }
     pub async fn search_music_songs(&self, query: &str) -> Result<Vec<Track>, String> {
+        let allow_long = is_sleep_or_ambient_query(query);
+        self.search_music_songs_mode(query, allow_long).await
+    }
+
+    pub async fn search_music_songs_mode(
+        &self,
+        query: &str,
+        allow_long: bool,
+    ) -> Result<Vec<Track>, String> {
         let clean = query.trim();
         if clean.is_empty() {
             return Err("Что включить?".into());
@@ -772,10 +781,14 @@ impl Remote {
         let client = self.host.client().await?;
         let data = post_ytm(&client, "search", &body).await?;
         self.note_visitor(&data);
-        Ok(parse_ytm_search_songs(&data))
+        Ok(parse_ytm_search_songs_mode(&data, allow_long))
     }
 
     pub async fn related_music(&self, id: &str) -> Result<Vec<Track>, String> {
+        self.related_music_mode(id, false).await
+    }
+
+    pub async fn related_music_mode(&self, id: &str, allow_long: bool) -> Result<Vec<Track>, String> {
         if !valid_id(id) {
             return Err("Неверный ID видео YouTube".into());
         }
@@ -795,7 +808,97 @@ impl Remote {
         let client = self.host.client().await?;
         let data = post_ytm(&client, "next", &body).await?;
         self.note_visitor(&data);
-        Ok(parse_ytm_radio_next(&data, id))
+        Ok(parse_ytm_radio_next_mode(&data, id, allow_long))
+    }
+
+    pub async fn search_ytm_playlists(&self, query: &str) -> Result<Vec<Playlist>, String> {
+        let clean = query.trim();
+        if clean.is_empty() {
+            return Ok(Vec::new());
+        }
+        let client = self.host.client().await?;
+        for params in [
+            "EgeKAQQoADgBagwQDhAKEAMQBBAJEAU%3D",
+            "EgeKAQQoAEABagoQAxAEEAkQChAF",
+        ] {
+            let body = json!({
+                "context": {
+                    "client": {
+                        "clientName": "WEB_REMIX",
+                        "clientVersion": YTM_VERSION,
+                        "hl": "ru",
+                        "gl": "RU"
+                    }
+                },
+                "query": clean,
+                "params": params
+            });
+            if let Ok(data) = post_ytm(&client, "search", &body).await {
+                self.note_visitor(&data);
+                let found = parse_ytm_playlists(&data);
+                if !found.is_empty() {
+                    return Ok(found);
+                }
+            }
+        }
+        Ok(Vec::new())
+    }
+
+    pub async fn ytm_mood_playlists(&self, mood_params: &str) -> Result<Vec<Playlist>, String> {
+        if mood_params.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let client = self.host.client().await?;
+        let body = json!({
+            "context": {
+                "client": {
+                    "clientName": "WEB_REMIX",
+                    "clientVersion": YTM_VERSION,
+                    "hl": "ru",
+                    "gl": "RU"
+                }
+            },
+            "browseId": "FEmusic_moods_and_genres_category",
+            "params": mood_params
+        });
+        let data = post_ytm(&client, "browse", &body).await?;
+        self.note_visitor(&data);
+        Ok(parse_ytm_mood_playlists(&data))
+    }
+
+    pub async fn ytm_playlist_tracks(
+        &self,
+        playlist_id: &str,
+        max_tracks: usize,
+        allow_long: bool,
+    ) -> Result<Vec<Track>, String> {
+        if !valid_playlist_id(playlist_id) {
+            return Err("Неверный ID плейлиста YouTube".into());
+        }
+        let client = self.host.client().await?;
+        let browse_id = if playlist_id.starts_with("VL") {
+            playlist_id.to_string()
+        } else {
+            format!("VL{playlist_id}")
+        };
+        let body = json!({
+            "context": {
+                "client": {
+                    "clientName": "WEB_REMIX",
+                    "clientVersion": YTM_VERSION,
+                    "hl": "ru",
+                    "gl": "RU"
+                }
+            },
+            "browseId": browse_id
+        });
+        let data = post_ytm(&client, "browse", &body).await?;
+        self.note_visitor(&data);
+        Ok(parse_ytm_playlist_tracks(
+            &data,
+            max_tracks.clamp(1, 100),
+            allow_long,
+        ))
     }
 
     pub async fn related(&self, id: &str, mut headers: HeaderMap) -> Result<Vec<Track>, String> {
@@ -985,11 +1088,96 @@ fn parse_duration_secs(s: &str) -> u32 {
     }
 }
 
+pub(crate) const YTM_DISCOVERY_MOODS: &[(&str, &str)] = &[
+    ("Заряд энергии", "ggMPOg1uX2lRZUZiMnNrQnJW"),
+    ("Хорошее настроение", "ggMPOg1uXzZQbDB5eThLRTQ3"),
+    ("Отдых", "ggMPOg1uX1JOQWZFeDByc2Jm"),
+    ("Вечеринка", "ggMPOg1uX2w1aW1CRDFTSUNo"),
+    ("В дороге", "ggMPOg1uX044Z2o5WERLckpU"),
+    ("Концентрация", "ggMPOg1uX0NvNGNhWThMYWRh"),
+];
+
+pub(crate) fn is_sleep_or_ambient_query(query: &str) -> bool {
+    let q = query.trim().to_lowercase().replace('ё', "е");
+    [
+        "для сна",
+        "на ночь",
+        "перед сном",
+        "колыбельн",
+        "sleep",
+        "медитац",
+        "meditation",
+        "релакс",
+        "relax",
+        "эмбиент",
+        "ambient",
+        "успокаивающ",
+        "фоновая музыка",
+        "лофай",
+        "lofi",
+        "lo-fi",
+    ]
+    .iter()
+    .any(|w| q.contains(w))
+}
+
+pub(crate) fn ytm_mood_category(mood: &str) -> Option<(&'static str, &'static str)> {
+    let m = mood.trim().to_lowercase().replace('ё', "е");
+    if m.is_empty() {
+        return None;
+    }
+    const TABLE: &[(&[&str], &str, &str)] = &[
+        (&["сон", "для сна", "на ночь", "перед сном", "sleep", "колыбельн", "медитац"], "Сон", "ggMPOg1uX1MxaFQ3Z0JMZkN4"),
+        (&["отдых", "релакс", "спокойн", "расслаб", "чилл", "chill", "relax", "lofi", "лофай", "эмбиент"], "Отдых", "ggMPOg1uX1JOQWZFeDByc2Jm"),
+        (&["фокус", "работ", "учеб", "концентр", "focus", "study", "work"], "Концентрация", "ggMPOg1uX0NvNGNhWThMYWRh"),
+        (&["энерг", "бодр", "драйв", "energy", "energetic"], "Заряд энергии", "ggMPOg1uX2lRZUZiMnNrQnJW"),
+        (&["тренир", "спорт", "бег", "зал", "workout", "gym"], "Тренировка", "ggMPOg1uXzIxYkNac21YZ2Z0"),
+        (&["вечерин", "танц", "популярн", "хит", "чарт", "party", "hits", "popular", "новинк"], "Вечеринка", "ggMPOg1uX2w1aW1CRDFTSUNo"),
+        (&["хорош", "весел", "позитив", "настроен", "happy", "feel good"], "Хорошее настроение", "ggMPOg1uXzZQbDB5eThLRTQ3"),
+        (&["дорог", "машин", "путь", "commute", "drive"], "В дороге", "ggMPOg1uX044Z2o5WERLckpU"),
+        (&["романт", "любов", "свидан", "romance"], "Романтика", "ggMPOg1uX1JCQnB2QXVYVEIz"),
+        (&["груст", "меланхол", "печал", "sad"], "Грустная", "ggMPOg1uX3NISTh4UmtWcFgz"),
+        (&["игр", "гейм", "gaming"], "Gaming", "ggMPOg1uX3NmUVV4Vzl3WGQ0"),
+    ];
+    for (keys, label, params) in TABLE {
+        if keys.iter().any(|k| m.contains(k)) {
+            return Some((label, params));
+        }
+    }
+    None
+}
+
 pub(crate) fn is_spam_music_track(title: &str, author: &str, duration_s: u32) -> bool {
-    if duration_s > 540 || (duration_s > 0 && duration_s < 45) {
+    is_spam_music_track_mode(title, author, duration_s, false)
+}
+
+pub(crate) fn is_spam_music_track_mode(
+    title: &str,
+    author: &str,
+    duration_s: u32,
+    allow_long: bool,
+) -> bool {
+    if duration_s > 0 && duration_s < 45 {
         return true;
     }
     let meta = format!("{} {}", title.to_lowercase(), author.to_lowercase()).replace('ё', "е");
+    if allow_long {
+        return [
+            "в машину",
+            "мегамикс",
+            "megamix",
+            "randomchik",
+            "top 100",
+            "топ 100",
+            "дискотека 202",
+            "клубная музыка 202",
+        ]
+        .iter()
+        .any(|w| meta.contains(w));
+    }
+    if duration_s > 600 {
+        return true;
+    }
     [
         "подборка",
         "в машину",
@@ -1003,6 +1191,19 @@ pub(crate) fn is_spam_music_track(title: &str, author: &str, duration_s: u32) ->
         "1 час",
         "2 часа",
         "3 часа",
+        "4 часа",
+        "5 часов",
+        "6 часов",
+        "8 часов",
+        "10 часов",
+        "8d",
+        "звуки дождя",
+        "дождь и гром",
+        "гроза для сна",
+        "для глубокого сна",
+        "белый шум",
+        "relaxing piano",
+        "sleep music",
         "randomchik",
         "музыка для души",
         "best hits",
@@ -1019,7 +1220,17 @@ pub(crate) fn is_spam_music_track(title: &str, author: &str, duration_s: u32) ->
 }
 
 pub(crate) fn parse_ytm_search_songs(root: &Value) -> Vec<Track> {
-    fn walk(v: &Value, out: &mut Vec<Track>, seen: &mut HashSet<String>, depth: u8) {
+    parse_ytm_search_songs_mode(root, false)
+}
+
+pub(crate) fn parse_ytm_search_songs_mode(root: &Value, allow_long: bool) -> Vec<Track> {
+    fn walk(
+        v: &Value,
+        out: &mut Vec<Track>,
+        seen: &mut HashSet<String>,
+        depth: u8,
+        allow_long: bool,
+    ) {
         if out.len() >= 15 || depth > 18 {
             return;
         }
@@ -1075,7 +1286,9 @@ pub(crate) fn parse_ytm_search_songs(root: &Value) -> Vec<Track> {
                                 duration_s = parse_duration_secs(last);
                             }
                         }
-                        if !title.is_empty() && !is_spam_music_track(&title, &author, duration_s) {
+                        if !title.is_empty()
+                            && !is_spam_music_track_mode(&title, &author, duration_s, allow_long)
+                        {
                             seen.insert(vid.to_string());
                             out.push(Track {
                                 id: vid.to_string(),
@@ -1090,7 +1303,7 @@ pub(crate) fn parse_ytm_search_songs(root: &Value) -> Vec<Track> {
                     if out.len() >= 15 {
                         break;
                     }
-                    walk(val, out, seen, depth + 1);
+                    walk(val, out, seen, depth + 1, allow_long);
                 }
             }
             Value::Array(arr) => {
@@ -1098,19 +1311,33 @@ pub(crate) fn parse_ytm_search_songs(root: &Value) -> Vec<Track> {
                     if out.len() >= 15 {
                         break;
                     }
-                    walk(val, out, seen, depth + 1);
+                    walk(val, out, seen, depth + 1, allow_long);
                 }
             }
             _ => {}
         }
     }
     let mut out = Vec::new();
-    walk(root, &mut out, &mut HashSet::new(), 0);
+    walk(root, &mut out, &mut HashSet::new(), 0, allow_long);
     out
 }
 
 pub(crate) fn parse_ytm_radio_next(root: &Value, seed_id: &str) -> Vec<Track> {
-    fn walk(v: &Value, out: &mut Vec<Track>, seen: &mut HashSet<String>, depth: u8) {
+    parse_ytm_radio_next_mode(root, seed_id, false)
+}
+
+pub(crate) fn parse_ytm_radio_next_mode(
+    root: &Value,
+    seed_id: &str,
+    allow_long: bool,
+) -> Vec<Track> {
+    fn walk(
+        v: &Value,
+        out: &mut Vec<Track>,
+        seen: &mut HashSet<String>,
+        depth: u8,
+        allow_long: bool,
+    ) {
         if out.len() >= 24 || depth > 18 {
             return;
         }
@@ -1129,7 +1356,9 @@ pub(crate) fn parse_ytm_radio_next(root: &Value, seed_id: &str) -> Vec<Track> {
                             .map(str::to_string)
                             .unwrap_or_else(|| label(&it["shortBylineText"]).trim().to_string());
                         let duration_s = parse_duration_secs(&label(&it["lengthText"]));
-                        if !title.is_empty() && !is_spam_music_track(&title, &author, duration_s) {
+                        if !title.is_empty()
+                            && !is_spam_music_track_mode(&title, &author, duration_s, allow_long)
+                        {
                             seen.insert(vid.to_string());
                             out.push(Track {
                                 id: vid.to_string(),
@@ -1144,7 +1373,7 @@ pub(crate) fn parse_ytm_radio_next(root: &Value, seed_id: &str) -> Vec<Track> {
                     if out.len() >= 24 {
                         break;
                     }
-                    walk(val, out, seen, depth + 1);
+                    walk(val, out, seen, depth + 1, allow_long);
                 }
             }
             Value::Array(arr) => {
@@ -1152,7 +1381,7 @@ pub(crate) fn parse_ytm_radio_next(root: &Value, seed_id: &str) -> Vec<Track> {
                     if out.len() >= 24 {
                         break;
                     }
-                    walk(val, out, seen, depth + 1);
+                    walk(val, out, seen, depth + 1, allow_long);
                 }
             }
             _ => {}
@@ -1163,8 +1392,217 @@ pub(crate) fn parse_ytm_radio_next(root: &Value, seed_id: &str) -> Vec<Track> {
     if !seed_id.is_empty() {
         seen.insert(seed_id.to_string());
     }
-    walk(root, &mut out, &mut seen, 0);
+    walk(root, &mut out, &mut seen, 0, allow_long);
     out
+}
+
+pub(crate) fn parse_ytm_playlists(root: &Value) -> Vec<Playlist> {
+    fn walk(v: &Value, out: &mut Vec<Playlist>, seen: &mut HashSet<String>, depth: u8) {
+        if out.len() >= 20 || depth > 18 {
+            return;
+        }
+        match v {
+            Value::Object(map) => {
+                if let Some(it) = map.get("musicResponsiveListItemRenderer") {
+                    let raw_id = it["navigationEndpoint"]["browseEndpoint"]["browseId"]
+                        .as_str()
+                        .unwrap_or("")
+                        .trim();
+                    let pid = raw_id.strip_prefix("VL").unwrap_or(raw_id);
+                    if valid_playlist_id(pid) && !seen.contains(pid) {
+                        let cols = it["flexColumns"].as_array();
+                        let title = cols
+                            .and_then(|c| c.first())
+                            .map(|c| {
+                                label(&c["musicResponsiveListItemFlexColumnRenderer"]["text"])
+                                    .trim()
+                                    .to_string()
+                            })
+                            .unwrap_or_default();
+                        if !title.is_empty() {
+                            seen.insert(pid.to_string());
+                            out.push(Playlist {
+                                id: pid.to_string(),
+                                title,
+                                count: String::new(),
+                                thumb: String::new(),
+                            });
+                        }
+                    }
+                    return;
+                }
+                for val in map.values() {
+                    if out.len() >= 20 {
+                        break;
+                    }
+                    walk(val, out, seen, depth + 1);
+                }
+            }
+            Value::Array(arr) => {
+                for val in arr {
+                    if out.len() >= 20 {
+                        break;
+                    }
+                    walk(val, out, seen, depth + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, &mut out, &mut HashSet::new(), 0);
+    out
+}
+
+pub(crate) fn parse_ytm_mood_playlists(root: &Value) -> Vec<Playlist> {
+    fn walk(v: &Value, out: &mut Vec<Playlist>, seen: &mut HashSet<String>, depth: u8) {
+        if out.len() >= 30 || depth > 18 {
+            return;
+        }
+        match v {
+            Value::Object(map) => {
+                if let Some(it) = map.get("musicTwoRowItemRenderer") {
+                    let raw_id = it["navigationEndpoint"]["browseEndpoint"]["browseId"]
+                        .as_str()
+                        .unwrap_or("")
+                        .trim();
+                    let pid = raw_id.strip_prefix("VL").unwrap_or(raw_id);
+                    if valid_playlist_id(pid) && !seen.contains(pid) {
+                        let title = label(&it["title"]).trim().to_string();
+                        if !title.is_empty() {
+                            seen.insert(pid.to_string());
+                            out.push(Playlist {
+                                id: pid.to_string(),
+                                title,
+                                count: String::new(),
+                                thumb: String::new(),
+                            });
+                        }
+                    }
+                    return;
+                }
+                for val in map.values() {
+                    if out.len() >= 30 {
+                        break;
+                    }
+                    walk(val, out, seen, depth + 1);
+                }
+            }
+            Value::Array(arr) => {
+                for val in arr {
+                    if out.len() >= 30 {
+                        break;
+                    }
+                    walk(val, out, seen, depth + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, &mut out, &mut HashSet::new(), 0);
+    out
+}
+
+pub(crate) fn parse_ytm_playlist_tracks(
+    root: &Value,
+    limit: usize,
+    allow_long: bool,
+) -> Vec<Track> {
+    fn walk(
+        v: &Value,
+        raw_out: &mut Vec<(Track, u32)>,
+        seen: &mut HashSet<String>,
+        limit: usize,
+        depth: u8,
+    ) {
+        if raw_out.len() >= limit || depth > 18 {
+            return;
+        }
+        match v {
+            Value::Object(map) => {
+                if let Some(it) = map.get("musicResponsiveListItemRenderer") {
+                    let vid = it["playlistItemData"]["videoId"]
+                        .as_str()
+                        .or_else(|| {
+                            it["overlay"]["musicItemThumbnailOverlayRenderer"]["content"]
+                                ["musicPlayButtonRenderer"]["playNavigationEndpoint"]
+                                ["watchEndpoint"]["videoId"]
+                                .as_str()
+                        })
+                        .unwrap_or("")
+                        .trim();
+                    if valid_id(vid) && !seen.contains(vid) {
+                        let cols = it["flexColumns"].as_array();
+                        let title = cols
+                            .and_then(|c| c.first())
+                            .map(|c| {
+                                label(&c["musicResponsiveListItemFlexColumnRenderer"]["text"])
+                                    .trim()
+                                    .to_string()
+                            })
+                            .unwrap_or_default();
+                        let author = cols
+                            .and_then(|c| c.get(1))
+                            .and_then(|c| {
+                                c["musicResponsiveListItemFlexColumnRenderer"]["text"]["runs"]
+                                    .as_array()
+                            })
+                            .and_then(|r| r.first())
+                            .and_then(|r| r["text"].as_str())
+                            .map(str::trim)
+                            .unwrap_or("")
+                            .to_string();
+                        let fixed_dur = it["fixedColumns"]
+                            .as_array()
+                            .and_then(|c| c.first())
+                            .map(|c| label(&c["musicResponsiveListItemFixedColumnRenderer"]["text"]))
+                            .unwrap_or_default();
+                        let duration_s = parse_duration_secs(&fixed_dur);
+                        if !title.is_empty() {
+                            seen.insert(vid.to_string());
+                            raw_out.push((
+                                Track {
+                                    id: vid.to_string(),
+                                    title,
+                                    author,
+                                },
+                                duration_s,
+                            ));
+                        }
+                    }
+                    return;
+                }
+                for val in map.values() {
+                    if raw_out.len() >= limit {
+                        break;
+                    }
+                    walk(val, raw_out, seen, limit, depth + 1);
+                }
+            }
+            Value::Array(arr) => {
+                for val in arr {
+                    if raw_out.len() >= limit {
+                        break;
+                    }
+                    walk(val, raw_out, seen, limit, depth + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut raw_out = Vec::new();
+    walk(root, &mut raw_out, &mut HashSet::new(), limit, 0);
+    let filtered: Vec<Track> = raw_out
+        .iter()
+        .filter(|(t, dur)| !is_spam_music_track_mode(&t.title, &t.author, *dur, allow_long))
+        .map(|(t, _)| t.clone())
+        .collect();
+    if !filtered.is_empty() {
+        filtered
+    } else {
+        raw_out.into_iter().map(|(t, _)| t).collect()
+    }
 }
 fn label(v: &Value) -> String {
     if let Some(s) = v.as_str().or_else(|| v["simpleText"].as_str()) {
@@ -2625,5 +3063,73 @@ mod tests {
         assert_eq!(radio[0].id, "soK4YABw_Xw");
         assert_eq!(radio[0].title, "Mer du Japon");
         assert_eq!(radio[0].author, "Air");
+    }
+
+    #[test]
+    fn sleep_mode_allows_long_tracks_and_parses_ytm_playlists() {
+        assert!(is_sleep_or_ambient_query("музыка для сна"));
+        assert!(!is_sleep_or_ambient_query("популярные хиты"));
+        assert!(is_spam_music_track_mode("8D Дождь 10 часов", "Sounds", 36000, false));
+        assert!(!is_spam_music_track_mode("Deep Sleep Ambient 1 Hour", "Relax", 3600, true));
+        assert!(is_spam_music_track_mode("Short clip", "Art", 20, true));
+        assert_eq!(ytm_mood_category("сон").map(|x| x.0), Some("Сон"));
+        assert_eq!(ytm_mood_category("популярные").map(|x| x.0), Some("Вечеринка"));
+
+        let pl_search = json!({
+            "contents": [{
+                "musicResponsiveListItemRenderer": {
+                    "navigationEndpoint": {"browseEndpoint": {"browseId": "VLRDCLAK5uy_l2OjbOL4oVkkHE86UT6oQCNufuv8d0luQ"}},
+                    "flexColumns": [
+                        {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Медитация перед сном"}]}}}
+                    ]
+                }
+            }]
+        });
+        let pls = parse_ytm_playlists(&pl_search);
+        assert_eq!(pls.len(), 1);
+        assert_eq!(pls[0].id, "RDCLAK5uy_l2OjbOL4oVkkHE86UT6oQCNufuv8d0luQ");
+
+        let mood_hub = json!({
+            "contents": [{
+                "musicTwoRowItemRenderer": {
+                    "title": {"runs": [{"text": "Классика для сна"}]},
+                    "navigationEndpoint": {"browseEndpoint": {"browseId": "VLRDCLAK5uy_k83Q0BJ_yGLX2nTNKxOXb3BP3Pb7uMIN0"}}
+                }
+            }]
+        });
+        let mpls = parse_ytm_mood_playlists(&mood_hub);
+        assert_eq!(mpls.len(), 1);
+        assert_eq!(mpls[0].id, "RDCLAK5uy_k83Q0BJ_yGLX2nTNKxOXb3BP3Pb7uMIN0");
+
+        let pl_tracks_json = json!({
+            "contents": [
+                {
+                    "musicResponsiveListItemRenderer": {
+                        "playlistItemData": {"videoId": "BWJZas9Yog8"},
+                        "flexColumns": [
+                            {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Opening the Senses"}]}}},
+                            {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Enlightenment"}]}}}
+                        ],
+                        "fixedColumns": [
+                            {"musicResponsiveListItemFixedColumnRenderer": {"text": {"runs": [{"text": "4:06"}]}}}
+                        ]
+                    }
+                },
+                {
+                    "musicResponsiveListItemRenderer": {
+                        "playlistItemData": {"videoId": "abc12345678"},
+                        "flexColumns": [
+                            {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Deep Sleep 2 Hours"}]}}},
+                            {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Sleep Lab"}]}}}
+                        ],
+                        "fixedColumns": [
+                            {"musicResponsiveListItemFixedColumnRenderer": {"text": {"runs": [{"text": "2:00:00"}]}}}
+                        ]
+                    }
+                }
+            ]
+        });
+        assert_eq!(parse_ytm_playlist_tracks(&pl_tracks_json, 50, false).len(), 1);
+        assert_eq!(parse_ytm_playlist_tracks(&pl_tracks_json, 50, true).len(), 2);
     }
 }
