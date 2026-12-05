@@ -1,12 +1,24 @@
 <script>
   import { untrack } from "svelte";
-  import { icon, tip } from "#helpers/core.js";
+  import { api, icon, tip } from "#helpers/core.js";
   import { S } from "#state/panelState.js";
-  import { usesOpenAiModel } from "../profileDraft.js";
+  import { isChatGptSubscription, supportsReasoningEffort } from "../profileDraft.js";
   import { brainOptions, modelKind, sttModelKind } from "./options.js";
 
   const effortLabels = { none: "не думать", low: "немного", medium: "средне", high: "долго" };
-  const llmPlaceholders = { gemini: "gemini-3.8-flash", grok: "grok-4-1-fast-non-reasoning" };
+  const llmPlaceholders = {
+    gemini: "gemini-3.8-flash",
+    grok: "grok-4-1-fast-non-reasoning",
+    openai: "gpt-4.1-mini",
+    ollama: "gemma4-26b-a4b:latest",
+  };
+  const providerLabels = {
+    chatgpt: "ChatGPT",
+    openai: "OpenAI",
+    gemini: "Gemini",
+    grok: "Grok",
+    ollama: "Ollama",
+  };
   let { initial, profile, engines, ttsProvider, engineReady, onedit, onchange, onrefreshvoices } = $props();
   const original = untrack(() => initial);
   const { providers, models, initial: defaults } = brainOptions(S, original);
@@ -14,13 +26,95 @@
   let idle = $state(original.idle_s);
   let effort = $state(availableEffort(defaults.backend, original.effort));
   let classic = $derived(profile.engine === "classic");
-  let openAiModel = $derived(profile.engine === "openai" || profile.engine === "chatgpt" || (classic && usesOpenAiModel(profile.llm_engine)));
+  let llmKey = $derived(profile.llm_engine || "");
+  let llmModelsByProvider = $state(untrack(() => ({
+    [original.llm_engine || ""]: isChatGptSubscription(original.llm_engine) ? defaults.backend : (original.llm_model || ""),
+  })));
+  let fetchedModels = $state([]);
+  let resolvedProvider = $state("");
+  let modelsLoading = $state(false);
+  let modelsError = $state("");
+  let customInputOpen = $state(false);
+  let modelsNonce = $state(0);
+  let effectiveProvider = $derived(classic ? (resolvedProvider || llmKey || "chatgpt") : profile.engine);
+  let openAiModel = $derived(
+    profile.engine === "openai" || profile.engine === "chatgpt" || (classic && supportsReasoningEffort(effectiveProvider))
+  );
+  let showLiveBackendPicker = $derived(profile.engine === "openai" || profile.engine === "chatgpt");
   let sttKind = $derived(sttModelKind(profile.stt_engine));
   let ttsKind = $derived(modelKind(profile.tts_engine));
-  let efforts = $derived(effortsFor(draft.backend));
+  let efforts = $derived(effortsFor(classic ? (llmModelsByProvider[llmKey] || draft.backend) : draft.backend));
   let geminiPoolById = $derived(
     Object.fromEntries((S.gemini_pool?.models || []).map((m) => [m.id, m]))
   );
+  let currentLlmModel = $derived(llmModelsByProvider[llmKey] ?? "");
+  function isModelCompatible(provId, modelId) {
+    if (!modelId) return false;
+    return (
+      (provId === "gemini" && (modelId.startsWith("gemini-") || modelId.startsWith("gemma-"))) ||
+      (provId === "grok" && modelId.startsWith("grok-")) ||
+      (provId === "chatgpt" && models.backend.some(([id]) => id === modelId)) ||
+      (provId === "openai" && !modelId.startsWith("gemini-") && !modelId.startsWith("grok-") && !models.backend.some(([id]) => id === modelId)) ||
+      !["gemini", "grok", "chatgpt", "openai"].includes(provId)
+    );
+  }
+
+  let selectOptions = $derived.by(() => {
+    const list = [...fetchedModels];
+    const cur = currentLlmModel.trim();
+    if (cur && list.length && !list.some((m) => m.id === cur) && isModelCompatible(effectiveProvider, cur)) {
+      list.unshift({ id: cur, name: cur });
+    }
+    return list;
+  });
+
+  async function loadProviderModels(prov, refresh = false, signal = undefined) {
+    modelsLoading = true;
+    modelsError = "";
+    try {
+      const res = await api("GET", `/api/llm/models?provider=${encodeURIComponent(prov)}&refresh=${refresh ? "1" : "0"}`, undefined, { signal });
+      if (signal?.aborted) return;
+      const eff = res?.provider || prov || "";
+      const list = Array.isArray(res?.models) ? res.models : [];
+      resolvedProvider = eff;
+      fetchedModels = list;
+      modelsError = res?.error || "";
+      const cur = (llmModelsByProvider[prov] ?? "").trim();
+      if (list.length > 0) {
+        const curValid = cur && (list.some((m) => m.id === cur) || isModelCompatible(eff, cur));
+        if (!curValid) {
+          llmModelsByProvider = { ...llmModelsByProvider, [prov]: list[0].id };
+          if (eff === "chatgpt" || eff === "openai") {
+            draft.backend = list[0].id;
+            effort = availableEffort(list[0].id, effort);
+          }
+        } else if ((eff === "chatgpt" || eff === "openai") && cur !== draft.backend) {
+          draft.backend = cur;
+          effort = availableEffort(cur, effort);
+        }
+        customInputOpen = false;
+      } else {
+        customInputOpen = true;
+      }
+    } catch (e) {
+      if (!signal?.aborted) {
+        modelsError = e?.message || "Не удалось загрузить модели";
+        fetchedModels = [];
+        customInputOpen = true;
+      }
+    } finally {
+      if (!signal?.aborted) modelsLoading = false;
+    }
+  }
+
+  $effect(() => {
+    if (!classic || !engineReady) return;
+    const prov = llmKey;
+    void modelsNonce;
+    const ctrl = new AbortController();
+    void loadProviderModels(prov, false, ctrl.signal);
+    return () => ctrl.abort();
+  });
 
   function effortsFor(model) {
     return S.model_efforts?.[model] || S.efforts || [];
@@ -59,8 +153,10 @@
 
   export function getValues() {
     const geminiModels = draft.geminiModels?.length ? [...draft.geminiModels] : (draft.gemini ? [draft.gemini] : []);
+    const llmModel = (llmModelsByProvider[llmKey] ?? "").trim();
     return {
-      backend: draft.backend, stt: draft.stt[sttKind].trim(), tts: draft.tts[ttsKind].trim(), customLlm: draft.customLlm.trim(),
+      backend: draft.backend, stt: draft.stt[sttKind].trim(), tts: draft.tts[ttsKind].trim(),
+      customLlm: llmModel, llmModel, resolvedProvider: effectiveProvider,
       live: profile.engine === "gemini" ? (geminiModels[0] || "") : profile.engine === "eleven_realtime" ? draft.realtime : "",
       geminiModels,
       idle: Number(idle), effort,
@@ -123,17 +219,66 @@
         <div class="grid g2">
           <div class="f">
             <label for="p-llm-engine">2. Текстовая модель (LLM)</label>
-            <select id="p-llm-engine" value={profile.llm_engine} onchange={(e) => onedit({ llm_engine: e.currentTarget.value })}>
+            <select id="p-llm-engine" value={profile.llm_engine} onchange={(e) => {
+              const next = e.currentTarget.value;
+              customInputOpen = false;
+              onedit({ llm_engine: next });
+            }}>
               {@render options(providers.llm)}
             </select>
           </div>
-          {#if !usesOpenAiModel(profile.llm_engine)}
-            <div class="f" id="p-llm-custom-box">
-              <label for="p-llm-model-custom">Модель (необязательно)</label>
-              <input id="p-llm-model-custom" type="text" maxlength="160" bind:value={draft.customLlm} oninput={onchange}
-                placeholder={llmPlaceholders[profile.llm_engine] || "deepseek/deepseek-chat-v3-0324"} autocomplete="off">
+          <div class="f" id="p-llm-model-box">
+            <label for="p-llm-model-select">
+              Модель
+              {#if llmKey === "" && resolvedProvider}
+                <small class="muted">({providerLabels[resolvedProvider] || resolvedProvider})</small>
+              {/if}
+            </label>
+            <div class="row" style="gap: 6px; align-items: center;">
+              {#if selectOptions.length > 0 && !customInputOpen}
+                <select id="p-llm-model-select" style="flex: 1; min-width: 0;" value={currentLlmModel} onchange={(e) => {
+                  const val = e.currentTarget.value;
+                  if (val === "__custom__") {
+                    customInputOpen = true;
+                    return;
+                  }
+                  llmModelsByProvider = { ...llmModelsByProvider, [llmKey]: val };
+                  if (effectiveProvider === "chatgpt" || effectiveProvider === "openai") {
+                    changeBackend(val);
+                  } else {
+                    onchange();
+                  }
+                }}>
+                  {#each selectOptions as item (item.id)}
+                    <option value={item.id}>{item.name && item.name !== item.id ? `${item.name} (${item.id})` : item.id}</option>
+                  {/each}
+                  <option value="__custom__">Другая модель…</option>
+                </select>
+              {:else}
+                <input id="p-llm-model-custom" style="flex: 1; min-width: 0;" type="text" maxlength="160"
+                  value={currentLlmModel}
+                  oninput={(e) => {
+                    llmModelsByProvider = { ...llmModelsByProvider, [llmKey]: e.currentTarget.value };
+                    onchange();
+                  }}
+                  placeholder={llmPlaceholders[effectiveProvider] || "deepseek/deepseek-chat-v3-0324"} autocomplete="off">
+                {#if selectOptions.length > 0}
+                  <button type="button" class="ib" aria-label="Список моделей" onclick={() => { customInputOpen = false; }}>
+                    {@html icon("list")}
+                  </button>
+                {/if}
+              {/if}
+              <button type="button" class="ib" aria-label="Обновить список моделей" disabled={modelsLoading}
+                onclick={() => void loadProviderModels(llmKey, true)}>
+                {@html icon("refresh")}
+              </button>
             </div>
-          {/if}
+            {#if modelsLoading}
+              <small>Загружаю список моделей…</small>
+            {:else if modelsError}
+              <small class="err">{modelsError}</small>
+            {/if}
+          </div>
         </div>
       </div>
     {:else if engineReady && profile.engine === "eleven_realtime"}
@@ -181,12 +326,14 @@
 
     {#if engineReady && openAiModel}
       <div id="p-openai-model-box">
-        <div class="f half">
-          <label for="p-model">Текстовая модель {@html tip("Чем умнее модель, тем дольше она думает. Для голосового помощника обычно хватает самой быстрой.")}</label>
-          <select id="p-model" value={draft.backend} onchange={(e) => changeBackend(e.currentTarget.value)}>
-            {@render options(models.backend)}
-          </select>
-        </div>
+        {#if showLiveBackendPicker}
+          <div class="f half">
+            <label for="p-model">Текстовая модель {@html tip("Чем умнее модель, тем дольше она думает. Для голосового помощника обычно хватает самой быстрой.")}</label>
+            <select id="p-model" value={draft.backend} onchange={(e) => changeBackend(e.currentTarget.value)}>
+              {@render options(models.backend)}
+            </select>
+          </div>
+        {/if}
         <div class="f">
           <span class="lbl">Сколько думать {@html tip("Доступные уровни зависят от выбранной текстовой модели: не все модели поддерживают «не думать». Немного — быстрее, средне и долго — для сложных вопросов.")}</span>
           <div class="seg" id="p-effort" role="group" aria-label="Сколько думать">

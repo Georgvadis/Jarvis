@@ -1248,7 +1248,7 @@ impl Engine {
                 return;
             }
             if has("громче") || has("тише") {
-                let level = (crate::speakervol::speaker_volume().unwrap_or(5) + if has("тише") { -1 } else { 1 }).clamp(0, 10);
+                let level = (crate::speakervol::speaker_volume().unwrap_or(5) + if has("тише") { -1 } else { 1 }).clamp(1, 10);
                 flash_volume_clock(self, level);
                 let _ = crate::speakervol::set_alice_volume(level);
             }
@@ -1271,19 +1271,19 @@ impl Engine {
             self.journal.note("пауза", phrase, "");
         } else if has("громче") || has("тише") {
             if self.music_playing() {
-                // Когда играет музыка — регулируем реальную громкость колонки на ±1 и сразу возвращаем музыку
+                // Когда играет музыка — регулируем реальную громкость колонки на ±1 (не ниже 1) и сразу возвращаем музыку
                 let level = crate::speakervol::speaker_volume().unwrap_or(5) + if has("тише") { -1 } else { 1 };
-                let target = level.clamp(0, 10);
+                let target = level.clamp(1, 10);
                 flash_volume_clock(self, target);
                 let _ = crate::speakervol::set_alice_volume(target);
                 log::info!("Джарвис: «{phrase}» — громкость колонки {target}/10 (встроенный распознаватель)");
                 if !self.player.playing() {
                     self.end_chat("изменили громкость музыки");
                 }
-            } else {
+            } else if self.player.playing() {
                 let step = if has("тише") { -10 } else { 10 };
                 let mut v = 0;
-                // громкость голоса активного ассистента
+                // громкость голоса активного ассистента (только пока он реально говорит)
                 let _ = self.store.update(|s| -> Result<(), std::io::Error> {
                     let id = s.active_profile().id.clone();
                     if let Some(p) = s.profiles.iter_mut().find(|p| p.id == id) {
@@ -1385,6 +1385,7 @@ impl Engine {
                     }
                 }
                 let mut guard = ConverseGuard { engine: &e, completed: false };
+                e.ensure_voice_audible();
                 let preroll = if by_word { clip.clone() } else { vec![] };
                 let failure = e.converse(by_word, sure, preroll, clip, wake_at, verify_delay);
                 guard.completed = true;
@@ -2481,6 +2482,28 @@ impl Engine {
         res
     }
 
+    pub fn ensure_voice_audible(&self) {
+        if crate::speakervol::speaker_volume() != Some(0) {
+            return;
+        }
+        if self.music_playing() {
+            let m = self.music.clone();
+            let h = self.host.clone();
+            let pause_fut = async move {
+                let _ = tokio::time::timeout(Duration::from_millis(450), m.transport(&h, "pause", serde_json::Value::Null)).await;
+            };
+            if tokio::runtime::Handle::try_current().is_ok() {
+                tokio::task::block_in_place(|| self.rt.block_on(pause_fut));
+            } else {
+                self.rt.block_on(pause_fut);
+            }
+        }
+        if let Some(floor) = crate::speakervol::ensure_audible_for_voice(self.store.is_night()) {
+            log::info!("громкость колонки была 0 — поднял до {floor}/10, чтобы ассистента было слышно");
+            flash_volume_clock(self, floor);
+        }
+    }
+
     fn clear_say_leds(&self, active: bool) {
         if active && !self.st.lock().unwrap_or_else(|p| p.into_inner()).busy {
             self.leds.set(Mode::Off);
@@ -2498,6 +2521,7 @@ impl Engine {
             }
         }
         let mut led_guard = SayLedGuard { engine: self, active: false };
+        self.ensure_voice_audible();
         sess.ready(Duration::from_secs(10).min(limit))?;
         if self.speech_epoch.load(Ordering::SeqCst) != epoch { return Err(INTERRUPTED.into()); }
         sess.say(text)?;
@@ -2667,12 +2691,7 @@ fn read_log_tail(path: &str, max_bytes: usize) -> String {
 pub fn flash_volume_clock(engine: &Engine, lvl: i64) {
     let focus_busy = engine.tools.focus.as_ref().is_some_and(|f| f.status()["running"] == true);
     let games_busy = engine.tools.games.as_ref().is_some_and(|g| g.is_any_active());
-    let timers_busy = engine
-        .tools
-        .scheduler
-        .as_ref()
-        .is_some_and(|s| s.active_timers_json().as_array().is_some_and(|a| !a.is_empty()));
-    if !focus_busy && !games_busy && !timers_busy {
+    if !focus_busy && !games_busy {
         engine.leds.flash_clock_volume(lvl, engine.store.is_night());
     }
 }

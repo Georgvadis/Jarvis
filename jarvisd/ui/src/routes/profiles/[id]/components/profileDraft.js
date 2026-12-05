@@ -1,7 +1,9 @@
 import { isClassicProfile, voiceEnabled } from "#state/panelState.js";
 
-export const builtInLlm = ["", "openai", "chatgpt", "gemini", "grok"];
-export const usesOpenAiModel = (engine) => ["", "openai", "chatgpt"].includes(engine);
+export const builtInLlm = ["", "openai", "chatgpt", "gemini", "grok", "ollama"];
+export const isChatGptSubscription = (engine) => engine === "chatgpt";
+export const supportsReasoningEffort = (engine) => engine === "chatgpt" || engine === "openai";
+export const usesOpenAiModel = isChatGptSubscription;
 
 export function createProfile(base, state) {
   const profile = structuredClone(base || {
@@ -30,11 +32,15 @@ export function createProfile(base, state) {
     profile.tts_engine ||= builtin || state.tts_plugins?.[0]?.id || "elevenlabs";
   }
   profile.llm_engine ||= profile.llm_plugin || "";
-  profile.llm_model ||= profile.backend_model || "";
+  if (profile.engine === "classic") {
+    profile.llm_model ||= (profile.llm_engine === "" || profile.llm_engine === "chatgpt") ? (profile.backend_model || "") : "";
+  } else {
+    profile.llm_model ||= profile.backend_model || "";
+  }
   profile.tts_fallback_engine ||= "";
   profile.tts_speed = Number(profile.tts_speed) > 0 ? Number(profile.tts_speed) : 1.0;
   profile.gemini_models = Array.isArray(profile.gemini_models) ? [...profile.gemini_models] : [];
-  if (profile.engine === "classic" && usesOpenAiModel(profile.llm_engine)) {
+  if (profile.engine === "classic" && isChatGptSubscription(profile.llm_engine)) {
     profile.backend_model = profile.llm_model || state.backend_models[0] || "";
   }
   if (!state.prompts.some(({ id }) => id === profile.prompt)) profile.prompt = state.prompts[0]?.id || "";
@@ -50,10 +56,10 @@ export function profilePayload(profile, models) {
     payload.live_model = "";
     payload.gemini_models = [];
     payload.llm_plugin = builtInLlm.includes(profile.llm_engine) ? "" : profile.llm_engine;
-    if (usesOpenAiModel(profile.llm_engine)) {
-      payload.llm_model = payload.backend_model = models.backend;
-    } else {
-      payload.llm_model = models.customLlm;
+    const chosenLlm = (models.llmModel ?? models.customLlm ?? "").trim();
+    payload.llm_model = chosenLlm;
+    if (isChatGptSubscription(profile.llm_engine) || (profile.llm_engine === "" && models.resolvedProvider === "chatgpt")) {
+      payload.backend_model = chosenLlm || models.backend || payload.backend_model;
     }
     if (profile.tts_engine === "openai") payload.voice = payload.tts_voice = profile.tts_voice || "alloy";
     else if (profile.tts_engine !== "elevenlabs") payload.voice = profile.tts_voice;

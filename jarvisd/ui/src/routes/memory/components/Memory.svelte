@@ -28,6 +28,21 @@
   let busy = $state(false);
   let tab = $state("facts");
   let archiveView = $state();
+  let liveMemoryModels = $state({});
+
+  $effect(() => {
+    const prov = modelProvider;
+    if (!prov || prov === "none" || liveMemoryModels[prov]) return;
+    const ctrl = new AbortController();
+    void api("GET", `/api/llm/models?provider=${encodeURIComponent(prov)}`, undefined, { signal: ctrl.signal })
+      .then((res) => {
+        if (!ctrl.signal.aborted && Array.isArray(res?.models) && res.models.length) {
+          liveMemoryModels = { ...liveMemoryModels, [prov]: res.models.map((m) => m.id) };
+        }
+      })
+      .catch(() => {});
+    return () => ctrl.abort();
+  });
 
   $effect(() => {
     const q = page.url.searchParams.get("tab");
@@ -530,7 +545,7 @@
               <div class="f half">
                 <label for="mem-model">Версия</label>
                 <select id="mem-model" value={settings.active_model ?? ""} disabled={busy} onchange={changeVersion}>
-                  {#each settings.models?.[modelProvider] || [] as model (model)}
+                  {#each (liveMemoryModels[modelProvider] || settings.models?.[modelProvider] || []) as model (model)}
                     <option value={model}>{versionName(model)}</option>
                   {/each}
                 </select>

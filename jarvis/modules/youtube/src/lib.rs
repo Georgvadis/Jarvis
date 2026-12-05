@@ -1119,24 +1119,30 @@ impl Youtube {
                 if songs.is_empty() {
                     return Err("YouTube Music ничего не нашёл".into());
                 }
-                let pick_idx = if generic && songs.len() > 1 {
+                let pick_idx = if songs.len() > 1 {
                     let st = self.state.lock().unwrap();
-                    let unplayed: Vec<usize> = songs
-                        .iter()
-                        .enumerate()
-                        .take(8)
-                        .filter(|(_, t)| !st.history.contains_key(&t.id))
-                        .map(|(i, _)| i)
-                        .collect();
-                    let pool = if unplayed.is_empty() {
-                        (0..songs.len().min(8)).collect::<Vec<_>>()
+                    let cur_id = &st.track.id;
+                    let top0_recent = songs[0].id == *cur_id || st.history.contains_key(&songs[0].id);
+                    if generic || top0_recent {
+                        let unplayed: Vec<usize> = songs
+                            .iter()
+                            .enumerate()
+                            .take(8)
+                            .filter(|(_, t)| t.id != *cur_id && !st.history.contains_key(&t.id))
+                            .map(|(i, _)| i)
+                            .collect();
+                        let pool = if unplayed.is_empty() {
+                            (0..songs.len().min(8)).collect::<Vec<_>>()
+                        } else {
+                            unplayed
+                        };
+                        let seed = random::<8>()
+                            .map(u64::from_le_bytes)
+                            .unwrap_or(0) as usize;
+                        pool[seed % pool.len()]
                     } else {
-                        unplayed
-                    };
-                    let seed = random::<8>()
-                        .map(u64::from_le_bytes)
-                        .unwrap_or(0) as usize;
-                    pool[seed % pool.len()]
+                        0
+                    }
                 } else {
                     0
                 };
@@ -1912,8 +1918,16 @@ impl Youtube {
             }
         }
 
-        if let Ok(found) = self.remote.search_playlists(&raw_query, HeaderMap::new()).await {
-            for pl in found.into_iter().take(3) {
+        if let Ok(mut found) = self.remote.search_playlists(&raw_query, HeaderMap::new()).await {
+            if shuffle && found.len() > 1 {
+                let cap = found.len().min(4);
+                let seed = random::<8>().map(u64::from_le_bytes).unwrap_or(0) as usize;
+                let pick = seed % cap;
+                if pick > 0 {
+                    found.swap(0, pick);
+                }
+            }
+            for pl in found.into_iter().take(4) {
                 if let Ok(tracks) = self.load_playlist_items(&pl.id, false).await
                     && !tracks.is_empty()
                 {

@@ -20,6 +20,7 @@ const QUICK_SEQ: [u16; 4] = [KEY_VOLUME_DOWN, KEY_VOLUME_UP, KEY_VOLUME_UP, KEY_
 pub enum Gesture {
     ResetPassword,
     QuickAction,
+    VolumeKey,
 }
 
 /// Распознавание последовательностей нажатий кнопок.
@@ -82,7 +83,7 @@ impl Seq {
             }
         }
 
-        hit
+        hit.or(Some(Gesture::VolumeKey))
     }
 }
 
@@ -310,9 +311,9 @@ mod tests {
         let t0 = Instant::now();
         let at = |ms: u64| t0 + Duration::from_millis(ms);
         let mut s = Seq::default();
-        assert_eq!(s.press_gesture(KEY_VOLUME_DOWN, at(0)), None);
-        assert_eq!(s.press_gesture(KEY_VOLUME_UP, at(250)), None);
-        assert_eq!(s.press_gesture(KEY_VOLUME_UP, at(500)), None);
+        assert_eq!(s.press_gesture(KEY_VOLUME_DOWN, at(0)), Some(Gesture::VolumeKey));
+        assert_eq!(s.press_gesture(KEY_VOLUME_UP, at(250)), Some(Gesture::VolumeKey));
+        assert_eq!(s.press_gesture(KEY_VOLUME_UP, at(500)), Some(Gesture::VolumeKey));
         assert_eq!(s.press_gesture(KEY_VOLUME_DOWN, at(750)), Some(Gesture::QuickAction));
 
         // Сброс пароля не срабатывает на быстром жесте, а 8 чередований не вызывают QuickAction
@@ -320,16 +321,18 @@ mod tests {
         let mut got = Vec::new();
         for i in 0..8 {
             if let Some(g) = s2.press_gesture(if i % 2 == 0 { KEY_VOLUME_UP } else { KEY_VOLUME_DOWN }, at(i * 300)) {
-                got.push(g);
+                if g != Gesture::VolumeKey {
+                    got.push(g);
+                }
             }
         }
         assert_eq!(got, vec![Gesture::ResetPassword]);
 
         // Слишком медленный жест > 1 с не срабатывает
         let mut s3 = Seq::default();
-        assert_eq!(s3.press_gesture(KEY_VOLUME_DOWN, at(0)), None);
-        assert_eq!(s3.press_gesture(KEY_VOLUME_UP, at(200)), None);
-        assert_eq!(s3.press_gesture(KEY_VOLUME_UP, at(1300)), None);
-        assert_eq!(s3.press_gesture(KEY_VOLUME_DOWN, at(1500)), None);
+        assert_eq!(s3.press_gesture(KEY_VOLUME_DOWN, at(0)), Some(Gesture::VolumeKey));
+        assert_eq!(s3.press_gesture(KEY_VOLUME_UP, at(200)), Some(Gesture::VolumeKey));
+        assert_eq!(s3.press_gesture(KEY_VOLUME_UP, at(1300)), Some(Gesture::VolumeKey));
+        assert_eq!(s3.press_gesture(KEY_VOLUME_DOWN, at(1500)), Some(Gesture::VolumeKey));
     }
 }

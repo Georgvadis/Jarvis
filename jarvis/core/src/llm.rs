@@ -36,12 +36,23 @@ pub fn memory_candidates(host: &Host, settings: &Settings) -> Vec<&'static str> 
 }
 
 pub fn memory_model<'a>(settings: &'a Settings, provider: &str) -> &'a str {
-    let selected = &settings.memory.model;
+    let selected = settings.memory.model.trim();
     let use_selected = settings.memory.provider.is_empty() || settings.memory.provider == provider;
     if provider == "gemini" {
-        return if use_selected && selected.starts_with("gemini-") { selected } else { GEMINI_TEXT_MODEL };
+        return if use_selected && (selected.starts_with("gemini-") || selected.starts_with("gemma-")) {
+            selected
+        } else {
+            GEMINI_TEXT_MODEL
+        };
     }
-    if use_selected && crate::settings::BACKEND_MODELS.contains(&selected.as_str()) {
+    if provider == "openai" {
+        return if use_selected && !selected.is_empty() && !selected.starts_with("gemini-") && !selected.starts_with("grok-") && !crate::settings::BACKEND_MODELS.contains(&selected) {
+            selected
+        } else {
+            "gpt-4.1-mini"
+        };
+    }
+    if use_selected && crate::settings::BACKEND_MODELS.contains(&selected) {
         selected
     } else {
         crate::settings::BACKEND_MODELS[0]
@@ -56,6 +67,7 @@ pub struct Turn {
 pub struct AskReply {
     pub text: String,
     pub close_dialog: bool,
+    pub final_streamed: bool,
 }
 
 pub async fn ask(host:&Host,s:&Settings,p:&Profile,instructions:&str,text:&str,tools:&Tools,defs:Vec<Value>)->Result<String,String>{
@@ -117,7 +129,7 @@ async fn ask_primary(host:&Host,s:&Settings,p:&Profile,instructions:&str,history
             let auth = host.provider("chatgpt")?.request("auth.token", Value::Null, Duration::from_secs(20)).await?;
             return crate::chatgpt::ask_codex_with_history_detail(host, auth, p, instructions, history, text, Some(tools), defs.to_vec())
                 .await
-                .map(|r| AskReply { text: r.text, close_dialog: r.close_dialog });
+                .map(|r| AskReply { text: r.text, close_dialog: r.close_dialog, final_streamed: r.final_streamed });
         }
         if configured(s, id).is_empty() {
             return Err(match id {
@@ -134,7 +146,7 @@ async fn ask_primary(host:&Host,s:&Settings,p:&Profile,instructions:&str,history
             let auth=host.provider("chatgpt")?.request("auth.token",Value::Null,Duration::from_secs(20)).await?;
             return crate::chatgpt::ask_codex_with_history_detail(host,auth,p,instructions,history,text,Some(tools),defs.to_vec())
                 .await
-                .map(|r| AskReply { text: r.text, close_dialog: r.close_dialog });
+                .map(|r| AskReply { text: r.text, close_dialog: r.close_dialog, final_streamed: r.final_streamed });
         }
         let id=if !configured(s,preferred).is_empty(){preferred}else{["openai","gemini","grok"].into_iter().find(|id|!configured(s,id).is_empty()).unwrap_or("chatgpt")};
         if id=="chatgpt" {
@@ -142,16 +154,23 @@ async fn ask_primary(host:&Host,s:&Settings,p:&Profile,instructions:&str,history
             let auth=host.provider(id)?.request("auth.token",Value::Null,Duration::from_secs(20)).await?;
             return crate::chatgpt::ask_codex_with_history_detail(host,auth,p,instructions,history,text,Some(tools),defs.to_vec())
                 .await
-                .map(|r| AskReply { text: r.text, close_dialog: r.close_dialog });
+                .map(|r| AskReply { text: r.text, close_dialog: r.close_dialog, final_streamed: r.final_streamed });
         }
         id
     };
     let provider=host.provider(id)?;let key=configured(s,id);
     let requested = p.effective_llm_model();
-    let model=match id {
-        "gemini"=>if requested.starts_with("gemini-"){requested}else{GEMINI_TEXT_MODEL},
-        "grok"=>if requested.starts_with("grok-"){requested}else{"grok-4-1-fast-non-reasoning"},
-        _=>if requested.is_empty(){crate::settings::BACKEND_MODELS[0]}else{requested},
+    let model = match id {
+        "gemini" => if requested.starts_with("gemini-") || requested.starts_with("gemma-") { requested } else { GEMINI_TEXT_MODEL },
+        "grok" => if requested.starts_with("grok-") { requested } else { "grok-4-1-fast-non-reasoning" },
+        _ => {
+            let is_codex_only = crate::settings::BACKEND_MODELS.contains(&requested);
+            if requested.is_empty() || requested.starts_with("gemini-") || requested.starts_with("grok-") || is_codex_only {
+                "gpt-4.1-mini"
+            } else {
+                requested
+            }
+        }
     };
     let mut input:Vec<Value>=history.iter().map(|t|json!({"role":t.role,"content":t.content})).collect();
     input.push(json!({"role":"user","content":text}));
@@ -163,6 +182,8 @@ async fn ask_primary(host:&Host,s:&Settings,p:&Profile,instructions:&str,history
     }
     messages.push(json!({"role":"user","content":text}));
     let mut music_turn = crate::music::MusicTurnTracker::default();
+    let mut last_tool_result: Option<String> = None;
+    let compound_or_timer = crate::music::has_compound_or_timer_clause(&crate::fastcmd::norm_text(text));
     for _ in 0..5 {
         let use_web = p.web_search && crate::chatgpt::should_use_web_search(text);
         let body=match id {
@@ -224,12 +245,16 @@ async fn ask_primary(host:&Host,s:&Settings,p:&Profile,instructions:&str,history
             music_turn.note_other();
         }
         if calls.is_empty(){
-            return if answer.trim().is_empty(){
-                Err("Модель ничего не ответила".into())
+            if answer.trim().is_empty(){
+                if let Some(fallback) = last_tool_result.filter(|s| !s.trim().is_empty()) {
+                    let close_dialog = music_turn.should_close(&fallback);
+                    return Ok(AskReply { text: fallback, close_dialog, final_streamed: false });
+                }
+                return Err("Модель ничего не ответила".into());
             } else {
                 let close_dialog = music_turn.should_close(&answer);
-                Ok(AskReply { text: answer, close_dialog })
-            };
+                return Ok(AskReply { text: answer, close_dialog, final_streamed: false });
+            }
         }
         match id {
             "gemini"=>contents.push(response["candidates"][0]["content"].clone()),
@@ -240,6 +265,9 @@ async fn ask_primary(host:&Host,s:&Settings,p:&Profile,instructions:&str,history
         for call in calls {
             let result = run_tool(tools, defs, &call).await?;
             music_turn.observe_tool(&call.name, &call.arguments, &result);
+            if !result.trim().is_empty() {
+                last_tool_result = Some(result.clone());
+            }
             match id {
                 "gemini"=>{let mut value=json!({"name":call.name,"response":{"result":result}});if !call.id.is_empty(){value["id"]=call.id.into();}gemini_results.push(json!({"functionResponse":value}));},
                 "grok"=>messages.push(json!({"role":"tool","tool_call_id":call.id,"content":result})),
@@ -247,12 +275,15 @@ async fn ask_primary(host:&Host,s:&Settings,p:&Profile,instructions:&str,history
             }
         }
         if !gemini_results.is_empty(){contents.push(json!({"role":"user","parts":gemini_results}));}
-        if !crate::music::wants_keep_talking(text)
+        if !compound_or_timer
+            && !crate::music::wants_keep_talking(text)
             && let Some(title) = music_turn.can_instant_close()
         {
+            let reply_text = crate::humanize::music_start_reply(&format!("Включил «{title}»."), &p.name, "", s.is_night());
             return Ok(AskReply {
-                text: format!("Включил «{title}»."),
+                text: reply_text,
                 close_dialog: true,
+                final_streamed: false,
             });
         }
     }
@@ -451,6 +482,7 @@ pub async fn try_fast_local_reply(
     Some(AskReply {
         text: answer.to_string(),
         close_dialog: false,
+        final_streamed: false,
     })
 }
 
@@ -474,6 +506,8 @@ pub async fn ask_local_ollama(
     messages.push(json!({"role": "user", "content": text}));
 
     let mut music_turn = crate::music::MusicTurnTracker::default();
+    let mut last_tool_result: Option<String> = None;
+    let compound_or_timer = crate::music::has_compound_or_timer_clause(&crate::fastcmd::norm_text(text));
     let preferred_small = if model_override.trim().is_empty() {
         fast_local_model_if_healthy(host, "").await.unwrap_or_default()
     } else {
@@ -507,11 +541,19 @@ pub async fn ask_local_ollama(
         let calls = data.get("tool_calls").and_then(Value::as_array).filter(|c| !c.is_empty());
         let Some(calls) = calls else {
             if answer.is_empty() {
+                if let Some(fallback) = last_tool_result.filter(|s| !s.trim().is_empty()) {
+                    return Ok(AskReply {
+                        text: fallback.clone(),
+                        close_dialog: music_turn.should_close(&fallback),
+                        final_streamed: false,
+                    });
+                }
                 return Err("Локальная модель Ollama ничего не ответила".into());
             }
             return Ok(AskReply {
                 text: answer.to_string(),
                 close_dialog: music_turn.should_close(answer),
+                final_streamed: false,
             });
         };
         if calls.len() > 16 {
@@ -555,14 +597,19 @@ pub async fn ask_local_ollama(
         for call in parsed {
             let output = run_tool(tools, defs, &call).await?;
             music_turn.observe_tool(&call.name, &call.arguments, &output);
+            if !output.trim().is_empty() {
+                last_tool_result = Some(output.clone());
+            }
             messages.push(json!({"role": "tool", "tool_call_id": call.id, "content": output}));
         }
-        if !crate::music::wants_keep_talking(text)
+        if !compound_or_timer
+            && !crate::music::wants_keep_talking(text)
             && let Some(title) = music_turn.can_instant_close()
         {
             return Ok(AskReply {
                 text: format!("Включил «{title}»."),
                 close_dialog: true,
+                final_streamed: false,
             });
         }
     }
@@ -581,6 +628,8 @@ async fn ask_plugin(host: &Host, id: &str, model: &str, instructions: &str, hist
         json!({"type":"function","function":{"name":def["name"],"description":def["description"],"parameters":def["parameters"]}})
     }).collect();
     let mut music_turn = crate::music::MusicTurnTracker::default();
+    let mut last_tool_result: Option<String> = None;
+    let compound_or_timer = crate::music::has_compound_or_timer_clause(&crate::fastcmd::norm_text(text));
     for _ in 0..5 {
         let mut payload = json!({"messages":messages,"tools":schemas});
         if !model.is_empty() {
@@ -589,12 +638,23 @@ async fn ask_plugin(host: &Host, id: &str, model: &str, instructions: &str, hist
         let response = host.plugin_chat(id, payload).await?;
         let answer = response.as_str().or_else(|| response["text"].as_str()).unwrap_or_default().trim();
         let Some(calls) = response.get("tool_calls").and_then(Value::as_array).filter(|calls| !calls.is_empty()) else {
-            if answer.is_empty() || answer.len() > 32 * 1024 {
-                return Err("Текстовый плагин вернул пустой или слишком длинный ответ".into());
+            if answer.is_empty() {
+                if let Some(fallback) = last_tool_result.filter(|s| !s.trim().is_empty()) {
+                    return Ok(AskReply {
+                        text: fallback.clone(),
+                        close_dialog: music_turn.should_close(&fallback),
+                        final_streamed: false,
+                    });
+                }
+                return Err("Текстовый плагин вернул пустой ответ".into());
+            }
+            if answer.len() > 32 * 1024 {
+                return Err("Текстовый плагин вернул слишком длинный ответ".into());
             }
             return Ok(AskReply {
                 text: answer.to_owned(),
                 close_dialog: music_turn.should_close(answer),
+                final_streamed: false,
             });
         };
         if calls.len() > 16 { return Err("Плагин вернул слишком много вызовов инструментов".into()); }
@@ -618,14 +678,19 @@ async fn ask_plugin(host: &Host, id: &str, model: &str, instructions: &str, hist
         for call in parsed {
             let output = run_tool(tools, defs, &call).await?;
             music_turn.observe_tool(&call.name, &call.arguments, &output);
+            if !output.trim().is_empty() {
+                last_tool_result = Some(output.clone());
+            }
             messages.push(json!({"role":"tool","tool_call_id":call.id,"content":output}));
         }
-        if !crate::music::wants_keep_talking(text)
+        if !compound_or_timer
+            && !crate::music::wants_keep_talking(text)
             && let Some(title) = music_turn.can_instant_close()
         {
             return Ok(AskReply {
                 text: format!("Включил «{title}»."),
                 close_dialog: true,
+                final_streamed: false,
             });
         }
     }

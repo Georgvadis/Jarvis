@@ -542,16 +542,11 @@ impl Classic {
                 let music_vol_cmd = crate::tools::is_volume_command(command)
                     && context.tools.engine().is_some_and(|e| e.music.playing());
                 let dj_next_cmd = answer.starts_with("Переключаю на следующий трек");
-                if music_vol_cmd || dj_next_cmd {
-                    // При смене громкости или трека во время музыки — короткий сигнал и сразу закрываем диалог,
-                    // чтобы музыка мгновенно вернулась на полную громкость
-                    let _ = self.send_pcm_samples(&thinking_chime_for("minimal"), generation).await;
-                    self.dialog.finish_turn("");
-                    self.dialog.request_close();
-                    return Ok(());
-                }
                 self.speak(context, &answer, generation, is_whisper).await?;
                 self.dialog.finish_turn("");
+                if music_vol_cmd || dj_next_cmd {
+                    self.dialog.request_close();
+                }
                 return Ok(());
             }
             if let Some(control)=&context.tools.music_fast {
@@ -563,28 +558,9 @@ impl Classic {
                     self.dialog.on_bot(&answer);
                     let is_error = answer.starts_with("Не получилось:");
                     let is_proposal = answer.contains('?');
-                    let is_silent_transport = !is_error
-                        && !is_proposal
-                        && matches!(
-                            answer.as_str(),
-                            "Переключаю."
-                                | "Переключаю трек."
-                                | "Предыдущий трек."
-                                | "Продолжаю."
-                                | "Пауза."
-                                | "Выключил."
-                                | "Перемотал."
-                                | "С начала."
-                        );
-                    if is_silent_transport {
-                        let _ = self.send_pcm_samples(&thinking_chime_for("minimal"), generation).await;
-                        self.dialog.finish_turn("");
-                        self.dialog.request_close();
-                        return Ok(());
-                    }
                     self.speak(context,&answer,generation,is_whisper).await?;
                     self.dialog.finish_turn("");
-                    if !is_proposal && !is_error && context.tools.engine().is_some_and(|e| e.music.playing()) {
+                    if !is_proposal && !is_error && (context.tools.engine().is_some_and(|e| e.music.playing()) || matches!(answer.as_str(), "Пауза." | "Выключил.")) {
                         self.dialog.request_close();
                     }
                     return Ok(());
@@ -794,10 +770,10 @@ impl Classic {
                 {
                     Ok(r) => {
                         let spoken = stream_task.await.ok().and_then(|res| res.ok()).unwrap_or(0);
-                        if spoken > 0 {
+                        if spoken > 0 && r.final_streamed {
                             already_spoken = true;
                         }
-                        Some(crate::llm::AskReply { text: r.text, close_dialog: r.close_dialog })
+                        Some(crate::llm::AskReply { text: r.text, close_dialog: r.close_dialog, final_streamed: r.final_streamed })
                     }
                     Err(e) => {
                         stream_task.abort();

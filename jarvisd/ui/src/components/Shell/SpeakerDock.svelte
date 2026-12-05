@@ -158,25 +158,23 @@
     </a>
   {/if}
 
-  {#if volume !== null}
-    <div class="dock-vol" aria-label="Громкость колонки">
-      <button type="button" class="ib" aria-label={volume === 0 ? "Включить звук" : "Выключить звук"} onclick={toggleMute}>
-        {@html icon(volume === 0 ? "mute" : "voice")}
-      </button>
-      <div class="dock-steps" role="group" aria-label="Уровень громкости">
-        {#each steps as step (step)}
-          <button
-            type="button"
-            class="dock-step"
-            class:on={step <= volume}
-            aria-label={`Громкость ${step}`}
-            onclick={() => setVolume(step)}
-          ></button>
-        {/each}
-      </div>
-      <span class="dock-vol-num">{volume}</span>
+  <div class="dock-vol" aria-label="Громкость колонки">
+    <button type="button" class="ib" disabled={volume === null} aria-label={volume === 0 ? "Включить звук" : "Выключить звук"} onclick={toggleMute}>
+      {@html icon(volume === 0 ? "mute" : "voice")}
+    </button>
+    <div class="dock-steps" role="group" aria-label="Уровень громкости">
+      {#each steps as step (step)}
+        <button
+          type="button"
+          class="dock-step"
+          class:on={volume !== null && step <= volume}
+          aria-label={`Громкость ${step}`}
+          onclick={() => setVolume(step)}
+        ></button>
+      {/each}
     </div>
-  {/if}
+    <span class="dock-vol-num">{volume ?? "–"}</span>
+  </div>
 
   <button type="button" class="dock-talk" class:live={isTalking} disabled={talkBusy} onclick={toggleTalk}>
     {@html icon(isTalking ? "stop" : "mic", isTalking ? "solid" : "")}

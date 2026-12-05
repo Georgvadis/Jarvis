@@ -108,7 +108,12 @@ impl Provider {
             #[cfg(feature="elevenlabs")]
             ("elevenlabs","realtime.session")=>client.post(self.base.join("v1/convai/realtime/client_secrets").unwrap()).json(&params["body"]),
             (_,"settings.validate"|"models")=>{
-                let path=match self.id {"gemini"=>"v1beta/models","elevenlabs"=>"v1/user/subscription",_=>"v1/models"};
+                let path=match self.id {
+                    "gemini" if op == "models" => "v1beta/models?pageSize=200",
+                    "gemini" => "v1beta/models?pageSize=1",
+                    "elevenlabs"=>"v1/user/subscription",
+                    _=>"v1/models",
+                };
                 client.get(self.base.join(path).map_err(|e|e.to_string())?)
             },
             #[cfg(feature="openai")]
@@ -151,13 +156,21 @@ impl Provider {
         let mut retry_after = header_retry_after(response.headers());
         let limit=if binary {16*1024*1024}else{4*1024*1024};
         let mut bytes = read_body(&mut response, limit).await?;
-        if self.id == "gemini" && op == "text" && gemini_rejected_key(status, &bytes) {
+        if self.id == "gemini" && matches!(op, "text" | "models" | "settings.validate") && gemini_rejected_key(status, &bytes) {
             // Match the working Live API credential transport and keep the same network route.
-            let url = self.base.join(&format!("v1beta/models/{model}:generateContent")).unwrap();
-            let mut response = client.post(url)
-                .query(&[("key", key)])
-                .json(&params["body"])
-                .send().await.map_err(send_error)?;
+            let mut response = if op == "text" {
+                let url = self.base.join(&format!("v1beta/models/{model}:generateContent")).unwrap();
+                client.post(url)
+                    .query(&[("key", key)])
+                    .json(&params["body"])
+                    .send().await.map_err(send_error)?
+            } else {
+                let path = if op == "models" { "v1beta/models?pageSize=200" } else { "v1beta/models?pageSize=1" };
+                let url = self.base.join(path).unwrap();
+                client.get(url)
+                    .query(&[("key", key)])
+                    .send().await.map_err(send_error)?
+            };
             status = response.status();
             retry_after = header_retry_after(response.headers());
             bytes = read_body(&mut response, limit).await?;

@@ -91,6 +91,7 @@ pub fn signed_in(v: &Value) -> bool {
 pub struct BrainReply {
     pub text: String,
     pub close_dialog: bool,
+    pub final_streamed: bool,
 }
 
 pub type Brain = Arc<dyn Fn(String) -> BoxFut<Result<BrainReply, String>> + Send + Sync>;
@@ -605,6 +606,8 @@ pub async fn ask_codex_with_history_detail_stream(
     input.push(json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}));
     let session = new_id();
     let mut music_turn = crate::music::MusicTurnTracker::default();
+    let mut last_tool_result: Option<String> = None;
+    let compound_or_timer = crate::music::has_compound_or_timer_clause(&crate::fastcmd::norm_text(text));
     struct StreamGuard(Option<String>);
     impl Drop for StreamGuard {
         fn drop(&mut self) {
@@ -633,10 +636,14 @@ pub async fn ask_codex_with_history_detail_stream(
         let calls = r.get("calls").or(r.get("Calls")).and_then(Value::as_array).cloned().unwrap_or_default();
         if calls.is_empty() {
             if answer.is_empty() {
+                if let Some(fallback) = last_tool_result.filter(|s| !s.trim().is_empty()) {
+                    let close_dialog = music_turn.should_close(&fallback);
+                    return Ok(BrainReply { text: fallback, close_dialog, final_streamed: false });
+                }
                 return Err("модель ничего не ответила".into());
             }
             let close_dialog = music_turn.should_close(&answer);
-            return Ok(BrainReply { text: answer, close_dialog });
+            return Ok(BrainReply { text: answer, close_dialog, final_streamed: on_delta.is_some() });
         }
         if !answer.is_empty() && let Some(tx) = &on_delta {
             let _ = tx.send("\n".to_string());
@@ -670,16 +677,23 @@ pub async fn ask_codex_with_history_detail_stream(
                 }
             };
             music_turn.observe_tool(name, args, &result);
+            if !result.trim().is_empty() {
+                last_tool_result = Some(result.clone());
+            }
             log::info!("подписка: {name}({args}) → {result}");
             if full_output.is_none(){input.push(json!({"type": "function_call", "name": c["name"], "arguments": c["arguments"], "call_id": c["call_id"]}));}
             input.push(json!({"type": "function_call_output", "call_id": c["call_id"], "output": result}));
         }
-        if !crate::music::wants_keep_talking(text)
+        if !compound_or_timer
+            && !crate::music::wants_keep_talking(text)
             && let Some(title) = music_turn.can_instant_close()
         {
+            let is_night = tools.store.is_night();
+            let reply_text = crate::humanize::music_start_reply(&format!("Включил «{title}»."), &p.name, "", is_night);
             return Ok(BrainReply {
-                text: format!("Включил «{title}»."),
+                text: reply_text,
                 close_dialog: true,
+                final_streamed: false,
             });
         }
     }

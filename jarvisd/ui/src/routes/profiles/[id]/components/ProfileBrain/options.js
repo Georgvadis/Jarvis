@@ -1,5 +1,5 @@
 import { classicEnabled, voiceEnabled } from "#state/panelState.js";
-import { usesOpenAiModel } from "../profileDraft.js";
+import { isChatGptSubscription } from "../profileDraft.js";
 
 const engines = [
   { id: "classic", name: "Свой пайплайн (STT → LLM → TTS)", description: "Соберите цепочку из разных провайдеров и плагинов: распознавание речи, текстовая модель (включая OpenRouter / плагины) и озвучка" },
@@ -98,10 +98,17 @@ export function brainOptions(state, profile) {
     ? profile.gemini_models.filter((id) => typeof id === "string" && id.trim() && knownGemini.has(id.trim()))
     : [];
   const geminiModels = savedGemini.length ? [...new Set(savedGemini)] : (defaultGemini ? [defaultGemini] : []);
+  const llmProviders = [
+    defaultTextProvider,
+    ...providerOptions(textProviders, state.text_plugins, profile.llm_engine),
+  ];
+  if (!llmProviders.some(([id]) => id === "ollama")) {
+    llmProviders.push(["ollama", "Локальная Ollama"]);
+  }
   return {
     providers: {
       stt: providerOptions([["elevenlabs", "ElevenLabs Scribe"], ["openai", "OpenAI"]], state.stt_plugins, profile.stt_engine),
-      llm: [defaultTextProvider, ...providerOptions(textProviders, state.text_plugins, profile.llm_engine)],
+      llm: llmProviders,
       tts: providerOptions([["elevenlabs", "ElevenLabs"], ["openai", "OpenAI"]], state.tts_plugins, profile.tts_engine),
       text: optionsWithCurrent((state.text_plugins || []).map(({ id, name }) => [id, name]),
         profile.llm_plugin, `${profile.llm_plugin} (отключён)`),
@@ -114,7 +121,7 @@ export function brainOptions(state, profile) {
       realtime: chosen(realtimeModels, profile.live_model),
       stt: stt.values,
       tts: tts.values,
-      customLlm: usesOpenAiModel(profile.llm_engine) ? "" : profile.llm_model,
+      customLlm: isChatGptSubscription(profile.llm_engine) ? "" : (profile.llm_model || ""),
     },
   };
 }

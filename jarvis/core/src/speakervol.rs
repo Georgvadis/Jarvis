@@ -7,7 +7,10 @@ use std::{
     collections::HashMap,
     io::{Read, Seek, SeekFrom},
     process::Command,
-    sync::{LazyLock, Mutex},
+    sync::{
+        LazyLock, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -16,6 +19,7 @@ struct Vol {
     set: Option<i64>, // что попросили последним — пока шагаем к нему, панель показывает его
     set_at: Option<Instant>,
     busy: bool, // фоновый шагатель идёт к set
+    last_known: Option<i64>,
     // Уровень, который насчитали сами: журнал Алисы пишет уровень не на каждую смену (Мини 3),
     // поэтому помним, какой уровень при каком проценте Master.
     last_stamp: String,
@@ -29,6 +33,11 @@ struct Vol {
 }
 
 static VOL: LazyLock<Mutex<Vol>> = LazyLock::new(Mutex::default);
+static VOL_GEN: AtomicU64 = AtomicU64::new(0);
+
+pub fn volume_generation() -> u64 {
+    VOL_GEN.load(Ordering::Relaxed)
+}
 
 fn recent(t: Option<Instant>, d: Duration) -> bool {
     t.is_some_and(|t| t.elapsed() < d)
@@ -44,7 +53,11 @@ pub fn speaker_volume() -> Option<i64> {
             return Some(set);
         }
     }
-    current_volume().map(|v| v.round() as i64)
+    if let Some(lvl) = current_volume().map(|v| (v.round() as i64).clamp(0, 10)) {
+        VOL.lock().unwrap().last_known = Some(lvl);
+        return Some(lvl);
+    }
+    VOL.lock().unwrap().last_known
 }
 
 /// Уровень Алисы 0..10 с половинками: свежая строка журнала, иначе то, что знаем про текущий процент Master,
@@ -228,24 +241,49 @@ fn master_percent() -> Option<i64> {
 pub fn set_alice_volume(lvl: i64) -> Result<(), String> {
     std::net::TcpStream::connect_timeout(&([127, 0, 0, 1], 9875).into(), Duration::from_secs(1)).map_err(|e| format!("Алиса недоступна: {e}"))?;
     let start = {
+        let clamped = lvl.clamp(0, 10);
         let mut v = VOL.lock().unwrap();
-        v.set = Some(lvl.clamp(0, 10));
+        v.set = Some(clamped);
+        v.last_known = Some(clamped);
         v.set_at = Some(Instant::now());
         let start = !v.busy;
         v.busy = true;
         start
     };
+    VOL_GEN.fetch_add(1, Ordering::Relaxed);
     if start {
         std::thread::spawn(worker);
     }
     Ok(())
 }
 
+/// Если аппаратная громкость колонки равна 0, поднимаем её до минимально слышимого уровня (2 ночью / 3 днём),
+/// чтобы голос ассистента не пропадал впустую.
+pub fn ensure_audible_for_voice(night: bool) -> Option<i64> {
+    if speaker_volume() != Some(0) {
+        return None;
+    }
+    let floor = if night { 2 } else { 3 };
+    if set_alice_volume(floor).is_err() {
+        return None;
+    }
+    for _ in 0..9 {
+        std::thread::sleep(Duration::from_millis(50));
+        if !VOL.lock().unwrap().busy {
+            break;
+        }
+    }
+    Some(floor)
+}
+
 fn finish() -> i64 {
     let mut v = VOL.lock().unwrap();
     v.busy = false;
     v.set_at = Some(Instant::now());
-    v.set.unwrap_or(0)
+    let lvl = v.set.unwrap_or(0);
+    v.last_known = Some(lvl);
+    VOL_GEN.fetch_add(1, Ordering::Relaxed);
+    lvl
 }
 
 fn worker() {

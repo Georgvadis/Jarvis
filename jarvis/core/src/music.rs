@@ -265,6 +265,12 @@ impl Music {
         // Для музыкальных запросов (не подкастов/интервью/видео) используем встроенный в плагин
         // YouTube Music поиск (с его пулом/VPN, фолбэк-кандидатами и радио без повторных поисков).
         if !propose && !is_spoken_video_query(query) {
+            if !queue && is_mood_playlist_query(query) {
+                let pl_res = self.play_playlist(host, query, true, false).await;
+                if !pl_res.starts_with("Не получилось:") {
+                    return pl_res;
+                }
+            }
             let generic = is_generic_music_query(query);
             if queue {
                 match self
@@ -613,7 +619,7 @@ fn classify_target(target: &str, shuffle: bool) -> Option<PlayIntent> {
 }
 
 /// Составные команды и таймеры («включи музыку и выключи через час») нельзя исполнять как простой запуск музыки.
-fn has_compound_or_timer_clause(norm: &str) -> bool {
+pub fn has_compound_or_timer_clause(norm: &str) -> bool {
     const MARKERS: &[&str] = &[
         "таймер", "будильник", "напоминан", "выключи", "отключи", "выруби", "погаси",
         "и останови", "и поставь", "и включи", "и сделай", "и расскажи", "и скажи",
@@ -1421,6 +1427,57 @@ fn is_generic_music_query(query: &str) -> bool {
         "просто музыку",
         "музыка",
         "музыку",
+        "для сна",
+        "на ночь",
+        "перед сном",
+        "sleep",
+        "для работ",
+        "для учеб",
+        "для трениров",
+        "для отдыха",
+        "для релакс",
+        "для медитац",
+        "чилл",
+        "chill",
+        "lofi",
+        "лоуфай",
+        "эмбиент",
+        "ambient",
+        "саундтрек",
+        "инструментал",
+        "фортепиан",
+        "пианин",
+    ]
+    .iter()
+    .any(|w| q.contains(w))
+}
+
+pub fn is_mood_playlist_query(query: &str) -> bool {
+    let q = query.trim().to_lowercase().replace('ё', "е");
+    if q.is_empty() || q.contains(" - ") || q.contains(" — ") {
+        return false;
+    }
+    [
+        "для сна",
+        "на ночь",
+        "перед сном",
+        "sleep",
+        "для работ",
+        "для учеб",
+        "для трениров",
+        "для релакс",
+        "для медитац",
+        "расслаб",
+        "спокойн",
+        "бодр",
+        "популярн",
+        "новинк",
+        "хит",
+        "чарт",
+        "саундтрек",
+        "чилл",
+        "lofi",
+        "эмбиент",
     ]
     .iter()
     .any(|w| q.contains(w))
@@ -1801,5 +1858,11 @@ mod tests {
         let mut tr = MusicTurnTracker::default();
         tr.observe_tool("play_music", r#"{"query":"M83 Midnight City"}"#, "Включил в YouTube Music: M83 — Midnight City.");
         assert_eq!(tr.can_instant_close(), Some("M83 — Midnight City"));
+
+        assert!(is_generic_music_query("музыка для сна"));
+        assert!(is_generic_music_query("спокойное пианино для работы"));
+        assert!(is_mood_playlist_query("музыка для сна"));
+        assert!(is_mood_playlist_query("расслабляющая музыка"));
+        assert!(!is_mood_playlist_query("Max Richter - Dream 3"));
     }
 }

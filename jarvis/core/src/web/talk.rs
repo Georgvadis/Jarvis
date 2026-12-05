@@ -228,15 +228,18 @@ pub async fn events(State(app): State<App>) -> impl axum::response::IntoResponse
         let mut last_music_sig = String::new();
         let mut last_sys_push = Instant::now() - Duration::from_secs(60);
         let mut last_vol_read = Instant::now() - Duration::from_secs(60);
+        let mut last_vol_gen: u64 = u64::MAX;
         let mut cached_vol: i64 = -1;
 
         loop {
             if tx.is_closed() {
                 break;
             }
-            if last_vol_read.elapsed() >= Duration::from_secs(3) {
+            let vol_gen = crate::speakervol::volume_generation();
+            if vol_gen != last_vol_gen || last_vol_read.elapsed() >= Duration::from_millis(1500) {
                 cached_vol = tokio::task::spawn_blocking(super::vol).await.unwrap_or(cached_vol);
                 last_vol_read = Instant::now();
+                last_vol_gen = vol_gen;
             }
             let e = &app.engine;
             let talking = e.talking();

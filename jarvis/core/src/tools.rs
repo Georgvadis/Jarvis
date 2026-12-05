@@ -681,17 +681,31 @@ impl Tools {
     fn fast_volume_command(&self, text: &str) -> Option<String> {
         let intent = parse_volume_intent(text)?;
         let cur = crate::speakervol::speaker_volume().unwrap_or(5);
-        let target = match intent {
+        let raw_target = match intent {
             VolumeIntent::Up(step) => (cur + step).min(10),
             VolumeIntent::Down(step) => (cur - step).max(1),
             VolumeIntent::Set(level) => level.clamp(0, 10),
+        };
+        let muted_media = raw_target == 0;
+        let target = if muted_media {
+            self.stop_audio_for_standalone_music();
+            if let Some(eng) = self.engine() {
+                let m = eng.music.clone();
+                let h = self.host.clone();
+                tokio::spawn(async move {
+                    let _ = m.transport(&h, "pause", Value::Null).await;
+                });
+            }
+            1
+        } else {
+            raw_target
         };
         if let Some(eng) = self.engine() {
             crate::engine::flash_volume_clock(&eng, target);
         }
         match crate::speakervol::set_alice_volume(target) {
-            Ok(()) => Some(if target == 0 {
-                "Выключил звук.".into()
+            Ok(()) => Some(if muted_media {
+                "Выключил звук медиа и убавил громкость до минимума, чтобы меня было слышно.".into()
             } else {
                 format!("Поставил громкость {target} из 10.")
             }),
@@ -1068,7 +1082,7 @@ impl Tools {
                 "Яндекс Музыка выключена в настройках: любую музыку, песню или радио включай только этим инструментом сразу."
             };
             defs.push(json!({"type": "function", "name": "play_music",
-                "description": format!("Найти официальную песню в YouTube Music (или видео/подкаст на YouTube) и включить на колонке. {who} ВАЖНО: для музыки передавай либо конкретный трек «Исполнитель - Название» (если просят популярное/бодрое/по настроению — смело выбери реальный классный хит и каждый раз разный, либо вызови start_ai_dj), либо «мои лайки вперемешку» для любимых, либо «плейлист <название>». Для «поставь следующим треком» передавай queue=true."),
+                "description": format!("Найти официальную песню или плейлист в YouTube Music (или видео/подкаст на YouTube) и включить на колонке. {who} ВАЖНО: для конкретного трека передавай «Исполнитель - Название»; для музыки под настроение/занятие («музыка для сна», «для работы», «расслабляющая», «популярная») передавай тематический плейлист/настроение вроде «плейлист музыка для сна вперемешку» или «музыка для сна» (либо запускай start_ai_dj), а НЕ один и тот же заезженный трек; для любимых — «мои лайки вперемешку»; для «поставь следующим треком» — queue=true."),
                 "parameters": {"type": "object", "properties": {
                     "query": {"type": "string", "description": "исполнитель и название трека (лучше всего), «мои лайки» / «понравившиеся», «плейлист <название>» или тема подкаста"},
                     "queue": {"type": "boolean", "description": "true — не включать сразу, а добавить следующим треком в очередь («поставь следующим», «добавь в очередь»)"},
@@ -1859,17 +1873,34 @@ impl Tools {
                 .ok()
                 .flatten()
                 .unwrap_or(5);
-            let target = match action.as_str() {
+            let raw_target = match action.as_str() {
                 "up" => (cur + 2).min(10),
                 "down" => (cur - 2).max(1),
                 "mute" => 0,
                 _ => a.get("level").and_then(Value::as_i64).unwrap_or(cur).clamp(0, 10),
             };
+            let muted_media = raw_target == 0;
+            let target = if muted_media {
+                self.stop_audio_for_standalone_music();
+                if let Some(eng) = self.engine() {
+                    let _ = eng.music.transport(&self.host, "pause", Value::Null).await;
+                }
+                1
+            } else {
+                raw_target
+            };
+            if let Some(eng) = self.engine() {
+                crate::engine::flash_volume_clock(&eng, target);
+            }
             return match tokio::task::spawn_blocking(move || crate::speakervol::set_alice_volume(target))
                 .await
                 .unwrap_or_else(|e| Err(e.to_string()))
             {
-                Ok(()) => format!("Громкость колонки теперь {target} из 10."),
+                Ok(()) => if muted_media {
+                    "Выключил звук медиа и поставил громкость на 1 из 10, чтобы меня было слышно.".into()
+                } else {
+                    format!("Громкость колонки теперь {target} из 10.")
+                },
                 Err(e) => format!("Не удалось изменить громкость: {e}"),
             };
         }
@@ -2725,6 +2756,7 @@ pub fn run_scenario(engine: Arc<crate::engine::Engine>, id: &str) -> Result<Stri
     match id.trim().to_lowercase().as_str() {
         "work" => {
             engine.tools.stop_for(&engine, "focus");
+            crate::engine::flash_volume_clock(&engine, 4);
             std::thread::spawn(|| {
                 let _ = crate::speakervol::set_alice_volume(4);
             });
@@ -2742,6 +2774,7 @@ pub fn run_scenario(engine: Arc<crate::engine::Engine>, id: &str) -> Result<Stri
         }
         "evening" | "relax" => {
             engine.tools.stop_for(&engine, "dj");
+            crate::engine::flash_volume_clock(&engine, 5);
             std::thread::spawn(|| {
                 let _ = crate::speakervol::set_alice_volume(5);
             });
@@ -2759,6 +2792,7 @@ pub fn run_scenario(engine: Arc<crate::engine::Engine>, id: &str) -> Result<Stri
         }
         "sleep" => {
             engine.tools.stop_all_activities(Some(&engine), true);
+            crate::engine::flash_volume_clock(&engine, 2);
             std::thread::spawn(|| {
                 let _ = crate::speakervol::set_alice_volume(2);
             });
@@ -2772,6 +2806,7 @@ pub fn run_scenario(engine: Arc<crate::engine::Engine>, id: &str) -> Result<Stri
         }
         "morning" => {
             engine.tools.stop_all_activities(Some(&engine), true);
+            crate::engine::flash_volume_clock(&engine, 5);
             std::thread::spawn(|| {
                 let _ = crate::speakervol::set_alice_volume(5);
             });
@@ -3161,18 +3196,17 @@ fn parse_sleep_sound_intent(text: &str) -> Option<&'static str> {
     let wants_on = bare.starts_with("включи ")
         || bare.starts_with("поставь ")
         || bare.starts_with("запусти ")
-        || bare == "музыка для сна"
         || bare == "звуки для сна"
-        || bare == "шум для сна";
+        || bare == "звук для сна"
+        || bare == "шум для сна"
+        || bare == "фон для сна";
     if !wants_on {
         return None;
     }
-    if bare.contains("шум для сна") || (bare.contains("белый шум") && bare.contains("сна")) {
+    if bare.contains("шум для сна") || (bare.contains("белый шум") && bare.contains("сна")) || (bare.contains("розовый шум") && bare.contains("сна")) {
         return Some("white");
     }
-    if bare.contains("музыку для сна")
-        || bare.contains("музыка для сна")
-        || bare.contains("звуки для сна")
+    if bare.contains("звуки для сна")
         || bare.contains("звук для сна")
         || bare.contains("фон для сна")
     {
@@ -3265,7 +3299,10 @@ mod tests {
         assert_eq!(parse_volume_intent("громкость фона на 50"), None);
         assert_eq!(parse_volume_intent("говори чуть быстрее"), None);
 
-        assert_eq!(parse_sleep_sound_intent("включи музыку для сна"), Some("ocean"));
+        assert_eq!(parse_sleep_sound_intent("включи музыку для сна"), None);
+        assert_eq!(parse_sleep_sound_intent("включи спокойную музыку для сна"), None);
+        assert_eq!(parse_sleep_sound_intent("включи плейлист для сна"), None);
+        assert_eq!(parse_sleep_sound_intent("включи звуки для сна"), Some("ocean"));
         assert_eq!(parse_sleep_sound_intent("включи шум для сна"), Some("white"));
         assert_eq!(parse_sleep_sound_intent("включи музыку для сна на ютубе"), None);
     }

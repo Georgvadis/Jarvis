@@ -474,8 +474,22 @@ async fn run(f: Flags, store: settings::Store) {
     {
         let app = app.clone();
         let rt = tokio::runtime::Handle::current();
+        let vol_flash_gen = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
         buttons::watch_gestures(move |gesture| match gesture {
             buttons::Gesture::ResetPassword => web::buttons_reset(&app),
+            buttons::Gesture::VolumeKey => {
+                let gen_id = vol_flash_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst).wrapping_add(1);
+                let gen_ref = vol_flash_gen.clone();
+                let e = app.engine.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(220));
+                    if gen_ref.load(std::sync::atomic::Ordering::SeqCst) == gen_id
+                        && let Some(lvl) = crate::speakervol::speaker_volume()
+                    {
+                        crate::engine::flash_volume_clock(&e, lvl);
+                    }
+                });
+            }
             buttons::Gesture::QuickAction => {
                 let busy = app.engine.talking()
                     || app.engine.music.playing()

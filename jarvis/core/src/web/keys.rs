@@ -47,6 +47,7 @@ pub async fn put(State(app):State<App>,Json(v):Json<Value>)->Response {
         assign(s,service,key);Ok(())
     }){
         Ok(())=>{
+            clear_models_cache();
             if let Some(k) = gemini_key_for_pool {
                 if k.is_empty() {
                     app.engine.gemini_pool.clear_all();
@@ -220,6 +221,7 @@ fn pool(app:&App,service:&str,v:Value)->Response{
         Ok(())
     }){
         Ok(())=>{
+            clear_models_cache();
             if let Some(key) = reset_gemini_key {
                 app.engine.gemini_pool.reset_key(&key);
             }
@@ -265,4 +267,317 @@ mod tests {
         s.live_voices.retain(|v| v.id != "v1");
         assert!(s.live_voices.is_empty());
     }
+
+    #[test]
+    fn parses_and_sorts_provider_models() {
+        let oa = serde_json::json!({
+            "data": [
+                {"id": "whisper-1", "created": 100},
+                {"id": "gpt-4o-mini", "created": 200},
+                {"id": "gpt-4o-realtime-preview", "created": 250},
+                {"id": "gpt-4.1", "created": 300},
+                {"id": "o4-mini", "created": 350},
+                {"id": "text-embedding-3-small", "created": 400}
+            ]
+        });
+        let oa_list = parse_openai_models(&oa);
+        let oa_ids: Vec<&str> = oa_list.iter().map(|v| v["id"].as_str().unwrap()).collect();
+        assert_eq!(oa_ids, vec!["o4-mini", "gpt-4.1", "gpt-4o-mini"]);
+
+        let gem = serde_json::json!({
+            "models": [
+                {"name": "models/embedding-001", "supportedGenerationMethods": ["embedContent"]},
+                {"name": "models/gemini-2.0-flash", "displayName": "Gemini 2.0 Flash", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-3.8-flash", "displayName": "Gemini 3.8 Flash", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-2.5-flash-001", "displayName": "Gemini 2.5 Flash 001", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-2.5-flash", "displayName": "Gemini 2.5 Flash", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-2.5-flash-native-audio-preview", "supportedGenerationMethods": ["bidiGenerateContent", "generateContent"]}
+            ]
+        });
+        let gem_list = parse_gemini_models(&gem);
+        let gem_ids: Vec<&str> = gem_list.iter().map(|v| v["id"].as_str().unwrap()).collect();
+        assert_eq!(gem_ids, vec!["gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.5-flash-001", "gemini-2.0-flash"]);
+
+        let grok = serde_json::json!({
+            "data": [
+                {"id": "grok-2-image-1212", "created": 500},
+                {"id": "grok-3-mini", "created": 300},
+                {"id": "grok-4-1-fast-non-reasoning", "created": 450}
+            ]
+        });
+        let grok_list = parse_grok_models(&grok);
+        let grok_ids: Vec<&str> = grok_list.iter().map(|v| v["id"].as_str().unwrap()).collect();
+        assert_eq!(grok_ids, vec!["grok-4-1-fast-non-reasoning", "grok-3-mini"]);
+    }
+}
+
+static LLM_MODELS_CACHE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, Value)>>> =
+    std::sync::LazyLock::new(std::sync::Mutex::default);
+
+pub fn clear_models_cache() {
+    if let Ok(mut c) = LLM_MODELS_CACHE.lock() {
+        c.clear();
+    }
+}
+
+fn resolve_auto_provider(s: &Settings) -> &'static str {
+    if !s.openai_key.is_empty() {
+        "openai"
+    } else if !s.gemini_key.is_empty() || !s.gemini_keys.is_empty() {
+        "gemini"
+    } else if !s.grok_key.is_empty() {
+        "grok"
+    } else {
+        "chatgpt"
+    }
+}
+
+fn parse_openai_models(val: &Value) -> Vec<Value> {
+    let mut items: Vec<(i64, String)> = val["data"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|m| {
+                    let id = m["id"].as_str()?.trim();
+                    let low = id.to_ascii_lowercase();
+                    let is_chat = low.starts_with("gpt-")
+                        || low.starts_with("o1")
+                        || low.starts_with("o3")
+                        || low.starts_with("o4")
+                        || low.starts_with("chatgpt-");
+                    let excluded = [
+                        "whisper", "tts", "transcribe", "dall-e", "image", "embedding",
+                        "moderation", "realtime", "audio", "sora", "babbage", "davinci", "instruct",
+                    ]
+                    .iter()
+                    .any(|bad| low.contains(bad));
+                    if !is_chat || excluded {
+                        return None;
+                    }
+                    let created = m["created"].as_i64().unwrap_or(0);
+                    Some((created, id.to_string()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    items.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    items.dedup_by(|a, b| a.1 == b.1);
+    items.into_iter().map(|(_, id)| json!({"id": id, "name": id})).collect()
+}
+
+fn gemini_rank(id: &str) -> (u8, u8, String) {
+    let tier = if id.starts_with("gemini-3") {
+        4
+    } else if id.starts_with("gemini-2.5") {
+        3
+    } else if id.starts_with("gemini-2.0") {
+        2
+    } else if id.starts_with("gemini-") {
+        1
+    } else {
+        0
+    };
+    let is_dated = id.rsplit('-').next().is_some_and(|tail| tail.len() >= 3 && tail.chars().all(|c| c.is_ascii_digit()));
+    let stable = u8::from(!is_dated);
+    (tier, stable, id.to_string())
+}
+
+fn parse_gemini_models(val: &Value) -> Vec<Value> {
+    let mut items: Vec<(String, String)> = val["models"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|m| {
+                    let methods = m["supportedGenerationMethods"].as_array()?;
+                    if !methods.iter().any(|x| x.as_str() == Some("generateContent")) {
+                        return None;
+                    }
+                    let raw = m["name"].as_str()?.trim();
+                    let id = raw.strip_prefix("models/").unwrap_or(raw).trim();
+                    let low = id.to_ascii_lowercase();
+                    let excluded = [
+                        "embedding", "aqa", "imagen", "veo", "tts", "native-audio", "live", "image", "robotics",
+                    ]
+                    .iter()
+                    .any(|bad| low.contains(bad));
+                    if id.is_empty() || excluded {
+                        return None;
+                    }
+                    let name = m["displayName"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(id)
+                        .to_string();
+                    Some((id.to_string(), name))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    items.sort_by(|a, b| gemini_rank(&b.0).cmp(&gemini_rank(&a.0)));
+    items.dedup_by(|a, b| a.0 == b.0);
+    items.into_iter().map(|(id, name)| json!({"id": id, "name": name})).collect()
+}
+
+fn parse_grok_models(val: &Value) -> Vec<Value> {
+    let mut items: Vec<(i64, String)> = val["data"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|m| {
+                    let id = m["id"].as_str()?.trim();
+                    let low = id.to_ascii_lowercase();
+                    if ["image", "imagine", "video", "embed"].iter().any(|bad| low.contains(bad)) {
+                        return None;
+                    }
+                    let created = m["created"].as_i64().unwrap_or(0);
+                    Some((created, id.to_string()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    items.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    items.dedup_by(|a, b| a.1 == b.1);
+    items.into_iter().map(|(_, id)| json!({"id": id, "name": id})).collect()
+}
+
+pub async fn llm_models(
+    State(app): State<App>,
+    axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let requested = query.get("provider").map(|s| s.trim()).unwrap_or("").to_string();
+    let refresh = query.get("refresh").is_some_and(|v| v == "1" || v == "true");
+    let s = app.store.get();
+    let provider = if requested.is_empty() {
+        resolve_auto_provider(&s).to_string()
+    } else {
+        requested.clone()
+    };
+    if !refresh
+        && let Ok(c) = LLM_MODELS_CACHE.lock()
+        && let Some((at, val)) = c.get(&provider)
+        && at.elapsed() < Duration::from_secs(300)
+    {
+        let mut out = val.clone();
+        if let Some(o) = out.as_object_mut() {
+            o.insert("requested".into(), json!(requested));
+        }
+        return super::reply(axum::http::StatusCode::OK, out);
+    }
+
+    let payload = match provider.as_str() {
+        "chatgpt" => {
+            let list: Vec<Value> = super::state::catalog()
+                .get("backend_models")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(|id| json!({"id": id, "name": id}))
+                        .collect()
+                })
+                .unwrap_or_default();
+            json!({"provider": "chatgpt", "requested": requested, "source": "catalog", "models": list})
+        }
+        "openai" => {
+            if s.openai_key.is_empty() {
+                json!({"provider": "openai", "requested": requested, "source": "error", "models": [], "error": "Добавьте ключ OpenAI в «Подключениях»"})
+            } else {
+                match app.plugins.provider("openai") {
+                    Ok(prov) => match prov.request("openai", json!({"op": "models", "key": &s.openai_key}), Duration::from_secs(15)).await {
+                        Ok(val) => json!({"provider": "openai", "requested": requested, "source": "api", "models": parse_openai_models(&val)}),
+                        Err(e) => json!({"provider": "openai", "requested": requested, "source": "error", "models": [], "error": e}),
+                    },
+                    Err(e) => json!({"provider": "openai", "requested": requested, "source": "error", "models": [], "error": e}),
+                }
+            }
+        }
+        "gemini" => {
+            let key = if !s.gemini_key.is_empty() {
+                s.gemini_key.clone()
+            } else {
+                s.gemini_keys.first().cloned().unwrap_or_default()
+            };
+            if key.is_empty() {
+                json!({"provider": "gemini", "requested": requested, "source": "error", "models": [], "error": "Добавьте ключ Gemini в «Подключениях»"})
+            } else {
+                match app.plugins.provider("gemini") {
+                    Ok(prov) => match prov.request("gemini", json!({"op": "models", "key": key}), Duration::from_secs(15)).await {
+                        Ok(val) => json!({"provider": "gemini", "requested": requested, "source": "api", "models": parse_gemini_models(&val)}),
+                        Err(e) => json!({"provider": "gemini", "requested": requested, "source": "error", "models": [], "error": e}),
+                    },
+                    Err(e) => json!({"provider": "gemini", "requested": requested, "source": "error", "models": [], "error": e}),
+                }
+            }
+        }
+        "grok" => {
+            if s.grok_key.is_empty() {
+                json!({"provider": "grok", "requested": requested, "source": "error", "models": [], "error": "Добавьте ключ Grok в «Подключениях»"})
+            } else {
+                match app.plugins.provider("grok") {
+                    Ok(prov) => match prov.request("grok", json!({"op": "models", "key": &s.grok_key}), Duration::from_secs(15)).await {
+                        Ok(val) => json!({"provider": "grok", "requested": requested, "source": "api", "models": parse_grok_models(&val)}),
+                        Err(e) => json!({"provider": "grok", "requested": requested, "source": "error", "models": [], "error": e}),
+                    },
+                    Err(e) => json!({"provider": "grok", "requested": requested, "source": "error", "models": [], "error": e}),
+                }
+            }
+        }
+        "ollama" => {
+            let url = format!("{}/llm/models", crate::tools::local_voice_url(&app.plugins));
+            match crate::net::direct().get(&url).timeout(Duration::from_secs(4)).send().await {
+                Ok(r) if r.status().is_success() => {
+                    let v: Value = r.json().await.unwrap_or_default();
+                    let list: Vec<Value> = v["models"]
+                        .as_array()
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|m| m.as_str().or_else(|| m["id"].as_str()).or_else(|| m["name"].as_str()))
+                                .map(|id| json!({"id": id, "name": id}))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    json!({"provider": "ollama", "requested": requested, "source": "api", "models": list})
+                }
+                _ => json!({"provider": "ollama", "requested": requested, "source": "error", "models": [], "error": "Локальный сервер Ollama недоступен"}),
+            }
+        }
+        other => {
+            if !crate::plugins::valid_id(other) {
+                return bad("Неверный идентификатор провайдера");
+            }
+            match app.plugins.provider(other) {
+                Ok(prov) => match prov.request(other, json!({"op": "models"}), Duration::from_secs(8)).await {
+                    Ok(val) => {
+                        let raw = val["models"].as_array().or_else(|| val["data"].as_array());
+                        let list: Vec<Value> = raw
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|m| {
+                                        if let Some(id) = m.as_str() {
+                                            Some(json!({"id": id, "name": id}))
+                                        } else {
+                                            let id = m["id"].as_str()?;
+                                            let name = m["name"].as_str().unwrap_or(id);
+                                            Some(json!({"id": id, "name": name}))
+                                        }
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        json!({"provider": other, "requested": requested, "source": "plugin", "models": list})
+                    }
+                    Err(_) => json!({"provider": other, "requested": requested, "source": "plugin", "models": []}),
+                },
+                Err(_) => json!({"provider": other, "requested": requested, "source": "plugin", "models": []}),
+            }
+        }
+    };
+
+    if payload["source"] != "error"
+        && let Ok(mut c) = LLM_MODELS_CACHE.lock()
+    {
+        c.insert(provider, (std::time::Instant::now(), payload.clone()));
+    }
+    super::reply(axum::http::StatusCode::OK, payload)
 }

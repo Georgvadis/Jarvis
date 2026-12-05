@@ -7,7 +7,7 @@ use axum::{Json, extract::State};
 use serde_json::{Map, Value, json};
 use std::sync::OnceLock;
 
-fn catalog() -> &'static Map<String, Value> {
+pub(super) fn catalog() -> &'static Map<String, Value> {
     static C: OnceLock<Map<String, Value>> = OnceLock::new();
     C.get_or_init(|| serde_json::from_str(include_str!("../catalog.json")).expect("catalog.json"))
 }

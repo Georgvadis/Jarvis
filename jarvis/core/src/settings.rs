@@ -205,10 +205,10 @@ impl Profile {
         if self.llm_engine.is_empty() && !self.llm_plugin.is_empty() {
             self.llm_engine = self.llm_plugin.clone();
         }
-        if self.llm_model.is_empty() {
-            self.llm_model = self.backend_model.clone();
-        }
-        if matches!(self.effective_llm_engine(), "" | "openai" | "chatgpt") {
+        if matches!(self.effective_llm_engine(), "" | "chatgpt") {
+            if self.llm_model.is_empty() {
+                self.llm_model = self.backend_model.clone();
+            }
             if self.llm_model.is_empty() {
                 self.llm_model = BACKEND_MODELS[0].into();
             }

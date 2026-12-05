@@ -30,7 +30,7 @@
   }
 </script>
 
-<section class="card vol-card" class:hidden={level === null} id="np-vol" data-lvl={band}>
+<section class="card vol-card" id="np-vol" data-lvl={band}>
   <div class="card-head">
     <h2>{@html icon("speaker")} Громкость</h2>
     <button
