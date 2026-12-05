@@ -125,19 +125,6 @@ impl Classic {
                 },
                 Some(pcm)=input.recv()=>{
                     let was_speaking = vad.speaking;
-                    let starting=!was_speaking && vad.is_loud(&pcm);
-                    if starting && context.has_spoken_turn.load(Ordering::SeqCst) {
-                        // Перебиваем сразу только когда ассистент уже говорит вслух;
-                        // пока идёт поиск музыки или ответ LLM, случайный шорох не должен убивать задачу.
-                        ws_stt = None;
-                        tasks.abort_all();
-                        actor.generation.fetch_add(1,Ordering::SeqCst);
-                        actor.interrupted.store(true,Ordering::SeqCst);
-                        context.has_spoken_turn.store(false,Ordering::SeqCst);
-                        context.pending_user_text.lock().unwrap().clear();
-                        *context.active_turn_pcm.lock().unwrap() = None;
-                        context.reset_play_cursor();
-                    }
                     if let Some(utt_pcm)=vad.feed(&pcm){
                         let ws_rx = ws_stt.take().map(|h| {
                             let _ = h.tx.try_send(pcm.clone());
@@ -158,18 +145,36 @@ impl Classic {
                         let generation = actor.generation.fetch_add(1, Ordering::SeqCst) + 1;
                         let me=actor.clone();let context=context.clone();
                         actor.dialog.working(1);tasks.spawn(async move{me.turn(&context,utt_pcm,generation,ws_rx).await});
-                    } else if !was_speaking && vad.speaking {
-                        // Речь только началась — сразу открываем потоковый WebSocket STT и шлём preroll+первый кадр
-                        if context.profile.effective_stt_engine() == "local-rvc-voice" {
-                            ws_stt = Some(spawn_ws_stt(&context, &vad.speech));
+                    } else {
+                        if !was_speaking && vad.speaking {
+                            // Речь только началась — сразу открываем потоковый WebSocket STT и шлём preroll+первый кадр
+                            if context.profile.effective_stt_engine() == "local-rvc-voice" {
+                                ws_stt = Some(spawn_ws_stt(&context, &vad.speech));
+                            }
+                        } else if was_speaking && vad.speaking {
+                            if let Some(ref h) = ws_stt {
+                                let _ = h.tx.try_send(pcm);
+                            }
+                        } else if was_speaking && !vad.speaking {
+                            // Короткий щелчок отброшен VAD — закрываем поток WS
+                            ws_stt = None;
                         }
-                    } else if was_speaking && vad.speaking {
-                        if let Some(ref h) = ws_stt {
-                            let _ = h.tx.try_send(pcm);
+                        if should_barge_in(
+                            context.has_spoken_turn.load(Ordering::SeqCst),
+                            vad.speaking,
+                            vad.voiced_samples,
+                            vad.neural_prob,
+                        ) {
+                            // Перебиваем только при подтверждённой речевой длительности >=300 мс и earshot >= 0.45,
+                            // оставляя ws_stt открытым, чтобы не потерять начало фразы пользователя.
+                            tasks.abort_all();
+                            actor.generation.fetch_add(1, Ordering::SeqCst);
+                            actor.interrupted.store(true, Ordering::SeqCst);
+                            context.has_spoken_turn.store(false, Ordering::SeqCst);
+                            context.pending_user_text.lock().unwrap().clear();
+                            *context.active_turn_pcm.lock().unwrap() = None;
+                            context.reset_play_cursor();
                         }
-                    } else if was_speaking && !vad.speaking {
-                        // Короткий щелчок отброшен VAD — закрываем поток WS
-                        ws_stt = None;
                     }
                 },
             }}
@@ -602,7 +607,7 @@ impl Classic {
             }
         }
         if is_bedtime && let Some(amb) = &context.tools.ambient {
-            let _ = amb.start("ocean");
+            let _ = amb.start_async("ocean").await;
             amb.set_sleep(15);
         }
         let is_whisper = is_whisper || is_bedtime;
@@ -633,7 +638,7 @@ impl Classic {
             let ((extra, defs), prefetched_auth) = tokio::join!(
                 async {
                     if needs_tools {
-                        context.tools.prepare().await
+                        context.tools.prepare_for(command).await
                     } else {
                         (String::new(), Vec::new())
                     }
@@ -821,10 +826,11 @@ impl Classic {
         } else {
             None
         };
-        if let Some(ref key) = cache_key
-            && let Some(cached) = tts_cache_get(key)
-        {
-            return Ok(cached);
+        if let Some(ref key) = cache_key {
+            let k = key.clone();
+            if let Ok(Some(cached)) = tokio::task::spawn_blocking(move || tts_cache_get(&k)).await {
+                return Ok(cached);
+            }
         }
         let primary = match self.synthesize_provider(context, provider, voice, &context.profile.tts_model, text, emotion).await {
             Ok(pcm) => Ok(pcm),
@@ -837,8 +843,9 @@ impl Classic {
         };
         match primary {
             Ok(pcm) => {
-                if let Some(ref key) = cache_key {
-                    tts_cache_put(key, &pcm);
+                if let Some(key) = cache_key {
+                    let pcm_copy = pcm.clone();
+                    drop(tokio::task::spawn_blocking(move || tts_cache_put(&key, &pcm_copy)));
                 }
                 Ok(pcm)
             }
@@ -1037,8 +1044,8 @@ impl Classic {
             let mut cur = context.play_cursor.lock().unwrap();
             *cur = Some(start_at + Duration::from_secs_f64(streamed_samples as f64 / 24000.0));
         }
-        if started_stream && let Some(ref key) = cache_key && !all_samples.is_empty() && all_samples.len() <= 24000 * 6 {
-            tts_cache_put(key, &all_samples);
+        if started_stream && let Some(key) = cache_key && !all_samples.is_empty() && all_samples.len() <= 24000 * 6 {
+            drop(tokio::task::spawn_blocking(move || tts_cache_put(&key, &all_samples)));
         }
         Ok(started_stream)
     }
@@ -1222,7 +1229,7 @@ impl Classic {
         };
         if sentence.chars().count() <= 60 && emo_ref.is_none() && (mul - 1.0).abs() <= 0.02 {
             let key = tts_cache_key("fish-audio-tts", &ref_id, &fish_model, "", sentence);
-            if tts_cache_get(&key).is_some() {
+            if tokio::task::spawn_blocking(move || tts_cache_get(&key)).await.ok().flatten().is_some() {
                 return Ok(false);
             }
         }
@@ -1987,6 +1994,10 @@ struct Capture {
     neural_quiet_samples: usize,
 }
 
+fn should_barge_in(has_spoken: bool, speaking: bool, voiced_samples: usize, neural_prob: f32) -> bool {
+    has_spoken && speaking && voiced_samples >= 4800 && neural_prob >= 0.45
+}
+
 impl Capture {
     fn new(threshold: i64, silence_ms: i64) -> Self {
         let th = threshold.clamp(100, 5000) as u16;
@@ -2510,7 +2521,7 @@ fn is_intro_filler(text: &str) -> bool {
     )
 }
 
-fn fast_weather_query(text: &str) -> Option<String> {
+pub(crate) fn fast_weather_query(text: &str) -> Option<String> {
     let n = crate::fastcmd::norm_text(text);
     let bare = crate::fastcmd::strip_lead(&n);
     let bare = bare.strip_prefix("пожалуйста ").unwrap_or(&bare);
@@ -2544,7 +2555,7 @@ fn fast_weather_query(text: &str) -> Option<String> {
     Some(String::new())
 }
 
-fn clean_weather_for_tts(raw: &str) -> String {
+pub(crate) fn clean_weather_for_tts(raw: &str) -> String {
     raw.replace(['↘', '↗', '→', '←', '↑', '↓', '↖', '↙'], "")
         .replace("km/h", "км/ч")
         .replace("m/s", "м/с")
@@ -3267,6 +3278,14 @@ fn wav(pcm:&[i16])->Vec<u8>{
         assert_eq!(fast_weather_query("погода в Казани"), Some("казани".into()));
         assert_eq!(fast_weather_query("какая погода будет завтра"), None);
         assert_eq!(fast_weather_query("температура дома"), None);
+    }
+    #[test]
+    fn soft_barge_in_requires_duration_and_neural_voice() {
+        assert!(!should_barge_in(false, true, 6400, 0.90));
+        assert!(!should_barge_in(true, false, 6400, 0.90));
+        assert!(!should_barge_in(true, true, 1600, 0.90)); // <300ms («угу»/щелчок)
+        assert!(!should_barge_in(true, true, 6400, 0.20)); // шум без речевых формант
+        assert!(should_barge_in(true, true, 4800, 0.45));
     }
     #[test]fn resamples_16k_24k_and_48k_to_24k(){
         let s16:Vec<i16>=(0..1600).map(|i|(i*10) as i16).collect();

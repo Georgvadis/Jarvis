@@ -143,7 +143,12 @@ pub async fn rag(State(app): State<App>, b: Bytes) -> Response {
     let sem = match crate::tools::semantic_search_all(&app.plugins, mem_ref.as_deref(), q, limit).await {
         Ok(v) => v,
         Err(_) => {
-            let fallback = mem_ref.as_deref().map(|m| m.search(q, "")).unwrap_or_default();
+            let fallback = if let Some(m) = mem_ref.clone() {
+                let q_owned = q.to_string();
+                tokio::task::spawn_blocking(move || m.search(&q_owned, "")).await.unwrap_or_default()
+            } else {
+                String::new()
+            };
             return reply(
                 StatusCode::OK,
                 json!({
@@ -172,9 +177,13 @@ pub async fn rag(State(app): State<App>, b: Bytes) -> Response {
     }
 
     if hits.is_empty() {
-        let local_mem = mem_ref
-            .as_deref()
-            .map(|m| m.search(q, ""))
+        let searched = if let Some(m) = mem_ref.clone() {
+            let q_owned = q.to_string();
+            tokio::task::spawn_blocking(move || m.search(&q_owned, "")).await.unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let local_mem = Some(searched)
             .filter(|s| !s.is_empty() && !s.contains("ничего не нашлось"))
             .unwrap_or_else(|| "В CyberNotes и долгой памяти подходящих записей не найдено.".into());
         return reply(

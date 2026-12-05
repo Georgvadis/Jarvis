@@ -783,6 +783,7 @@ pub struct OwwMulti {
     borderline_cooldown: u32,
     borderline_pending: Option<(Option<String>, f32)>,
     borderline: Option<(Option<String>, f32)>,
+    scratch_embs: Vec<f32>,
 }
 
 impl OwwMulti {
@@ -822,6 +823,7 @@ impl OwwMulti {
             borderline_cooldown: 0,
             borderline_pending: None,
             borderline: None,
+            scratch_embs: Vec::new(),
         })
     }
 
@@ -912,16 +914,23 @@ impl OwwMulti {
 
 impl crate::Wake for OwwMulti {
     fn feed(&mut self, pcm: &[i16]) -> bool {
-        let mut embs: Vec<Vec<f32>> = Vec::new();
+        let mut scratch = std::mem::take(&mut self.scratch_embs);
+        scratch.clear();
+        let mut dim = 0usize;
         self.base.stream(pcm, |model, _| {
-            embs.push(model.convs.last().unwrap().out.clone());
+            let out = &model.convs.last().unwrap().out;
+            dim = out.len();
+            scratch.extend_from_slice(out);
         });
         let mut hit = false;
-        for e in &embs {
-            if self.step_embedding(e) {
-                hit = true;
+        if dim > 0 {
+            for e in scratch.chunks_exact(dim) {
+                if self.step_embedding(e) {
+                    hit = true;
+                }
             }
         }
+        self.scratch_embs = scratch;
         hit
     }
 

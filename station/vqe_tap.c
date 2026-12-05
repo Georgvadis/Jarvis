@@ -38,8 +38,7 @@ static unsigned char seen[16][8];
 /* note_channel — какие каналы VQE вообще приходят: по строке на каждую новую пару в <сокет>.seen.
  * Пишется редко (только новая пара, их единицы) — для самодиагностики jarvisd на незнакомых прошивках. */
 static void note_channel(unsigned int kind, unsigned int index, size_t frames) {
-    if (!seen_path[0] || kind >= 16 || index >= 8 || seen[kind][index]) return;
-    seen[kind][index] = 1;
+    if (!seen_path[0] || kind >= 16 || index >= 8 || __atomic_exchange_n(&seen[kind][index], 1, __ATOMIC_ACQ_REL)) return;
     int fd = open(seen_path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
     if (fd < 0) return;
     char line[64];
@@ -48,11 +47,15 @@ static void note_channel(unsigned int kind, unsigned int index, size_t frames) {
     close(fd);
 }
 
+static int setup_started = 0;
+
 static void setup(void) {
-    ready = 1;
     const char *path = getenv("JARVIS_MIC_SOCKET");
     if (!path || !*path) path = getenv("ALICE_CAPTURE_SOCKET");
-    if (!path || !*path || strlen(path) >= sizeof dest.sun_path) return;
+    if (!path || !*path || strlen(path) >= sizeof dest.sun_path) {
+        __atomic_store_n(&ready, 1, __ATOMIC_RELEASE);
+        return;
+    }
     const char *ch = getenv("JARVIS_MIC_CHANNEL");
     if (ch && *ch) {
         unsigned int k, i;
@@ -70,6 +73,7 @@ static void setup(void) {
     strcpy(dest.sun_path, path);
     dest_len = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + strlen(path) + 1);
     sock = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    __atomic_store_n(&ready, 1, __ATOMIC_RELEASE);
 }
 
 static short to_s16(float x) {
@@ -83,19 +87,26 @@ static short to_s16(float x) {
 void *YandexVqeC_GetOutputChannelData(void *engine, unsigned int kind, unsigned int index,
                                       const float **data, size_t *frames) {
     int saved = errno;
-    if (!real_output) {
-        real_output = (vqe_output_fn)dlsym(RTLD_NEXT, "YandexVqeC_GetOutputChannelData");
-        if (!real_output) _exit(2); /* без оригинала maind работать не может */
+    vqe_output_fn fn = __atomic_load_n(&real_output, __ATOMIC_ACQUIRE);
+    if (!fn) {
+        fn = (vqe_output_fn)dlsym(RTLD_NEXT, "YandexVqeC_GetOutputChannelData");
+        if (!fn) _exit(2); /* без оригинала maind работать не может */
+        __atomic_store_n(&real_output, fn, __ATOMIC_RELEASE);
     }
     errno = saved;
-    void *err = real_output(engine, kind, index, data, frames);
+    void *err = fn(engine, kind, index, data, frames);
     saved = errno;
 
-    if (!err && data && *data && frames && *frames > 0 && *frames <= 4096) {
-        if (!ready) setup();
+    if (!__atomic_load_n(&ready, __ATOMIC_ACQUIRE) &&
+        __atomic_exchange_n(&setup_started, 1, __ATOMIC_ACQ_REL) == 0) {
+        setup();
+    }
+    int is_ready = __atomic_load_n(&ready, __ATOMIC_ACQUIRE);
+
+    if (is_ready && !err && data && *data && frames && *frames > 0 && *frames <= 4096) {
         note_channel(kind, index, *frames);
     }
-    if (!err && kind == want_kind && index == want_index && data && *data && frames && *frames > 0 && *frames <= 4096) {
+    if (is_ready && !err && kind == want_kind && index == want_index && data && *data && frames && *frames > 0 && *frames <= 4096) {
         if (sock >= 0) {
             short pkt[160]; /* 10 мс моно 16 кГц */
             size_t n = *frames;

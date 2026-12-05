@@ -94,8 +94,9 @@ int main(int argc, char **argv) {
     for (int t = 0; t < TYPES; t++) {
         err = NULL;
         long c = conf_chans(conf, t, &err);
-        if (failed("каналы", err)) continue;
-        for (long i = 0; i < c && c < 8 && n < MAXCH; i++) types[n++] = t;
+        if (failed("каналы", err) || c <= 0) continue;
+        if (c > 8) c = 8;
+        for (long i = 0; i < c && n < MAXCH; i++) types[n++] = t;
     }
     if (n == 0) types[n++] = 0;
     err = NULL;
@@ -121,10 +122,11 @@ int main(int argc, char **argv) {
             err = NULL;
             const char *ph = sp_phrase(sp, &err);
             failed("фраза", err);
+            if (!ph || !ph[0]) continue;
             long long t = now_ms();
             if (t - last < 1200) continue; /* одно слово — одно срабатывание */
             last = t;
-            printf("HIT %s\n", ph ? ph : "");
+            printf("HIT %s\n", ph);
         }
     }
     return 0;

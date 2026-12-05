@@ -939,7 +939,7 @@ pub async fn ambient_set(State(app): State<App>, axum::Json(value): axum::Json<s
         app.ambient.stop();
         return reply(StatusCode::OK, app.ambient.status());
     }
-    match app.ambient.start(id) {
+    match app.ambient.start_async(id).await {
         Ok(_) => reply(StatusCode::OK, app.ambient.status()),
         Err(e) => super::bad(e),
     }

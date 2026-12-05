@@ -698,10 +698,11 @@ impl Engine {
                 let (_, rx) = e.mic.subscribe(256);
                 let mut batch = crate::training_io::AudioBatch::default();
                 let mut activity = InputActivity::default();
+                let mut zero_buf: Vec<i16> = Vec::new();
                 for raw in rx {
                     let training_enabled = e.host.wake_training();
                     if let Some(replacement)=e.listener.take_reload(&e.data,&e.store,training_enabled){det=replacement;}
-                    let (live, busy, muted_input, input) = {
+                    let (live, busy, muted_input) = {
                         let mut st = e.st.lock().unwrap();
                         if st.ring.capacity() < 3 * RATE + RATE / 25 {
                             st.ring.reserve(3 * RATE + RATE / 25);
@@ -721,18 +722,25 @@ impl Engine {
                         }
                         // Эхо своего голоса уже вычел Yandex VQE: его опорный сигнал — петля с выхода
                         // на динамик (hw:0,0), куда идёт и наш aplay. Микрофон приходит уже чистым.
-                        (st.live.clone(), st.busy, st.echo.muted(Instant::now()), raw.clone())
+                        (st.live.clone(), st.busy, st.echo.muted(Instant::now()))
                     };
                     let boost_db = e.store.mic_boost_db();
                     let gain = if boost_db > 0 { 10f64.powf(boost_db as f64 / 20.0) } else { 1.0 };
                     let frame_peak = (peak(&raw) * gain).min(32767.0) as u16;
-                    if frame_peak > e.store.vad_threshold().clamp(100, 5000) as u16 {
-                        e.st.lock().unwrap().last_loud = Some(Instant::now());
-                    }
-                    if !muted_input && activity.observe(&input, busy, boost_db) {
+                    let is_loud = frame_peak > e.store.vad_threshold().clamp(100, 5000) as u16;
+                    let has_activity = !muted_input && activity.observe(&raw, busy, boost_db);
+                    if is_loud || has_activity {
                         let now = Instant::now();
-                        e.st.lock().unwrap().input_at = Some(now);
-                        if let Some(session) = &live {
+                        {
+                            let mut st = e.st.lock().unwrap();
+                            if is_loud {
+                                st.last_loud = Some(now);
+                            }
+                            if has_activity {
+                                st.input_at = Some(now);
+                            }
+                        }
+                        if has_activity && let Some(session) = &live {
                             session.dialog().heard_input(now);
                         }
                     }
@@ -789,12 +797,13 @@ impl Engine {
                             if raw.len() <= ZERO.len() {
                                 live.feed(&ZERO[..raw.len()]);
                             } else {
-                                live.feed(&vec![0; raw.len()]);
+                                zero_buf.resize(raw.len(), 0);
+                                live.feed(&zero_buf[..raw.len()]);
                             }
                         } else if boost_db > 0 {
-                            live.feed(&boost(&input, boost_db));
+                            live.feed(&boost(&raw, boost_db));
                         } else {
-                            live.feed(&input);
+                            live.feed(&raw);
                         }
                         // «Джарвис» во время разговора — перебивание или переключение персонажа по имени
                         if hit {

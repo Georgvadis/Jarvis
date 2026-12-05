@@ -814,12 +814,37 @@ impl Memory {
         }
     }
 
-    fn save(&self, st: &St) {
-        let Ok(b) = serde_json::to_vec(&st.d) else { return };
-        let tmp = self.path.with_extension("json.tmp");
-        if write_private(&tmp, &b).is_ok() {
-            let _ = std::fs::rename(&tmp, &self.path);
+    async fn backup_async(&self) {
+        let path = self.path.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Ok(bytes) = std::fs::read(&path)
+                && !bytes.is_empty()
+            {
+                let _ = write_private(&path.with_extension("bak.json"), &bytes);
+            }
+        })
+        .await;
+    }
+
+    fn save_data(path: &std::path::Path, data: &Saved) {
+        let Ok(b) = serde_json::to_vec(data) else { return };
+        Self::write_saved_bytes(path, &b);
+    }
+
+    fn write_saved_bytes(path: &std::path::Path, b: &[u8]) {
+        let tmp = path.with_extension("json.tmp");
+        if write_private(&tmp, b).is_ok() {
+            let _ = std::fs::rename(&tmp, path);
         }
+    }
+
+    async fn save_bytes_async(&self, bytes: Vec<u8>) {
+        let path = self.path.clone();
+        let _ = tokio::task::spawn_blocking(move || Self::write_saved_bytes(&path, &bytes)).await;
+    }
+
+    fn save(&self, st: &St) {
+        Self::save_data(&self.path, &st.d);
     }
 
     /// Номер беседы для ChatGPT (один на все звонки).
@@ -1039,29 +1064,36 @@ impl Memory {
         }
         let _compacting = CompactingGuard(self.clone());
         let out = self.ask(&COMPACT_INSTRUCTIONS, text).await.and_then(|o| if o.trim().is_empty() { Err("модель вернула пустой ответ".into()) } else { Ok(o) });
-        let mut st = self.st.lock().unwrap();
-        st.compacting = false;
-        let out = match out {
-            Ok(o) => o,
-            Err(e) => {
-                self.fail(&mut st, "сжать разговор в конспект", &e);
-                return Err(e);
+        if out.is_ok() {
+            self.backup_async().await;
+        }
+        let snap = {
+            let mut st = self.st.lock().unwrap();
+            st.compacting = false;
+            let out = match out {
+                Ok(o) => o,
+                Err(e) => {
+                    self.fail(&mut st, "сжать разговор в конспект", &e);
+                    return Err(e);
+                }
+            };
+            if st.d.id != id || st.epoch != epoch {
+                return Ok(0); // пока сжимали, начали новый чат или стёрли память
             }
+            let (profile, summary, ok) = sections(&out);
+            if ok && st.profile_rev == rev {
+                st.d.profile = merge_profile(&st.d.profile, &profile, &[], PROFILE_MAX * 3 / 2);
+            }
+            st.d.summary = clip(&summary, SUMMARY_MAX * 3 / 2);
+            st.d.summary_upto = old.last().map_or(0, |t| t.n);
+            st.d.summary_at = now.timestamp().as_second();
+            log::info!("память: {} реплик дописано в досье и конспект (досье {} букв, конспект {})", old.len(), runes(&st.d.profile), runes(&st.d.summary));
+            self.schedule(&mut st);
+            serde_json::to_vec(&st.d).ok()
         };
-        if st.d.id != id || st.epoch != epoch {
-            return Ok(0); // пока сжимали, начали новый чат или стёрли память
+        if let Some(bytes) = snap {
+            self.save_bytes_async(bytes).await;
         }
-        self.backup();
-        let (profile, summary, ok) = sections(&out);
-        if ok && st.profile_rev == rev {
-            st.d.profile = merge_profile(&st.d.profile, &profile, &[], PROFILE_MAX * 3 / 2);
-        }
-        st.d.summary = clip(&summary, SUMMARY_MAX * 3 / 2);
-        st.d.summary_upto = old.last().map_or(0, |t| t.n);
-        st.d.summary_at = now.timestamp().as_second();
-        self.save(&st);
-        log::info!("память: {} реплик дописано в досье и конспект (досье {} букв, конспект {})", old.len(), runes(&st.d.profile), runes(&st.d.summary));
-        self.schedule(&mut st);
         Ok(old.len())
     }
 
@@ -1126,24 +1158,29 @@ impl Memory {
         let _compacting = FoldGuard(self.clone());
         let out = self.ask(&CHRONICLE_INSTRUCTIONS, text).await.map(|o| o.trim().to_string());
         let out = out.and_then(|o| if o.is_empty() { Err("модель вернула пустую запись".to_string()) } else { Ok(o) });
-        let mut st = self.st.lock().unwrap();
-        st.compacting = false;
-        let out = match out {
-            Ok(o) => o,
-            Err(e) => {
-                self.fail(&mut st, "сжать старые реплики в летопись", &e);
-                return Err(e);
+        let snap = {
+            let mut st = self.st.lock().unwrap();
+            st.compacting = false;
+            let out = match out {
+                Ok(o) => o,
+                Err(e) => {
+                    self.fail(&mut st, "сжать старые реплики в летопись", &e);
+                    return Err(e);
+                }
+            };
+            if st.epoch != epoch {
+                return Ok(());
             }
+            st.set_month(&month, clip(&out, CHRONICLE_MAX * 3 / 2), batch.len() as i64);
+            let last = batch.last().map_or(0, |t| t.n);
+            self.filter_rewrite_archive(&mut st, 0, |t| t.n > last);
+            log::info!("память: {} старых реплик за {} ушли в летопись ({} букв)", batch.len(), month_label(&month), runes(&out));
+            self.schedule(&mut st);
+            serde_json::to_vec(&st.d).ok()
         };
-        if st.epoch != epoch {
-            return Ok(());
+        if let Some(bytes) = snap {
+            self.save_bytes_async(bytes).await;
         }
-        st.set_month(&month, clip(&out, CHRONICLE_MAX * 3 / 2), batch.len() as i64);
-        let last = batch.last().map_or(0, |t| t.n);
-        self.filter_rewrite_archive(&mut st, 0, |t| t.n > last);
-        self.save(&st);
-        log::info!("память: {} старых реплик за {} ушли в летопись ({} букв)", batch.len(), month_label(&month), runes(&out));
-        self.schedule(&mut st);
         Ok(())
     }
 
@@ -1258,52 +1295,79 @@ impl Memory {
             }
         }
         let now = self.now();
-        let mut st = self.st.lock().unwrap();
-        st.compacting = false;
-        if st.epoch != epoch {
-            return;
+        if out.is_ok() {
+            self.backup_async().await;
         }
-        let out = match out {
-            Ok(o) => o,
-            Err(e) => {
-                let later = std::mem::take(&mut st.edits);
-                st.edits = edits.into_iter().chain(later).collect(); // повторим позже
-                self.fail(&mut st, "переписать память по просьбе хозяина", &e);
+        let snap = {
+            let mut st = self.st.lock().unwrap();
+            st.compacting = false;
+            if st.epoch != epoch {
                 return;
             }
+            let out = match out {
+                Ok(o) => o,
+                Err(e) => {
+                    let later = std::mem::take(&mut st.edits);
+                    st.edits = edits.into_iter().chain(later).collect(); // повторим позже
+                    self.fail(&mut st, "переписать память по просьбе хозяина", &e);
+                    return;
+                }
+            };
+            let (profile, summary, ok) = sections(&out);
+            if ok {
+                if st.profile_rev == rev {
+                    st.d.profile = merge_profile(&st.d.profile, &profile, &terms, PROFILE_MAX * 3 / 2);
+                }
+                if st.d.id == id {
+                    st.d.summary = clip(&summary, SUMMARY_MAX * 3 / 2);
+                }
+            }
+            for (m, text) in new_months {
+                if let Some(x) = st.d.chronicle.iter_mut().find(|x| x.month == m) {
+                    x.text = clip(&text, CHRONICLE_MAX * 3 / 2);
+                }
+            }
+            st.d.summary_at = now.timestamp().as_second();
+            serde_json::to_vec(&st.d).ok()
         };
-        self.backup();
-        let (profile, summary, ok) = sections(&out);
-        if ok {
-            if st.profile_rev == rev {
-                st.d.profile = merge_profile(&st.d.profile, &profile, &terms, PROFILE_MAX * 3 / 2);
-            }
-            if st.d.id == id {
-                st.d.summary = clip(&summary, SUMMARY_MAX * 3 / 2);
-            }
+        if let Some(bytes) = snap {
+            self.save_bytes_async(bytes).await;
         }
-        for (m, text) in new_months {
-            if let Some(x) = st.d.chronicle.iter_mut().find(|x| x.month == m) {
-                x.text = clip(&text, CHRONICLE_MAX * 3 / 2);
-            }
-        }
-        st.d.summary_at = now.timestamp().as_second();
-        self.save(&st);
         log::info!("память: переписана по просьбе хозяина ({} правок)", edits.len());
     }
 
     // ---- «вспомни»
 
     fn ensure_archive_index(&self, st: &mut St) {
+        use std::io::{Seek as _, SeekFrom};
+        const MAX_INDEX_BYTES: u64 = 2 * 1024 * 1024;
+        const MAX_INDEX_ENTRIES: usize = 6000;
         if st.archive_index.is_some() {
             return;
         }
         let mut index = ArchiveIndex::default();
-        if let Ok(file) = std::fs::File::open(self.archive_path()) {
+        if let Ok(mut file) = std::fs::File::open(self.archive_path()) {
+            let mut offset = 0u64;
+            if let Ok(meta) = file.metadata()
+                && meta.len() > MAX_INDEX_BYTES
+            {
+                let start = meta.len() - MAX_INDEX_BYTES;
+                if file.seek(SeekFrom::Start(start)).is_ok() {
+                    offset = start;
+                }
+            }
             let mut rd = std::io::BufReader::with_capacity(8192, file);
             let mut line = Vec::with_capacity(512);
-            let mut offset = 0u64;
+            if offset > 0 {
+                if let Ok(n) = rd.read_until(b'\n', &mut line) {
+                    offset += n as u64;
+                }
+                line.clear();
+            }
             loop {
+                if index.entries.len() >= MAX_INDEX_ENTRIES {
+                    break;
+                }
                 line.clear();
                 match rd.read_until(b'\n', &mut line) {
                     Ok(0) | Err(_) => break,

@@ -513,6 +513,41 @@ impl Tools {
         tokio::join!(self.context(), self.definitions())
     }
 
+    pub async fn prepare_for(&self, query: &str) -> (String, Vec<Value>) {
+        let (ctx, defs) = tokio::join!(self.context(), self.definitions());
+        (ctx, Self::filter_definitions_for_query(defs, query))
+    }
+
+    pub fn filter_definitions_for_query(defs: Vec<Value>, query: &str) -> Vec<Value> {
+        let q = query.trim().to_lowercase().replace('ё', "е");
+        if q.is_empty() || q.chars().count() > 140 {
+            return defs;
+        }
+        let has_any = |stems: &[&str]| stems.iter().any(|s| q.contains(s));
+        let want_notes = has_any(&["заметк", "запис", "сохран", "удал", "кибер", "cyber", "рецепт", "иде", "конспект", "спис", "помн", "найди"]);
+        let want_pc = has_any(&["пк", "комп", "экран", "монитор", "окн", "буфер", "ссылк", "браузер", "макрос", "заблок", "скрин", "открой", "закрой", "выкл"]);
+        let want_books = has_any(&["книг", "глав", "чита", "аудиокниг", "цитат", "роман", "библиотек"]);
+        let want_courses = has_any(&["курс", "урок", "репетитор", "учи", "учеб", "карточ", "блиц", "язык", "повтор", "тренир", "обуч"]);
+        let want_podcasts = has_any(&["подкаст", "спор", "дебат", "обсуд", "разбор", "стать", "http", "www", "youtube", "mp3"]);
+        let want_games = has_any(&["игр", "квест", "викторин", "мелод", "детектив", "перевод", "диалог", "чат", "болт", "режим", "мафи", "шпион"]);
+        let want_focus = has_any(&["фокус", "помодор", "помидор", "концентр", "работ", "сесси"]);
+        let want_briefing = has_any(&["брифинг", "сводк", "утр", "новост", "план", "расписан"]);
+
+        defs.into_iter()
+            .filter(|d| match d["name"].as_str().unwrap_or("") {
+                "save_note" | "search_notes" | "read_note" | "update_note" | "delete_note" => want_notes,
+                "look_at_screen" | "pc_control" => want_pc,
+                "control_book" => want_books,
+                "manage_courses" => want_courses,
+                "start_debate" | "start_notebook_podcast" | "manage_podcasts" => want_podcasts,
+                "control_mode_or_game" => want_games,
+                "manage_focus" => want_focus,
+                "morning_briefing" => want_briefing,
+                _ => true,
+            })
+            .collect()
+    }
+
     async fn cached_home_flag<F, Fut>(&self, key: &'static str, ttl: Duration, probe: F) -> bool
     where
         F: FnOnce() -> Fut,
@@ -1730,7 +1765,10 @@ impl Tools {
                 if q.is_empty() && d.is_empty() {
                     return "Скажи, что вспомнить: ключевые слова или день.".into();
                 }
-                return m.search(&q, &d);
+                let m = Arc::clone(m);
+                return tokio::task::spawn_blocking(move || m.search(&q, &d))
+                    .await
+                    .unwrap_or_else(|_| "Не удалось поискать в архиве.".into());
             }
             if name == "edit_memory" {
                 let words: Vec<String> = a.get("words").and_then(Value::as_array).map(|w| w.iter().filter_map(Value::as_str).map(String::from).collect()).unwrap_or_default();
@@ -2001,7 +2039,7 @@ impl Tools {
                         other => other,
                     };
                     let target = if id.is_empty() { "fireplace" } else { id };
-                    match amb.start(target) {
+                    match amb.start_async(target).await {
                         Ok(lbl) => format!("Включил фон: {lbl}."),
                         Err(first_err) => {
                             let matched_id = (!raw.is_empty()).then(|| {
@@ -2016,7 +2054,7 @@ impl Tools {
                                 })
                             }).flatten();
                             if let Some(cid) = matched_id {
-                                match amb.start(&cid) {
+                                match amb.start_async(&cid).await {
                                     Ok(lbl) => format!("Включил фон: {lbl}."),
                                     Err(e) => format!("Не получилось включить фон: {e}"),
                                 }
@@ -4337,6 +4375,22 @@ mod tests {
         assert!(ctx.contains("Ночной синтвейв"));
         assert!(ctx.contains("Домашний джаз (my_jazz)"));
         assert!(ctx.contains("Английский для путешествий"));
+
+        let music_defs = Tools::filter_definitions_for_query(defs.clone(), "включи музыку для сна");
+        assert!(music_defs.iter().any(|d| d["name"] == "control_ambient"));
+        assert!(!music_defs.iter().any(|d| d["name"] == "control_book"));
+        assert!(!music_defs.iter().any(|d| d["name"] == "manage_courses"));
+        assert!(!music_defs.iter().any(|d| d["name"] == "pc_control"));
+
+        let compound_defs = Tools::filter_definitions_for_query(defs, "открой книгу и начни урок английского");
+        assert!(compound_defs.iter().any(|d| d["name"] == "control_book"));
+        assert!(compound_defs.iter().any(|d| d["name"] == "manage_courses"));
+        let focus_defs = Tools::filter_definitions_for_query(
+            vec![json!({"name": "manage_focus"}), json!({"name": "pc_control"})],
+            "поставь фокус на 25 минут",
+        );
+        assert!(focus_defs.iter().any(|d| d["name"] == "manage_focus"));
+        assert!(!focus_defs.iter().any(|d| d["name"] == "pc_control"));
 
         let _ = std::fs::remove_dir_all(dir);
     }

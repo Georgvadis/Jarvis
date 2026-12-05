@@ -738,7 +738,7 @@ async fn handle_message(
             ambient.stop();
             return "Фон и радио выключены.".into();
         }
-        return match ambient.start(&arg) {
+        return match ambient.start_async(&arg).await {
             Ok(label) => format!("Включил: {label}"),
             Err(e) => e,
         };

@@ -12,11 +12,13 @@ impl Engine {
             return Err("Пустой запрос".into());
         }
         let phrase = self.listener.phrase();
+        let active_name = self.store.with(|s| s.active_profile().name.clone());
         let command = if phrase == crate::wake_profiles::DEFAULT_PHRASE {
             text.to_owned()
         } else {
             fastcmd::command_for_phrase(text, &phrase)
         };
+        let command = fastcmd::strip_active_wake_prefix(&command, &phrase, &active_name);
         let command = command.as_str();
         if fastcmd::is_stop(command) {
             self.tools.stop_all_activities(Some(&self), true);
@@ -69,6 +71,51 @@ impl Engine {
         let is_bedtime = ModeManager::is_bedtime_command(command);
         let active_mode = self.tools.modes.as_ref().map(|m| m.current()).unwrap_or_default();
         let work = async {
+            if s.profiles.len() > 1
+                && let Some(target) = fastcmd::profile_switch_target(command)
+            {
+                let answer = match self.tools.switch_profile(&target) {
+                    Ok(answer) | Err(answer) => answer,
+                };
+                return Ok(answer);
+            }
+            if let Some(modes) = &self.tools.modes
+                && let SpecialMode::Tutor { course_id, lesson_idx, .. } = modes.current()
+            {
+                let low = command.trim().to_lowercase();
+                let wants_off = low.contains("выключи")
+                    || low.contains("закончи")
+                    || low.contains("заверш")
+                    || low.contains("выйди")
+                    || low.contains("хватит")
+                    || low.contains("останови");
+                let mentions_lesson = low.contains("урок")
+                    || low.contains("курс")
+                    || low.contains("блиц")
+                    || low.contains("обучен")
+                    || low.contains("репетитор")
+                    || low.contains("занят");
+                if wants_off && mentions_lesson {
+                    let history = modes.history();
+                    let send_tg = low.contains("телеграм") || low.contains("telegram");
+                    modes.reset(self.tools.ambient.as_deref());
+                    if let Some(courses) = self.tools.courses.clone() {
+                        crate::tools::spawn_finish_tutor_lesson(
+                            Arc::clone(&self),
+                            courses,
+                            course_id,
+                            lesson_idx,
+                            history,
+                            send_tg,
+                        );
+                    }
+                    return Ok(if send_tg {
+                        "Отлично поработали! Сохраняю итоги урока и отправляю конспект в Telegram.".into()
+                    } else {
+                        "Отлично поработали! Сохраняю конспект урока и новые карточки.".into()
+                    });
+                }
+            }
             if let Some(modes) = &self.tools.modes
                 && let Some(ans) = modes.try_command(command, self.tools.ambient.as_deref())
             {
@@ -141,6 +188,12 @@ impl Engine {
                 if let Some(answer) = self.tools.smartlife_fast(command).await {
                     return Ok(answer);
                 }
+                if let Some(city_q) = crate::classic_voice::fast_weather_query(command) {
+                    let city_arg = if city_q.is_empty() { s.city.as_str() } else { city_q.as_str() };
+                    if let Ok(raw_weather) = crate::briefing::fetch_weather_fast(city_arg, &s.timezone).await {
+                        return Ok(crate::classic_voice::clean_weather_for_tts(&raw_weather));
+                    }
+                }
                 let has_youtube = self.host.provider("youtube").is_ok();
                 if s.use_home("alice")
                     && let Some(command) = fastcmd::alice_skill_for_ex(command, s.use_home("yandexmusic"), has_youtube)
@@ -156,11 +209,11 @@ impl Engine {
                 }
             }
             if is_bedtime && let Some(amb) = &self.tools.ambient {
-                let _ = amb.start("ocean");
+                let _ = amb.start_async("ocean").await;
                 amb.set_sleep(20);
             }
             let (context, defs) = if matches!(active_mode, SpecialMode::Normal | SpecialMode::Chat) {
-                self.tools.prepare().await
+                self.tools.prepare_for(command).await
             } else {
                 (String::new(), Vec::new())
             };

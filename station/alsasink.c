@@ -140,11 +140,11 @@ static int read_master_percent_card(const char *card) {
                     long lo = 0, hi = 0, cur = 0;
                     if (fn_selem_get_range(elem, &lo, &hi) >= 0 && hi > lo &&
                         fn_selem_get_vol(elem, SND_MIXER_SCHN_FRONT_LEFT, &cur) >= 0) {
-                        long span = hi - lo;
-                        long val = cur - lo;
+                        long long span = (long long)hi - (long long)lo;
+                        long long val = (long long)cur - (long long)lo;
                         if (val < 0) val = 0;
                         if (val > span) val = span;
-                        pct = (int)((val * 100L + span / 2L) / span);
+                        pct = (int)((val * 100LL + span / 2LL) / span);
                     }
                 }
                 free(sid);
@@ -176,9 +176,11 @@ static int write_pcm_all(snd_pcm_t *pcm, const uint8_t *data, size_t bytes) {
     if (!pcm || bytes < 2) return 0;
     size_t total_frames = bytes / 2;
     size_t offset = 0;
+    int retries = 0;
     while (offset < total_frames) {
         snd_pcm_sframes_t written = fn_pcm_writei(pcm, data + offset * 2, total_frames - offset);
         if (written < 0) {
+            if (++retries > 5) return (int)written;
             int rec = fn_pcm_recover(pcm, (int)written, 1);
             if (rec < 0) {
                 if (fn_pcm_prepare(pcm) < 0) {
@@ -188,6 +190,7 @@ static int write_pcm_all(snd_pcm_t *pcm, const uint8_t *data, size_t bytes) {
             continue;
         }
         if (written == 0) break;
+        retries = 0;
         offset += (size_t)written;
     }
     return 0;

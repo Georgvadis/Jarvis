@@ -184,7 +184,7 @@ async fn ask_primary(host:&Host,s:&Settings,p:&Profile,instructions:&str,history
     let mut music_turn = crate::music::MusicTurnTracker::default();
     let mut last_tool_result: Option<String> = None;
     let compound_or_timer = crate::music::has_compound_or_timer_clause(&crate::fastcmd::norm_text(text));
-    for _ in 0..5 {
+    for _ in 0..4 {
         let use_web = p.web_search && crate::chatgpt::should_use_web_search(text);
         let body=match id {
             "gemini"=>{
@@ -287,7 +287,7 @@ async fn ask_primary(host:&Host,s:&Settings,p:&Profile,instructions:&str,history
             });
         }
     }
-    Err("Модель не закончила за 5 шагов".into())
+    Err("Модель не закончила за 4 шага".into())
 }
 async fn run_tool(tools: &Tools, defs: &[Value], call: &Call) -> Result<String, String> {
     if call.name.is_empty() || call.name.len() > 100 || call.arguments.len() > 256 * 1024 {
@@ -297,10 +297,10 @@ async fn run_tool(tools: &Tools, defs: &[Value], call: &Call) -> Result<String, 
         return Err("Модель вызвала необъявленный инструмент".into());
     }
     let limit = match call.name.as_str() {
-        "play_music" | "manage_podcasts" => 30,
-        "music_control" => 20,
+        "play_music" | "manage_podcasts" => 20,
+        "music_control" => 15,
         "look_at_screen" | "start_notebook_podcast" => 40,
-        _ => 15,
+        _ => 12,
     };
     Ok(match tokio::time::timeout(Duration::from_secs(limit), tools.call(&call.name, &call.arguments)).await {
         Ok(result) => result,
@@ -629,7 +629,7 @@ async fn ask_plugin(host: &Host, id: &str, model: &str, instructions: &str, hist
     let mut music_turn = crate::music::MusicTurnTracker::default();
     let mut last_tool_result: Option<String> = None;
     let compound_or_timer = crate::music::has_compound_or_timer_clause(&crate::fastcmd::norm_text(text));
-    for _ in 0..5 {
+    for _ in 0..4 {
         let mut payload = json!({"messages":messages,"tools":schemas});
         if !model.is_empty() {
             payload["model"] = json!(model);

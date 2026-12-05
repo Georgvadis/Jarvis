@@ -504,7 +504,14 @@ pub fn should_use_web_search(text: &str) -> bool {
     }
     const TRIGGERS: &[&str] = &[
         "новост",
-        "курс ",
+        "курс валют",
+        "курс доллар",
+        "курс евро",
+        "курс рубл",
+        "курс биткоин",
+        "курс юан",
+        "какой курс",
+        "по курсу",
         "доллар",
         "евро",
         "биткоин",
@@ -538,7 +545,8 @@ pub fn should_use_web_search(text: &str) -> bool {
         "актуальн",
         "последние новост",
         "последние событ",
-        "свежи",
+        "свежие новост",
+        "свежие событ",
         "в 2025",
         "в 2026",
         "в 2027",
@@ -548,11 +556,9 @@ pub fn should_use_web_search(text: &str) -> bool {
         "произошл",
         "случил",
     ];
-    // Отдельная проверка для "курс" без пробела в конце (например, "какой курс?")
-    norm == "курс"
-        || norm.ends_with(" курс")
-        || norm.contains(" курс ")
-        || norm.contains(" курса ")
+    let bare = norm.trim_end_matches(|c: char| !c.is_alphanumeric());
+    bare == "курс"
+        || bare.ends_with(" курс")
         || TRIGGERS.iter().any(|t| norm.contains(t))
 }
 
@@ -784,8 +790,11 @@ mod tests {
         assert!(!super::should_use_web_search("Расскажи сказку про ёжика"));
         assert!(!super::should_use_web_search("Включи музыку на 50 процентов"));
         assert!(!super::should_use_web_search("Оцени эту идею"));
+        assert!(!super::should_use_web_search("Начни курс испанского"));
+        assert!(!super::should_use_web_search("Включи свежий трек"));
         assert!(super::should_use_web_search("Какие сегодня новости в мире?"));
         assert!(super::should_use_web_search("Какой сейчас курс доллара?"));
+        assert!(super::should_use_web_search("Какой сейчас курс?"));
         assert!(super::should_use_web_search("Кто победил вчера в матче?"));
         assert!(super::should_use_web_search("Погугли дату выхода игры"));
     }

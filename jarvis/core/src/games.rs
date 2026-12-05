@@ -413,7 +413,7 @@ impl GameManager {
     pub async fn start_detective(self: &Arc<Self>, engine: Arc<Engine>, theme: String) -> Result<Value, String> {
         engine.tools.stop_for(&engine, "games");
         self.stop_all(None);
-        let _ = self.ambient.start("jazz");
+        let _ = self.ambient.start_async("jazz").await;
 
         let case = generate_detective_case(&engine, theme.trim()).await;
         let title = case.title.clone();
@@ -539,7 +539,7 @@ impl GameManager {
         let text = if game == "mafia" {
             match next_idx {
                 1 => {
-                    let _ = self.ambient.start("rain");
+                    let _ = self.ambient.start_async("rain").await;
                     format!(
                         "[sfx:thunder] [whisper] Раунд {round}. Город засыпает... Мафия открывает глаза и выбирает цель. Когда закончите с ночью — скажи «дальше»."
                     )

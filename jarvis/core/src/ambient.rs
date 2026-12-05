@@ -245,6 +245,14 @@ impl Ambient {
         }
     }
 
+    pub async fn start_async(self: &Arc<Self>, id: &str) -> Result<String, String> {
+        let me = Arc::clone(self);
+        let id_owned = id.to_string();
+        tokio::task::spawn_blocking(move || me.start(&id_owned))
+            .await
+            .map_err(|e| format!("ambient task failed: {e}"))?
+    }
+
     pub fn start(&self, id: &str) -> Result<String, String> {
         let key = id.trim().to_lowercase();
         let target: (String, String, &'static str, String) =
