@@ -1180,6 +1180,11 @@ pub async fn notebook_start(State(app): State<App>, axum::Json(value): axum::Jso
     if url.is_empty() && text.is_empty() {
         return super::bad("Укажите URL (YouTube / статья) или вставьте текст");
     }
+    if !url.is_empty()
+        && let Err(e) = crate::net::validate_public_url_dns(&url).await
+    {
+        return super::bad(e);
+    }
     let p1_id = value["p1_id"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
     let p2_id = value["p2_id"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
     let turns = value["turns"].as_u64().unwrap_or(6) as usize;
@@ -1274,6 +1279,11 @@ pub async fn books_upload(
 }
 
 pub async fn books_url(State(app): State<App>, axum::Json(value): axum::Json<serde_json::Value>) -> Response {
+    if let Some(raw_url) = value["url"].as_str()
+        && let Err(e) = crate::net::validate_public_url_dns(raw_url).await
+    {
+        return super::bad(e);
+    }
     let url = format!("{}/books/from-url", local_voice_server(&app));
     let resp = crate::net::direct()
         .post(&url)
@@ -1676,11 +1686,15 @@ pub async fn dj_stop(State(app): State<App>) -> Response {
 }
 
 pub async fn pc_ping(State(app): State<App>) -> Response {
-    let (url, tok) = app.store.with(|s| (s.pc_agent_url.trim().trim_end_matches('/').to_string(), s.pc_agent_token.clone()));
-    if url.is_empty() {
+    let (raw_url, tok) = app.store.with(|s| (s.pc_agent_url.trim().trim_end_matches('/').to_string(), s.pc_agent_token.clone()));
+    if raw_url.is_empty() {
         return super::bad("URL ПК-компаньона не задан");
     }
-    match crate::net::direct()
+    let url = match crate::net::validate_lan_url(&raw_url) {
+        Ok(u) => u,
+        Err(e) => return super::bad(e),
+    };
+    match crate::net::direct_no_redirect()
         .get(format!("{url}/health"))
         .bearer_auth(tok.trim())
         .timeout(std::time::Duration::from_secs(4))

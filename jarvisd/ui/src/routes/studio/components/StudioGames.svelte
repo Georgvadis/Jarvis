@@ -69,11 +69,11 @@
   let busy = $state(false);
   let ideaBusy = $state(false);
 
-  $effect(() => {
+  function savePlayers(list = partyPlayers) {
     try {
-      localStorage.setItem(PARTY_STORAGE, JSON.stringify(partyPlayers));
+      localStorage.setItem(PARTY_STORAGE, JSON.stringify(list));
     } catch { /* ignore */ }
-  });
+  }
 
   let games = $derived($activity.games || { active_game: "", melody: {}, detective: {}, party: {} });
   let mode = $derived($activity.modes?.mode || "normal");
@@ -494,10 +494,10 @@
         <div class="party-list">
           {#each partyPlayers as pl, idx (idx)}
             <div class="mode-row">
-              <input type="text" maxlength="24" placeholder="Имя игрока" bind:value={pl.name}>
-              <input type="text" maxlength="24" placeholder="Telegram Chat ID (необяз.)" bind:value={pl.chat_id}>
+              <input type="text" maxlength="24" placeholder="Имя игрока" bind:value={pl.name} oninput={() => savePlayers()}>
+              <input type="text" maxlength="24" placeholder="Telegram Chat ID (необяз.)" bind:value={pl.chat_id} oninput={() => savePlayers()}>
               {#if partyPlayers.length > 3}
-                <button type="button" class="ib danger" aria-label="Удалить игрока" onclick={() => { partyPlayers = partyPlayers.filter((_, i) => i !== idx); }}>
+                <button type="button" class="ib danger" aria-label="Удалить игрока" onclick={() => { partyPlayers = partyPlayers.filter((_, i) => i !== idx); savePlayers(); }}>
                   {@html icon("x")}
                 </button>
               {/if}
@@ -506,7 +506,7 @@
         </div>
 
         <div class="mode-foot">
-          <button type="button" class="btn sm ghost" onclick={() => { partyPlayers = [...partyPlayers, { name: `Игрок ${partyPlayers.length + 1}`, chat_id: "" }]; }}>
+          <button type="button" class="btn sm ghost" onclick={() => { partyPlayers = [...partyPlayers, { name: `Игрок ${partyPlayers.length + 1}`, chat_id: "" }]; savePlayers(); }}>
             {@html icon("plus")} Добавить игрока
           </button>
           <button type="submit" class="btn primary" disabled={busy}>

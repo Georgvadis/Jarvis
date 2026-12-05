@@ -350,6 +350,7 @@ impl Classic {
             else { crate::fastcmd::command_for_phrase(text, &context.phrase) };
         let command = crate::fastcmd::strip_active_wake_prefix(&command, &context.phrase, &context.profile.name);
         let command = command.as_str();
+        context.tools.begin_user_turn();
         if crate::fastcmd::is_stop(command){
             context.pending_user_text.lock().unwrap().clear();
             context.tools.stop_all_activities(context.tools.engine().as_deref(), true);

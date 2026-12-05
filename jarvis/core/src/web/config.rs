@@ -160,10 +160,8 @@ fn patch_settings(s: &mut Settings, v: &Value) -> Result<(), std::io::Error> {
     next.city = next.city.trim().into();
     next.speaker_room = next.speaker_room.trim().into();
     next.pc_agent_url = next.pc_agent_url.trim().trim_end_matches('/').to_string();
-    if !next.pc_agent_url.is_empty()
-        && (!next.pc_agent_url.starts_with("http://") && !next.pc_agent_url.starts_with("https://") || next.pc_agent_url.len() > 160)
-    {
-        return Err(invalid("URL ПК-компаньона должен начинаться с http:// или https://"));
+    if !next.pc_agent_url.is_empty() {
+        next.pc_agent_url = crate::net::validate_lan_url(&next.pc_agent_url).map_err(|e| invalid(&e))?;
     }
     next.pc_agent_token = next.pc_agent_token.trim().to_string();
     if next.pc_agent_token.len() > 256 {

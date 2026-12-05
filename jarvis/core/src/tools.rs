@@ -20,8 +20,10 @@ pub type MusicFastFn=Arc<dyn Fn(String)->crate::plugins::BoxFut<Option<String>>+
 pub fn local_voice_url(host: &Host) -> String {
     let url = host.plugin_setting_str("local-rvc-voice", "server_url");
     let fallback = std::env::var("JARVIS_VOICE_URL").unwrap_or_else(|_| "http://127.0.0.1:8768".into());
-    let u = if url.is_empty() { fallback.as_str() } else { url.as_str() };
-    u.trim_end_matches('/').to_string()
+    if let Ok(valid) = crate::net::validate_lan_url(&url) {
+        return valid;
+    }
+    fallback.trim_end_matches('/').to_string()
 }
 
 #[derive(Clone)]
@@ -83,6 +85,8 @@ pub struct Tools {
     pub presence: Option<Arc<crate::presence::Presence>>,
     session_ctx: Arc<std::sync::Mutex<Option<VoiceSessionContext>>>,
     home_cache: std::sync::Mutex<std::collections::HashMap<&'static str, (std::time::Instant, bool)>>,
+    turn_seq: std::sync::atomic::AtomicU64,
+    pending_confirm: std::sync::Mutex<Option<(String, u64, std::time::Instant)>>,
 }
 
 const DAYS: [&str; 7] = ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"];
@@ -360,7 +364,29 @@ impl Tools {
             presence: None,
             session_ctx: Arc::default(),
             home_cache: std::sync::Mutex::default(),
+            turn_seq: std::sync::atomic::AtomicU64::new(0),
+            pending_confirm: std::sync::Mutex::default(),
         }
+    }
+
+    pub fn begin_user_turn(&self) {
+        self.turn_seq.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn confirm_gate(&self, key: &str, confirmed: bool, prompt: &str) -> Result<(), String> {
+        let cur_turn = self.turn_seq.load(std::sync::atomic::Ordering::SeqCst);
+        let mut guard = self.pending_confirm.lock().unwrap();
+        if confirmed
+            && let Some((ref prev_key, req_turn, at)) = *guard
+            && prev_key == key
+            && at.elapsed() <= Duration::from_secs(90)
+            && (cur_turn == 0 || req_turn != cur_turn)
+        {
+            *guard = None;
+            return Ok(());
+        }
+        *guard = Some((key.to_string(), cur_turn, std::time::Instant::now()));
+        Err(prompt.to_string())
     }
 
     pub fn enter_voice_session(&self, ctx: VoiceSessionContext) -> VoiceSessionGuard {
@@ -1319,7 +1345,8 @@ impl Tools {
                         "minutes": {"type": "integer", "description": "минуты до выключения (только для sleep_timer)"},
                         "text": {"type": "string", "description": "текст для записи в буфер обмена (для clipboard_write)"},
                         "url": {"type": "string", "description": "ссылка http:// или https:// для открытия в браузере ПК (для open_url)"},
-                        "macro_id": {"type": "string", "description": "идентификатор макроса из ~/.jarvis-pc-macros.json (для run_macro)"}
+                        "macro_id": {"type": "string", "description": "идентификатор макроса из ~/.jarvis-pc-macros.json (для run_macro)"},
+                        "confirmed": {"type": "boolean", "description": "true — только после явного подтверждения хозяина в следующем ответе"}
                     },
                     "required": ["action"]
                 }
@@ -1359,7 +1386,8 @@ impl Tools {
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "path": {"type": "string", "description": "путь к заметке из результатов search_notes"}
+                        "path": {"type": "string", "description": "путь к заметке из результатов search_notes"},
+                        "confirmed": {"type": "boolean", "description": "true — только после явного подтверждения хозяина в следующем ответе"}
                     },
                     "required": ["path"]
                 }
@@ -1384,7 +1412,8 @@ impl Tools {
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "path": {"type": "string", "description": "путь к заметке из результатов search_notes"}
+                        "path": {"type": "string", "description": "путь к заметке из результатов search_notes"},
+                        "confirmed": {"type": "boolean", "description": "true — только после явного подтверждения хозяина в следующем ответе"}
                     },
                     "required": ["path"]
                 }
@@ -1459,7 +1488,8 @@ impl Tools {
                         "minutes": {"type": "number", "description": "длительность в минутах (для set/sleep)"},
                         "seconds": {"type": "integer", "description": "длительность в секундах (если указаны секунды, для set/sleep)"},
                         "label": {"type": "string", "description": "короткая подпись таймера или текст напоминания, например «Чай» или «Проверить духовку»"},
-                        "id_or_query": {"type": "string", "description": "id или часть названия таймера (для cancel; если активен один таймер — можно не указывать)"}
+                        "id_or_query": {"type": "string", "description": "id или часть названия таймера (для cancel; если активен один таймер — можно не указывать)"},
+                        "confirmed": {"type": "boolean", "description": "true — только после явного подтверждения хозяина в следующем ответе"}
                     },
                     "required": ["action"]
                 }
@@ -1562,7 +1592,8 @@ impl Tools {
                         "payload": {"type": "string", "description": "фраза для say, имя сценария (morning/work/evening/sleep), пресет фона (fireplace/rain/ocean/lofi) или настроение DJ"},
                         "volume": {"type": "integer", "description": "громкость 1..10 (необязательно)"},
                         "id_or_query": {"type": "string", "description": "id, время «08:30», часть названия или «all» (для toggle/delete)"},
-                        "enabled": {"type": "boolean", "description": "включить или выключить (для toggle)"}
+                        "enabled": {"type": "boolean", "description": "включить или выключить (для toggle)"},
+                        "confirmed": {"type": "boolean", "description": "true — только после явного подтверждения хозяина в следующем ответе"}
                     },
                     "required": ["action"]
                 }
@@ -1858,6 +1889,12 @@ impl Tools {
                 }
                 _ => {}
             }
+            if action == "lock_screen" {
+                let confirmed = a.get("confirmed").and_then(Value::as_bool).unwrap_or(false);
+                if let Err(prompt) = self.confirm_gate("pc:lock_screen", confirmed, "Точно заблокировать экран компьютера? Подтверди в следующем ответе.") {
+                    return prompt;
+                }
+            }
             let mins = a.get("minutes").and_then(Value::as_i64).unwrap_or(30);
             return match call_pc_action(&self.store, &action, mins).await {
                 Ok(msg) => msg,
@@ -1897,6 +1934,10 @@ impl Tools {
         }
         if name == "delete_note" {
             let path = field("path");
+            let confirmed = a.get("confirmed").and_then(Value::as_bool).unwrap_or(false);
+            if let Err(prompt) = self.confirm_gate(&format!("delete_note:{path}"), confirmed, &format!("Точно удалить заметку «{path}»? Подтверди в следующем ответе.")) {
+                return prompt;
+            }
             return match delete_cybernote(&self.host, &path).await {
                 Ok(()) => format!("Удалил заметку «{path}» из CyberNotes."),
                 Err(e) => format!("Не удалось удалить заметку: {e}"),
@@ -1995,6 +2036,11 @@ impl Tools {
             let url = field("url");
             let text = field("text");
             let title = field("title");
+            if !url.is_empty()
+                && let Err(e) = crate::net::validate_public_url_dns(&url).await
+            {
+                return format!("Не могу открыть эту ссылку: {e}");
+            }
             crate::debate::spawn_notebook(
                 eng,
                 crate::debate::NotebookParams {
@@ -2112,6 +2158,10 @@ impl Tools {
                     }
                 }
                 "cancel_all" => {
+                    let confirmed = a.get("confirmed").and_then(Value::as_bool).unwrap_or(false);
+                    if let Err(prompt) = self.confirm_gate("timer:cancel_all", confirmed, "Точно отменить все активные таймеры? Подтверди в следующем ответе.") {
+                        return prompt;
+                    }
                     let n = sch.cancel_all_timers();
                     if n == 0 {
                         "Активных таймеров и так не было.".into()
@@ -2463,6 +2513,10 @@ impl Tools {
                     let st = sch.status();
                     let arr = st["routines"].as_array().cloned().unwrap_or_default();
                     if act == "delete" && matches!(q.as_str(), "all" | "все" | "всё") {
+                        let confirmed = a.get("confirmed").and_then(Value::as_bool).unwrap_or(false);
+                        if let Err(prompt) = self.confirm_gate("alarm:delete_all", confirmed, "Точно удалить все будильники? Подтверди в следующем ответе.") {
+                            return prompt;
+                        }
                         let mut removed = 0usize;
                         for r in &arr {
                             if let Some(id) = r["id"].as_str() && sch.delete_routine(id).is_ok() {
@@ -3025,13 +3079,8 @@ fn device_matches_command(text: &str, device: &Value) -> bool {
 }
 
 pub async fn capture_and_describe_screen(host: &Host, store: &Store, question: &str) -> Result<String, String> {
-    let s = store.get();
-    let url = s.pc_agent_url.trim().trim_end_matches('/').to_string();
-    let tok = s.pc_agent_token.trim().to_string();
-    if url.is_empty() {
-        return Err("URL ПК-компаньона не указан в разделе «Колонка»".into());
-    }
-    let resp = crate::net::direct()
+    let (url, tok) = pc_config(store)?;
+    let resp = crate::net::direct_no_redirect()
         .get(format!("{url}/screenshot?max_width=1280&quality=75"))
         .bearer_auth(&tok)
         .timeout(Duration::from_secs(10))
@@ -3045,32 +3094,24 @@ pub async fn capture_and_describe_screen(host: &Host, store: &Store, question: &
     if jpg.len() < 100 {
         return Err("ПК-компаньон прислал пустой скриншот".into());
     }
-    let p = s.active_profile();
+    let s = store.get();
     let voice_srv = local_voice_url(host);
-    crate::llm::ask_vision(host, &s, &p, &voice_srv, question, &jpg).await
+    crate::llm::ask_vision(host, &s, &s.active_profile(), &voice_srv, question, &jpg).await
 }
 
 fn pc_config(store: &Store) -> Result<(String, String), String> {
     let s = store.get();
-    let url = s.pc_agent_url.trim().trim_end_matches('/').to_string();
+    let raw = s.pc_agent_url.trim().trim_end_matches('/');
     let tok = s.pc_agent_token.trim().to_string();
-    if url.is_empty() {
+    if raw.is_empty() {
         return Err("ПК-компаньон не настроен".into());
     }
+    let url = crate::net::validate_lan_url(raw)?;
     Ok((url, tok))
 }
 
 pub(crate) fn valid_http_url(raw: &str) -> Option<String> {
-    let url = raw.trim();
-    if url.is_empty() || url.len() > 2000 || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return None;
-    }
-    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))?;
-    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if host.is_empty() {
-        return None;
-    }
-    Some(url.to_string())
+    crate::net::validate_public_url(raw).ok()
 }
 
 pub fn format_pc_system_summary(v: &Value) -> String {
@@ -3087,7 +3128,7 @@ pub fn format_pc_system_summary(v: &Value) -> String {
 
 pub async fn call_pc_action(store: &Store, action: &str, minutes: i64) -> Result<String, String> {
     let (url, tok) = pc_config(store)?;
-    let resp = crate::net::direct()
+    let resp = crate::net::direct_no_redirect()
         .post(format!("{url}/action"))
         .bearer_auth(&tok)
         .json(&json!({"action": action, "minutes": minutes}))
@@ -3105,7 +3146,7 @@ pub async fn call_pc_action(store: &Store, action: &str, minutes: i64) -> Result
 
 pub async fn pc_clipboard_read(store: &Store) -> Result<String, String> {
     let (url, tok) = pc_config(store)?;
-    let resp = crate::net::direct()
+    let resp = crate::net::direct_no_redirect()
         .get(format!("{url}/clipboard"))
         .bearer_auth(&tok)
         .timeout(Duration::from_secs(5))
@@ -3126,7 +3167,7 @@ pub async fn pc_clipboard_write(store: &Store, text: &str) -> Result<String, Str
         return Err("Текст буфера должен быть от 1 до 16000 байт".into());
     }
     let (url, tok) = pc_config(store)?;
-    let resp = crate::net::direct()
+    let resp = crate::net::direct_no_redirect()
         .post(format!("{url}/clipboard"))
         .bearer_auth(&tok)
         .json(&json!({"text": trimmed}))
@@ -3145,7 +3186,7 @@ pub async fn pc_clipboard_write(store: &Store, text: &str) -> Result<String, Str
 pub async fn pc_open_url(store: &Store, raw_url: &str) -> Result<String, String> {
     let clean = valid_http_url(raw_url).ok_or_else(|| "Укажите корректную ссылку http:// или https://".to_string())?;
     let (url, tok) = pc_config(store)?;
-    let resp = crate::net::direct()
+    let resp = crate::net::direct_no_redirect()
         .post(format!("{url}/open-url"))
         .bearer_auth(&tok)
         .json(&json!({"url": clean}))
@@ -3163,7 +3204,7 @@ pub async fn pc_open_url(store: &Store, raw_url: &str) -> Result<String, String>
 
 pub async fn pc_macros_list(store: &Store) -> Result<Value, String> {
     let (url, tok) = pc_config(store)?;
-    let resp = crate::net::direct()
+    let resp = crate::net::direct_no_redirect()
         .get(format!("{url}/macros"))
         .bearer_auth(&tok)
         .timeout(Duration::from_secs(4))
@@ -3184,7 +3225,7 @@ pub async fn pc_macro_run(store: &Store, id: &str) -> Result<String, String> {
         return Err("Неверный ID макроса".into());
     }
     let (url, tok) = pc_config(store)?;
-    let resp = crate::net::direct()
+    let resp = crate::net::direct_no_redirect()
         .post(format!("{url}/macro"))
         .bearer_auth(&tok)
         .json(&json!({"id": mid}))
@@ -3202,7 +3243,7 @@ pub async fn pc_macro_run(store: &Store, id: &str) -> Result<String, String> {
 
 pub async fn pc_system_info(store: &Store) -> Result<Value, String> {
     let (url, tok) = pc_config(store)?;
-    let resp = crate::net::direct()
+    let resp = crate::net::direct_no_redirect()
         .get(format!("{url}/system"))
         .bearer_auth(&tok)
         .timeout(Duration::from_secs(4))
@@ -4464,6 +4505,16 @@ mod tests {
         let err = read_cybernote(&tools.host, "../secret.md").await.unwrap_err();
         assert!(err.contains("Недопустимый путь"));
         assert_eq!(sanitize_note_segment("../папка\\тест\n"), "папкатест");
+
+        let _ = tools.call("manage_timer", r#"{"action":"set","minutes":5,"label":"Тест"}"#).await;
+        tools.begin_user_turn();
+        let g1 = tools.call("manage_timer", r#"{"action":"cancel_all"}"#).await;
+        assert!(g1.contains("Точно отменить все активные таймеры"));
+        let g_same = tools.call("manage_timer", r#"{"action":"cancel_all","confirmed":true}"#).await;
+        assert!(g_same.contains("Точно отменить все активные таймеры"));
+        tools.begin_user_turn();
+        let g_ok = tools.call("manage_timer", r#"{"action":"cancel_all","confirmed":true}"#).await;
+        assert!(g_ok.contains("Отменил таймеров"));
 
         let _ = std::fs::remove_dir_all(dir);
     }

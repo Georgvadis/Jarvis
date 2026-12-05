@@ -42,7 +42,7 @@
   let bedtimeTopic = $state("");
   let transLang = $state("английский");
   let busy = $state(false);
-  let episodes = $state([]);
+  let episodes = $state.raw([]);
   let epLoading = $state(true);
   let epBusy = $state("");
   let expandedEpId = $state("");
@@ -59,8 +59,10 @@
     try {
       const res = await api("GET", "/api/podcasts", undefined, { signal });
       if (!signal.aborted && Array.isArray(res?.episodes)) episodes = res.episodes;
-    } catch {
-      /* ignore if jarvis-voice temporarily offline */
+    } catch (e) {
+      if (!signal.aborted && e?.name !== "AbortError") {
+        toast(e?.message || "Не удалось загрузить подкасты", "err");
+      }
     } finally {
       if (!signal.aborted) epLoading = false;
     }

@@ -104,8 +104,6 @@ export const ICONS = {
 };
 export const icon = (name, cls = "") => `<svg class="ic${cls ? " " + cls : ""}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
 export const ring = (state, cls = "") => `<svg class="ring ${state}${cls ? " " + cls : ""}" viewBox="0 0 48 48" aria-hidden="true"><circle class="track" cx="24" cy="24" r="20"/><circle class="arc" cx="24" cy="24" r="20"/></svg>`;
-// Раздел настроек: слева название и пояснение, справа сами поля.
-export const sec = (title, desc, body, id = "", after = "") => `<section class="sec"><div class="sec-h"><h2${id ? ` id="${id}"` : ""}>${title}</h2>${desc ? `<p>${desc}</p>` : ""}${after}</div><div class="sec-b">${body}</div></section>`;
 export let dirty = false;     // несохранённые правки на странице (менять только через setDirty: модули не могут писать в чужие переменные)
 export function setDirty(v) { dirty = v; }
 

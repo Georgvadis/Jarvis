@@ -144,12 +144,10 @@ impl Ambient {
         if name.is_empty() || name.chars().count() > 40 {
             return Err("Название станции — от 1 до 40 символов".into());
         }
-        if !(url.starts_with("http://") || url.starts_with("https://"))
-            || url.len() > 300
-            || url.chars().any(char::is_whitespace)
-        {
-            return Err("Укажите корректный http(s) URL потока (до 300 символов)".into());
-        }
+        let url = crate::net::validate_public_url(url)
+            .ok()
+            .filter(|u| u.len() <= 300)
+            .ok_or_else(|| "Укажите корректный публичный http(s) URL потока (до 300 символов)".to_string())?;
         let base_slug = slugify_station(name);
         self.store
             .update(|s| {

@@ -20,7 +20,7 @@
   let levelFilter = $state("all");
   let autoRefresh = $state(preferences.autoRefresh);
   let lines = $state.raw([]);
-  let entries = $derived(lines.map(parseLogLine).filter((e) => {
+  let entries = $derived(lines.map((line, idx) => ({ key: `${idx}:${line}`, ...parseLogLine(line) })).filter((e) => {
     if (levelFilter === "err") return e.level === "bad" || e.level === "warn" || /ошибк|error|fail|warn/i.test(e.message);
     if (levelFilter === "voice") return /джарвис:|разговор|stt|tts|активац|ответ/i.test(e.message);
     return true;
@@ -149,7 +149,7 @@
     <button class="btn sm ghost" type="button" onclick={downloadLogs} aria-label="Скачать лог">{@html icon("download")}Скачать</button>
   </div>
   <div class={styles.logbox} bind:this={logbox}>
-    {#each entries as { time, message, level }}
+    {#each entries as { key, time, message, level } (key)}
       <div class={[styles.line, styles[level]]}><span class={styles.time}>{time}</span>{message}</div>
     {:else}
       <p class={["empty", styles.empty]}>{emptyText}</p>

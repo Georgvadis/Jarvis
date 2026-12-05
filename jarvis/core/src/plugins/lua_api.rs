@@ -335,10 +335,45 @@ pub fn install(
             if !matches!(resp_enc,"utf8"|"base64"){return Err(fail("неверный response_encoding"));}
             let headers: BTreeMap<String,String>=options.get("headers").filter(|v|!v.is_null()).map(|v|serde_json::from_value(v.clone())).transpose().map_err(fail)?.unwrap_or_default();
             let client = resolve_http_client(&host, &runtime, &plugin_id, is_service, &cached_client)?;
+            let has_socks = cached_client
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|(r, _)| r["socks"].as_str().is_some_and(|s| !s.trim().is_empty()));
             let result=runtime.block_on(async {
                 let operation=async {
                     for redirect in 0..=5 {
                         if !permitted(&url,&allowed){return Err(fail("переход на запрещённый домен"));}
+                        if let Some(host) = url.host_str() {
+                            let h = host.trim_start_matches('[').trim_end_matches(']');
+                            if let Ok(ip) = h.parse::<std::net::IpAddr>() {
+                                let link_local_or_unspec = match ip {
+                                    std::net::IpAddr::V4(v4) => v4.is_link_local() || v4.is_unspecified(),
+                                    std::net::IpAddr::V6(v6) => {
+                                        v6.is_unspecified()
+                                            || (v6.segments()[0] & 0xffc0) == 0xfe80
+                                            || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_link_local() || v4.is_unspecified())
+                                    }
+                                };
+                                if link_local_or_unspec {
+                                    return Err(fail("запрещённый IP адрес"));
+                                }
+                            } else if !has_socks && !h.eq_ignore_ascii_case("localhost") {
+                                let port = url.port_or_known_default().unwrap_or(80);
+                                let addrs = tokio::time::timeout(
+                                    Duration::from_secs(3),
+                                    tokio::net::lookup_host((h, port)),
+                                )
+                                .await
+                                .map_err(|_| fail("таймаут DNS"))?
+                                .map_err(|_| fail("ошибка DNS"))?;
+                                for addr in addrs {
+                                    if crate::net::is_blocked_public_ip(addr.ip()) {
+                                        return Err(fail("домен указывает на локальный или служебный IP"));
+                                    }
+                                }
+                            }
+                        }
                         let mut request=client.request(method.clone(),url.clone()).body(raw_body.clone());
                         if let Some(t) = req_timeout {
                             request = request.timeout(t);

@@ -218,6 +218,13 @@ pub async fn enable(State(app): State<App>, Path(id): Path<String>, body: Bytes)
 
 pub async fn settings(State(app): State<App>, Path(id): Path<String>, body: Bytes) -> Response {
     let Ok(req) = serde_json::from_slice::<Map<String, Value>>(&body) else { return bad("настройки не JSON") };
+    if id == "local-rvc-voice"
+        && let Some(raw_url) = req.get("server_url").and_then(Value::as_str).map(str::trim)
+        && !raw_url.is_empty()
+        && let Err(e) = crate::net::validate_lan_url(raw_url)
+    {
+        return bad(e);
+    }
     match app.plugins.set_settings(&id, &req) {
         Ok(()) => ok(),
         Err(e) => bad(e),

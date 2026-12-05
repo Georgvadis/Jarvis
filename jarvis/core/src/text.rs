@@ -20,6 +20,7 @@ impl Engine {
         };
         let command = fastcmd::strip_active_wake_prefix(&command, &phrase, &active_name);
         let command = command.as_str();
+        self.tools.begin_user_turn();
         if fastcmd::is_stop(command) {
             self.tools.stop_all_activities(Some(&self), true);
             let e = self.clone();

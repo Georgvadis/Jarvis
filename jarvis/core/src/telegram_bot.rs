@@ -752,6 +752,11 @@ async fn handle_message(
             return "Подкаст или спор уже запущен.".into();
         }
         let is_url = rest.starts_with("http://") || rest.starts_with("https://");
+        if is_url {
+            if let Err(e) = crate::net::validate_public_url_dns(rest).await {
+                return format!("Ссылка отклонена: {e}");
+            }
+        }
         crate::debate::spawn_notebook(
             engine.clone(),
             crate::debate::NotebookParams {
