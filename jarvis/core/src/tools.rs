@@ -777,7 +777,7 @@ impl Tools {
 
     async fn fast_volume_command(&self, text: &str) -> Option<String> {
         let intent = parse_volume_intent(text)?;
-        let cur_opt = tokio::task::spawn_blocking(crate::speakervol::speaker_volume)
+        let cur_opt = tokio::task::spawn_blocking(crate::speakervol::speaker_volume_for_command)
             .await
             .ok()
             .flatten();
@@ -1083,7 +1083,7 @@ impl Tools {
             b += " Сейчас действует ночной режим — говори чуть спокойнее и мягче.";
         }
         let mut live_parts: Vec<String> = Vec::new();
-        if let Ok(Some(vol)) = tokio::task::spawn_blocking(crate::speakervol::speaker_volume).await {
+        if let Ok(Some(vol)) = tokio::task::spawn_blocking(crate::speakervol::speaker_volume_for_command).await {
             live_parts.push(format!("громкость колонки: {vol} из 100"));
         }
         if let Some(amb) = &self.ambient
@@ -1533,7 +1533,7 @@ impl Tools {
                 "properties": {
                     "action": {"type": "string", "enum": ["get", "set", "up", "down", "mute"], "description": "get — узнать текущую громкость; set — точный уровень 0..100; up — громче; down — тише; mute — без звука"},
                     "level": {"type": "integer", "description": "уровень громкости от 0 до 100 (для set)"},
-                    "step": {"type": "integer", "description": "на сколько единиц изменить от 1 до 50 (для up/down, по умолчанию 8)"}
+                    "step": {"type": "integer", "description": "на сколько единиц изменить от 1 до 50 (чуть=1, немного/слегка=3, обычно=5, заметно=10, сильно=15; по умолчанию 5)"}
                 },
                 "required": ["action"]
             }
@@ -2241,7 +2241,7 @@ impl Tools {
         }
         if name == "set_speaker_volume" {
             let action = field("action");
-            let cur_opt = tokio::task::spawn_blocking(crate::speakervol::speaker_volume)
+            let cur_opt = tokio::task::spawn_blocking(crate::speakervol::speaker_volume_for_command)
                 .await
                 .ok()
                 .flatten();
@@ -2257,7 +2257,7 @@ impl Tools {
                 };
             }
             let cur = cur_opt.unwrap_or(40);
-            let step = a.get("step").and_then(Value::as_i64).unwrap_or(8).clamp(1, 50);
+            let step = a.get("step").and_then(Value::as_i64).unwrap_or(5).clamp(1, 50);
             let raw_target = match action.as_str() {
                 "up" => (cur + step).min(100),
                 "down" => (cur - step).max(5),
@@ -3911,6 +3911,33 @@ fn parse_ru_number_0_100(tokens: &[&str]) -> Option<i64> {
     None
 }
 
+pub(crate) fn volume_step_for_phrase(text: &str) -> i64 {
+    let norm = fastcmd::norm_text(text);
+    if ["чуть", "чуточк", "капел", "каплю", "едва"]
+        .iter()
+        .any(|k| norm.contains(k))
+    {
+        1
+    } else if ["немног", "немножк", "слегка", "маленьк"]
+        .iter()
+        .any(|k| norm.contains(k))
+    {
+        3
+    } else if ["сильн", "намного", "горазд", "резк", "очень"]
+        .iter()
+        .any(|k| norm.contains(k))
+    {
+        15
+    } else if ["заметн", "приличн", "ощутим", "существен"]
+        .iter()
+        .any(|k| norm.contains(k))
+    {
+        10
+    } else {
+        5
+    }
+}
+
 fn parse_volume_intent(text: &str) -> Option<VolumeIntent> {
     let n = fastcmd::norm_text(text);
     let bare = fastcmd::strip_lead(&n);
@@ -3939,6 +3966,8 @@ fn parse_volume_intent(text: &str) -> Option<VolumeIntent> {
         || bare.contains("говор")
         || bare.contains("комп")
         || bare.contains("пк")
+        || bare.contains("быстр")
+        || bare.contains("медлен")
     {
         return None;
     }
@@ -3980,54 +4009,6 @@ fn parse_volume_intent(text: &str) -> Option<VolumeIntent> {
     {
         return Some(VolumeIntent::Down(step));
     }
-    if matches!(
-        bare,
-        "громче"
-            | "сделай громче"
-            | "погромче"
-            | "сделай погромче"
-            | "прибавь звук"
-            | "прибавь громкость"
-            | "увеличь громкость"
-            | "чуть громче"
-            | "немного громче"
-            | "сильно громче"
-            | "намного громче"
-    ) {
-        let step = if bare.contains("сильно") || bare.contains("намного") {
-            15
-        } else if bare.contains("чуть") || bare.contains("немного") {
-            5
-        } else {
-            8
-        };
-        return Some(VolumeIntent::Up(step));
-    }
-    if matches!(
-        bare,
-        "тише"
-            | "потише"
-            | "сделай тише"
-            | "сделай потише"
-            | "убавь звук"
-            | "убавь громкость"
-            | "уменьши громкость"
-            | "чуть тише"
-            | "чуть потише"
-            | "немного тише"
-            | "немного потише"
-            | "сильно тише"
-            | "намного тише"
-    ) {
-        let step = if bare.contains("сильно") || bare.contains("намного") {
-            15
-        } else if bare.contains("чуть") || bare.contains("немного") {
-            5
-        } else {
-            8
-        };
-        return Some(VolumeIntent::Down(step));
-    }
     if matches!(bare, "выключи звук" | "без звука" | "заглуши" | "убери звук") {
         return Some(VolumeIntent::Set(0));
     }
@@ -4051,6 +4032,31 @@ fn parse_volume_intent(text: &str) -> Option<VolumeIntent> {
             raw_n
         };
         return Some(VolumeIntent::Set(lvl.clamp(0, 100)));
+    }
+    if bare.starts_with("не ")
+        || bare.contains(" не ")
+        || bare.contains("нельзя")
+        || bare.contains("почему")
+        || bare.contains("зачем")
+        || bare.contains("когда")
+        || bare.contains("если")
+        || bare.contains("можно ли")
+    {
+        return None;
+    }
+    let is_up = bare.contains("громче")
+        || bare.contains("погромче")
+        || ((bare.contains("прибав") || bare.contains("увелич"))
+            && (bare.contains("громкост") || bare.contains("звук")));
+    let is_down = bare.contains("тише")
+        || bare.contains("потише")
+        || ((bare.contains("убав") || bare.contains("уменьш"))
+            && (bare.contains("громкост") || bare.contains("звук")));
+    if is_up && !is_down {
+        return Some(VolumeIntent::Up(volume_step_for_phrase(bare)));
+    }
+    if is_down && !is_up {
+        return Some(VolumeIntent::Down(volume_step_for_phrase(bare)));
     }
     None
 }
@@ -4346,9 +4352,17 @@ mod tests {
 
         assert_eq!(parse_volume_intent("какая сейчас громкость"), Some(VolumeIntent::Get));
         assert_eq!(parse_volume_intent("какой уровень громкости"), Some(VolumeIntent::Get));
-        assert_eq!(parse_volume_intent("сделай потише"), Some(VolumeIntent::Down(8)));
-        assert_eq!(parse_volume_intent("чуть громче"), Some(VolumeIntent::Up(5)));
+        assert_eq!(parse_volume_intent("громче"), Some(VolumeIntent::Up(5)));
+        assert_eq!(parse_volume_intent("сделай потише"), Some(VolumeIntent::Down(5)));
+        assert_eq!(parse_volume_intent("чуть тише"), Some(VolumeIntent::Down(1)));
+        assert_eq!(parse_volume_intent("сделай чуть-чуть потише"), Some(VolumeIntent::Down(1)));
+        assert_eq!(parse_volume_intent("капельку громче"), Some(VolumeIntent::Up(1)));
+        assert_eq!(parse_volume_intent("немного громче"), Some(VolumeIntent::Up(3)));
+        assert_eq!(parse_volume_intent("сделай слегка тише"), Some(VolumeIntent::Down(3)));
+        assert_eq!(parse_volume_intent("заметно громче"), Some(VolumeIntent::Up(10)));
+        assert_eq!(parse_volume_intent("прилично тише"), Some(VolumeIntent::Down(10)));
         assert_eq!(parse_volume_intent("сильно громче"), Some(VolumeIntent::Up(15)));
+        assert_eq!(parse_volume_intent("намного тише"), Some(VolumeIntent::Down(15)));
         assert_eq!(parse_volume_intent("прибавь громкость на 3"), Some(VolumeIntent::Up(3)));
         assert_eq!(parse_volume_intent("убавь звук на 4"), Some(VolumeIntent::Down(4)));
         assert_eq!(parse_volume_intent("поставь громкость на 6"), Some(VolumeIntent::Set(6)));
@@ -4357,6 +4371,8 @@ mod tests {
         assert_eq!(parse_volume_intent("сделай громкость 100"), Some(VolumeIntent::Set(100)));
         assert_eq!(parse_volume_intent("громкость на максимум"), Some(VolumeIntent::Set(100)));
         assert_eq!(parse_volume_intent("поставь громкость 5 из 10"), Some(VolumeIntent::Set(50)));
+        assert_eq!(parse_volume_intent("не делай громче"), None);
+        assert_eq!(parse_volume_intent("говори чуть тише"), None);
         assert_eq!(parse_volume_intent("сделай громкость 25 и поставь таймер на 5 минут"), None);
         assert_eq!(parse_volume_intent("громкость фона на 50"), None);
         assert_eq!(parse_volume_intent("говори чуть быстрее"), None);

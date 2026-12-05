@@ -483,10 +483,11 @@ async fn run(f: Flags, store: settings::Store) {
                 let e = app.engine.clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_millis(220));
-                    if gen_ref.load(std::sync::atomic::Ordering::SeqCst) == gen_id
-                        && let Some(lvl) = crate::speakervol::speaker_volume()
-                    {
-                        crate::engine::flash_volume_clock(&e, lvl);
+                    if gen_ref.load(std::sync::atomic::Ordering::SeqCst) == gen_id {
+                        crate::speakervol::on_hardware_volume_key();
+                        if let Some(lvl) = crate::speakervol::speaker_volume() {
+                            crate::engine::flash_volume_clock(&e, lvl);
+                        }
                     }
                 });
             }

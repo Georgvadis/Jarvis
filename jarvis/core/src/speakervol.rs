@@ -18,6 +18,7 @@ struct Vol {
     set_at: Option<Instant>,
     busy: bool, // фоновый плавный шагатель идёт к set
     last_known: Option<i64>,
+    dialog_anchor: Option<i64>, // опорная громкость на время активного диалога (защита от maind fast_command_volume)
     // последний прочитанный уровень 0..10 для voice_trim (не чаще раза в 3 с)
     pct: Option<f64>,
     pct_at: Option<Instant>,
@@ -88,6 +89,42 @@ pub fn speaker_volume() -> Option<i64> {
         return Some(pct);
     }
     VOL.lock().unwrap().last_known
+}
+
+pub fn capture_dialog_baseline() {
+    if VOL.lock().unwrap().dialog_anchor.is_some() {
+        return;
+    }
+    let cur = speaker_volume();
+    let mut v = VOL.lock().unwrap();
+    if v.dialog_anchor.is_none() {
+        v.dialog_anchor = cur;
+    }
+}
+
+pub fn clear_dialog_baseline() {
+    VOL.lock().unwrap().dialog_anchor = None;
+}
+
+pub fn on_hardware_volume_key() {
+    {
+        let mut v = VOL.lock().unwrap();
+        v.dialog_anchor = None;
+        v.set = None;
+    }
+    if let Some(pct) = master_percent().map(|p| p.clamp(0, 100)) {
+        let mut v = VOL.lock().unwrap();
+        v.last_known = Some(pct);
+        v.pct = Some(pct as f64 / 10.0);
+        v.pct_at = Some(Instant::now());
+    }
+}
+
+pub fn speaker_volume_for_command() -> Option<i64> {
+    if let Some(anchor) = VOL.lock().unwrap().dialog_anchor {
+        return Some(anchor);
+    }
+    speaker_volume()
 }
 
 const MARKER: &str = "Changed volume to ";
@@ -229,6 +266,9 @@ pub fn set_speaker_volume(pct: i64) -> Result<(), String> {
         let mut v = VOL.lock().unwrap();
         v.set = Some(clamped);
         v.last_known = Some(clamped);
+        if v.dialog_anchor.is_some() {
+            v.dialog_anchor = Some(clamped);
+        }
         v.set_at = Some(Instant::now());
         v.pct = Some(clamped as f64 / 10.0);
         v.pct_at = Some(Instant::now());
@@ -421,5 +461,16 @@ mod tests {
 
         let tiny = ramp_steps(54, 56);
         assert_eq!(tiny, vec![55, 56]);
+    }
+
+    #[test]
+    fn dialog_anchor_preserves_baseline_and_resets_on_clear() {
+        {
+            let mut v = VOL.lock().unwrap();
+            v.dialog_anchor = Some(40);
+        }
+        assert_eq!(speaker_volume_for_command(), Some(40));
+        clear_dialog_baseline();
+        assert!(VOL.lock().unwrap().dialog_anchor.is_none());
     }
 }

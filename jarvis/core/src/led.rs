@@ -740,12 +740,13 @@ impl St {
                 None => None,
             };
             if let Some((masks, degree, ratio)) = active_flash {
-                let overwritten = self
-                    .clock
-                    .iter()
-                    .find(|c| c.last > 10)
-                    .is_some_and(|c| c.read_val() != c.last);
-                if overwritten {
+                let need_refresh = self.clock.iter().any(|c| c.last < 0)
+                    || self
+                        .clock
+                        .iter()
+                        .find(|c| c.last > 10)
+                        .is_some_and(|c| c.read_val() != c.last);
+                if need_refresh {
                     apply_clock_masks(&mut self.clock, masks, false, degree, ratio);
                 }
             } else {
@@ -1074,7 +1075,7 @@ impl Leds {
         self.write_clock_masks(masks, colon, 0.45);
     }
 
-    /// Кратко показать уровень громкости `U 21` / `U100` / `U --` на LED-дисплее на 2 сек (включая режим разговора).
+    /// Кратко показать уровень громкости `U 21` / `U100` / `U --` на LED-дисплее на 3.8 сек (включая режим разговора).
     pub fn flash_clock_volume(self: &Arc<Self>, vol: i64, night: bool) {
         const DIGIT: [u8; 10] = [
             0b0111111, 0b0000110, 0b1011011, 0b1001111, 0b1100110,
@@ -1093,7 +1094,7 @@ impl Leds {
         {
             let mut st = self.inner.st.lock().unwrap();
             if !st.clock.is_empty() {
-                st.clock_flash = Some((masks, false, bright, Instant::now() + Duration::from_millis(2000)));
+                st.clock_flash = Some((masks, false, bright, Instant::now() + Duration::from_millis(3800)));
                 st.clock_override = true;
                 st.sync_clock_shield();
                 apply_clock_masks(&mut st.clock, masks, false, false, bright);
@@ -1101,7 +1102,7 @@ impl Leds {
         }
         let me = Arc::clone(self);
         std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(2000));
+            std::thread::sleep(Duration::from_millis(3800));
             if me.clock_flash_gen.load(Ordering::SeqCst) == gen_id {
                 {
                     let mut st = me.inner.st.lock().unwrap();
@@ -1218,6 +1219,20 @@ impl Leds {
                     }
 
                     if !enabled || st.mode != Mode::Off || st.clock_override {
+                        if st.mode == Mode::Off
+                            && let Some((masks, degree, ratio, until)) = st.clock_flash
+                            && Instant::now() < until
+                        {
+                            let need_refresh = st.clock.iter().any(|c| c.last < 0)
+                                || st
+                                    .clock
+                                    .iter()
+                                    .find(|c| c.last > 10)
+                                    .is_some_and(|c| c.read_val() != c.last);
+                            if need_refresh {
+                                apply_clock_masks(&mut st.clock, masks, false, degree, ratio);
+                            }
+                        }
                         drawn_key = None;
                         drop(st);
                         std::thread::sleep(Duration::from_millis(150));
@@ -1270,15 +1285,26 @@ impl Leds {
         if st.clock.is_empty() {
             return;
         }
+        if st.clock_flash.is_some_and(|(_, _, _, until)| Instant::now() < until) {
+            return;
+        }
         let Some(m) = masks else {
             // Всегда снимаем clock_override (даже если сейчас Mode::Speaking/Listening), чтобы штатные часы не зависали.
             st.clock_override = false;
             let restore_idle = st.mode == Mode::Off && st.own_clock_active;
-            for c in st.clock.iter_mut() {
+            let restore_saved = st.mode == Mode::Off && !st.own_clock_active;
+            let St { clock, saved, .. } = &mut *st;
+            for c in clock.iter_mut() {
                 if restore_idle && c.clock_idle >= 0 {
                     let v = c.clock_idle;
                     c.write_val(v);
                     c.last = v;
+                } else if restore_saved
+                    && let Some(&v) = saved.get(&c.path)
+                    && v >= 0
+                {
+                    c.write_val(v);
+                    c.last = -1;
                 } else {
                     c.last = -1;
                 }
@@ -1333,7 +1359,11 @@ impl Inner {
         }
         let was_off = st.mode == Mode::Off;
         if was_off {
-            let paths: Vec<PathBuf> = st.chans.iter().chain(st.clock.iter()).map(|c| c.path.clone()).collect();
+            let paths: Vec<PathBuf> = if st.clock_override {
+                st.chans.iter().map(|c| c.path.clone()).collect()
+            } else {
+                st.chans.iter().chain(st.clock.iter()).map(|c| c.path.clone()).collect()
+            };
             for p in paths {
                 let v = read_int(&p);
                 st.saved.insert(p, v);
@@ -1361,35 +1391,45 @@ impl Inner {
         if mode == Mode::Off {
             st.emotion = FaceEmotion::Neutral;
             st.cues.clear();
-            let St { chans, clock, saved, own_clock_active, .. } = &mut *st;
-            for c in chans.iter_mut() {
-                // Для каналов со штатным триггером ядра (ledfb-logo на Мини 3, led_ring_fb на Лайт 2)
-                // чтение brightness до захвата может вернуть 255 — гасим в 0 перед возвратом триггера,
-                // иначе при возврате триггера кольцо может остаться гореть белым.
-                let val = if !c.trig.is_empty() {
-                    0
-                } else {
-                    saved.get(&c.path).copied().unwrap_or(0).max(0)
-                };
-                c.write_val(val);
-                c.last = -1;
-                c.cur = 0.0;
-            }
-            for c in clock.iter_mut() {
-                if *own_clock_active && c.clock_idle >= 0 {
-                    let v = c.clock_idle;
-                    c.write_val(v);
-                    c.last = v;
-                } else if !*own_clock_active
-                    && let Some(&v) = saved.get(&c.path)
-                    && v >= 0
-                {
-                    c.write_val(v);
+            {
+                let St { chans, saved, .. } = &mut *st;
+                for c in chans.iter_mut() {
+                    // Для каналов со штатным триггером ядра (ledfb-logo на Мини 3, led_ring_fb на Лайт 2)
+                    // чтение brightness до захвата может вернуть 255 — гасим в 0 перед возвратом триггера,
+                    // иначе при возврате триггера кольцо может остаться гореть белым.
+                    let val = if !c.trig.is_empty() {
+                        0
+                    } else {
+                        saved.get(&c.path).copied().unwrap_or(0).max(0)
+                    };
+                    c.write_val(val);
                     c.last = -1;
-                } else {
-                    c.last = -1;
+                    c.cur = 0.0;
                 }
-                c.cur = 0.0;
+            }
+            let active_flash = st.clock_flash.filter(|&(_, _, _, until)| Instant::now() < until);
+            if let Some((masks, degree, ratio, _)) = active_flash {
+                st.clock_override = true;
+                st.sync_clock_shield();
+                apply_clock_masks(&mut st.clock, masks, false, degree, ratio);
+            } else if !st.clock_override {
+                let St { clock, saved, own_clock_active, .. } = &mut *st;
+                for c in clock.iter_mut() {
+                    if *own_clock_active && c.clock_idle >= 0 {
+                        let v = c.clock_idle;
+                        c.write_val(v);
+                        c.last = v;
+                    } else if !*own_clock_active
+                        && let Some(&v) = saved.get(&c.path)
+                        && v >= 0
+                    {
+                        c.write_val(v);
+                        c.last = -1;
+                    } else {
+                        c.last = -1;
+                    }
+                    c.cur = 0.0;
+                }
             }
             st.restore_triggers();
         } else if was_off {
@@ -1793,6 +1833,91 @@ mod tests {
             assert_eq!(masks[1], 0b0000110);
             assert_eq!(masks[2], 0b0111111);
             assert_eq!(masks[3], 0b0111111);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn mode_off_preserves_active_volume_flash_over_own_clock() {
+        let dir = std::env::temp_dir().join(format!("jarvis-led-vol-off-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let a0_led = dir.join("a0");
+        let g3_led = dir.join("g3");
+        for d in [&a0_led, &g3_led] {
+            std::fs::create_dir_all(d).unwrap();
+            std::fs::write(d.join("brightness"), "120").unwrap();
+        }
+        let now = Instant::now();
+        let inner = Arc::new(Inner {
+            st: Mutex::new(St {
+                palette: default_palette(),
+                bright_pct: 50,
+                clock_k: 0.5,
+                emotion: FaceEmotion::Neutral,
+                cues: VecDeque::new(),
+                clock_shielded: false,
+                off: false,
+                stopped: false,
+                chans: vec![],
+                clock: vec![
+                    Chan {
+                        path: a0_led.join("brightness"),
+                        color: "a0".into(),
+                        color_idx: 3,
+                        max: 255,
+                        group: 0,
+                        last: -1,
+                        cur: 0.0,
+                        clock_idle: 120,
+                        file: Some(std::fs::OpenOptions::new().read(true).write(true).open(a0_led.join("brightness")).unwrap()),
+                        trig: String::new(),
+                    },
+                    Chan {
+                        path: g3_led.join("brightness"),
+                        color: "g3".into(),
+                        color_idx: 3,
+                        max: 255,
+                        group: 0,
+                        last: -1,
+                        cur: 0.0,
+                        clock_idle: 120,
+                        file: Some(std::fs::OpenOptions::new().read(true).write(true).open(g3_led.join("brightness")).unwrap()),
+                        trig: String::new(),
+                    },
+                ],
+                saved: HashMap::new(),
+                mode: Mode::Speaking,
+                until: None,
+                groups: 0,
+                since: now,
+                wake_at: now,
+                level: 0.0,
+                target: 0.0,
+                mouth: 0.0,
+                hear: 0.0,
+                hear_t: 0.0,
+                frames: 0,
+                lvl_at: now,
+                phase: Mode::Speaking,
+                clock_override: false,
+                own_clock_active: true,
+                clock_flash: None,
+            }),
+            wake: Condvar::new(),
+            source: Box::new(crate::settings::default_led),
+        });
+        let leds = Arc::new(Leds {
+            inner: inner.clone(),
+            clock_flash_gen: AtomicU64::new(0),
+        });
+        leds.flash_clock_volume(45, false);
+        leds.set(Mode::Off);
+        {
+            let st = inner.st.lock().unwrap();
+            assert!(st.clock_override);
+            assert!(st.clock_flash.is_some());
+            // 'U' (0b0111110) has bit 0 (a0) = 0 — must NOT be overwritten by clock_idle = 120
+            assert_eq!(st.clock[0].last, 0);
         }
         let _ = std::fs::remove_dir_all(dir);
     }

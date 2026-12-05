@@ -1087,7 +1087,7 @@ async fn handle_menu_callback(
         }
         "m:vd" | "m:vu" => {
             let cur = crate::speakervol::speaker_volume().unwrap_or(40);
-            let target = (cur + if data == "m:vu" { 8 } else { -8 }).clamp(0, 100);
+            let target = (cur + if data == "m:vu" { 5 } else { -5 }).clamp(0, 100);
             let res = tokio::task::spawn_blocking(move || crate::speakervol::set_speaker_volume(target))
                 .await
                 .unwrap_or_else(|e| Err(e.to_string()));

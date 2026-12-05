@@ -1283,7 +1283,9 @@ impl Engine {
                 return;
             }
             if has("громче") || has("тише") {
-                let level = (crate::speakervol::speaker_volume().unwrap_or(40) + if has("тише") { -8 } else { 8 }).clamp(5, 100);
+                let step = crate::tools::volume_step_for_phrase(phrase);
+                let delta = if has("тише") { -step } else { step };
+                let level = (crate::speakervol::speaker_volume_for_command().unwrap_or(40) + delta).clamp(5, 100);
                 flash_volume_clock(self, level);
                 let _ = crate::speakervol::set_speaker_volume(level);
             }
@@ -1306,8 +1308,10 @@ impl Engine {
             self.journal.note("пауза", phrase, "");
         } else if has("громче") || has("тише") {
             if self.music_playing() {
-                // Когда играет музыка — регулируем реальную громкость колонки на ±8% (не ниже 5) и сразу возвращаем музыку
-                let level = crate::speakervol::speaker_volume().unwrap_or(40) + if has("тише") { -8 } else { 8 };
+                // Когда играет музыка — регулируем реальную громкость колонки на градированный шаг (не ниже 5)
+                let step = crate::tools::volume_step_for_phrase(phrase);
+                let delta = if has("тише") { -step } else { step };
+                let level = crate::speakervol::speaker_volume_for_command().unwrap_or(40) + delta;
                 let target = level.clamp(5, 100);
                 flash_volume_clock(self, target);
                 let _ = crate::speakervol::set_speaker_volume(target);
@@ -2638,6 +2642,7 @@ impl Engine {
 
     /// Закончить только разговор: музыка, если играет, играет дальше. Блокирует до 3 с.
     pub fn end_chat(&self, reason: &str) {
+        crate::speakervol::clear_dialog_baseline();
         self.speech_epoch.fetch_add(1, Ordering::SeqCst);
         self.speech_notify.notify_waiters();
         if self.error_speaking.load(Ordering::Relaxed) {
@@ -2724,11 +2729,7 @@ fn read_log_tail(path: &str, max_bytes: usize) -> String {
 }
 
 pub fn flash_volume_clock(engine: &Engine, lvl: i64) {
-    let focus_busy = engine.tools.focus.as_ref().is_some_and(|f| f.status()["running"] == true);
-    let games_busy = engine.tools.games.as_ref().is_some_and(|g| g.is_any_active());
-    if !focus_busy && !games_busy {
-        engine.leds.flash_clock_volume(lvl, engine.store.is_night());
-    }
+    engine.leds.flash_clock_volume(lvl, engine.store.is_night());
 }
 
 #[cfg(test)]

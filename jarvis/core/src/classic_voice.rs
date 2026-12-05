@@ -70,6 +70,7 @@ impl Classic {
     }
     #[allow(clippy::too_many_arguments)]
     pub fn open_with(rt:&tokio::runtime::Handle,host:Arc<Host>,tools:Arc<Tools>,journal:Arc<Journal>,settings:Settings,profile:Profile,instructions:String,phrase:String,gemini_pool:Option<Arc<crate::gemini_pool::GeminiPool>>,proxy:Option<Arc<crate::vpn::Proxy>>)->Arc<Self>{
+        rt.spawn_blocking(crate::speakervol::capture_dialog_baseline);
         let (out,audio)=sync_channel(512);let (frames,mut input)=mpsc::channel(512);let (say,mut messages)=mpsc::channel(8);
         let model = crate::llm::resolved_llm_model(&settings, &profile);
         // Подтягиваем последние 6 реплик из постоянной памяти (переживает перезагрузку колонки),
@@ -1987,7 +1988,7 @@ impl Session for Classic {
     fn rate(&self)->usize{24000}
     fn ready(&self,_:Duration)->Result<(),String>{Ok(())}
     fn say(&self,text:&str)->Result<(),String>{self.say.try_send(text.to_string()).map_err(|e|e.to_string())}
-    fn close(&self){self.closed.store(true,Ordering::SeqCst);self.stop.notify_one();}
+    fn close(&self){crate::speakervol::clear_dialog_baseline();self.closed.store(true,Ordering::SeqCst);self.stop.notify_one();}
     fn dialog(&self)->&Dialog{&self.dialog}
     fn interrupted(&self)->bool{self.interrupted.swap(false,Ordering::SeqCst)}
     fn last_failure(&self)->Option<crate::voice_error::VoiceFailure>{self.last_failure.lock().unwrap().clone()}
