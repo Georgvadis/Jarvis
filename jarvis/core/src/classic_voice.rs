@@ -2049,7 +2049,12 @@ impl Capture {
     }
 
     fn is_neural_onset(&self, pcm: &[i16], neural: f32) -> bool {
-        if neural >= 0.55 {
+        if neural >= 0.72 {
+            let (peak, avg, len) = Self::frame_metrics(pcm);
+            let soft_peak = (self.threshold as f32 * 0.42).clamp(90.0, 1300.0).max(self.noise_avg * 2.5);
+            let soft_avg = (self.noise_avg * 1.55).max((self.threshold as f32 * 0.11).clamp(22.0, 210.0));
+            len > 0 && (f32::from(peak) > soft_peak || avg > soft_avg)
+        } else if neural >= 0.55 {
             let (peak, avg, len) = Self::frame_metrics(pcm);
             let soft_peak = (self.threshold as f32 * 0.65).clamp(130.0, 1600.0).max(self.noise_avg * 3.0);
             let soft_avg = (self.noise_avg * 1.8).max((self.threshold as f32 * 0.16).clamp(32.0, 260.0));
@@ -2066,7 +2071,7 @@ impl Capture {
     fn is_neural_continuing(&self, pcm: &[i16], neural: f32) -> bool {
         if neural >= 0.45 {
             let (peak, avg, len) = Self::frame_metrics(pcm);
-            let hold_peak = (self.threshold as f32 * 0.42).clamp(90.0, 1100.0).max(self.noise_avg * 2.2);
+            let hold_peak = (self.threshold as f32 * 0.36).clamp(70.0, 1100.0).max(self.noise_avg * 2.0);
             let hold_avg = (self.noise_avg * 1.35).max((self.threshold as f32 * 0.10).clamp(22.0, 160.0));
             len > 0 && (f32::from(peak) > hold_peak || avg > hold_avg)
         } else if neural >= 0.15 {
@@ -3196,6 +3201,17 @@ fn wav(pcm:&[i16])->Vec<u8>{
         assert!(capture.is_loud(&soft_voice));
         assert!(capture.feed(&soft_voice).is_none());
         assert!(capture.speaking);
+    }
+
+    #[test]
+    fn neural_onset_accepts_quiet_speech_and_rejects_room_noise() {
+        let capture = Capture::new(380, 1000);
+        let quiet_speech: Vec<i16> = (0..320)
+            .map(|i| ((i as f32 * std::f32::consts::TAU * 190.0 / 16000.0).sin() * 165.0) as i16)
+            .collect();
+        let room_noise: Vec<i16> = (0..320).map(|i| if i % 2 == 0 { 25 } else { -25 }).collect();
+        assert!(capture.is_neural_onset(&quiet_speech, 0.85));
+        assert!(!capture.is_neural_onset(&room_noise, 0.85));
     }
     #[test]
     fn capture_rejects_short_click_and_keeps_comfortable_pause_window() {

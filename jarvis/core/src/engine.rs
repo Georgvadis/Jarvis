@@ -960,6 +960,18 @@ impl Engine {
         Some((pcm, p_lvl))
     }
 
+    /// Мягко усиливает тихий дальний зов перед отправкой в GigaAM-v3 (только копию для верификации),
+    /// чтобы тихая речь (-50 dBFS после VQE) распознавалась уверенно.
+    fn normalize_wake_check_pcm(pcm: &mut [i16], p_lvl: f64) {
+        if !(35.0..4000.0).contains(&p_lvl) {
+            return;
+        }
+        let gain = (6000.0 / p_lvl).min(12.0);
+        for s in pcm.iter_mut() {
+            *s = (f64::from(*s) * gain).round().clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16;
+        }
+    }
+
     /// Быстрая 2-я ступень проверки срабатывания wake-word через локальный GPU GigaAM-v3 (~20 мс в LAN):
     /// отсекает ложные активации от телевизора, речи в комнате и резких шумов до включения кольца и отклика.
     fn try_verify_primary_wake(self: &Arc<Self>, hit_tag: Option<String>, prob: f32) {
@@ -987,16 +999,17 @@ impl Engine {
             let _guard = BusyGuard(flag);
             // OWW пробивает порог ближе к концу слова: 95 мс хватает, чтобы финальный слог гарантированно лёг в ring.
             tokio::time::sleep(Duration::from_millis(95)).await;
-            let Some((pcm, p_lvl)) = ({
+            let Some((mut pcm, p_lvl)) = ({
                 let st = e.st.lock().unwrap();
                 Self::snapshot_wake_check_pcm(&st)
             }) else {
                 return;
             };
-            if p_lvl < 140.0 {
+            if p_lvl < 45.0 {
                 log::info!("wake-verify: отклонил тихий всплеск (oww={prob:.2}, peak={p_lvl:.0})");
                 return;
             }
+            Self::normalize_wake_check_pcm(&mut pcm, p_lvl);
             let mut raw = Vec::with_capacity(pcm.len() * 2);
             for s in pcm {
                 raw.extend_from_slice(&s.to_le_bytes());
@@ -1027,7 +1040,7 @@ impl Engine {
                 .post(&url)
                 .header("Content-Type", "application/octet-stream")
                 .body(raw)
-                .timeout(Duration::from_millis(700))
+                .timeout(Duration::from_millis(1100))
                 .send()
                 .await
             {
@@ -1109,15 +1122,19 @@ impl Engine {
             if e.wake_primary_busy.load(Ordering::SeqCst) {
                 return;
             }
-            let Some((pcm, p_lvl)) = ({
+            let Some((mut pcm, p_lvl)) = ({
                 let st = e.st.lock().unwrap();
                 Self::snapshot_wake_check_pcm(&st)
             }) else {
                 return;
             };
-            if p_lvl < 180.0 {
+            if p_lvl < 55.0 {
+                if border_prob >= 0.72 {
+                    log::info!("2-stage wake: отклонил тихий всплеск (oww={border_prob:.2}, peak={p_lvl:.0})");
+                }
                 return;
             }
+            Self::normalize_wake_check_pcm(&mut pcm, p_lvl);
             let mut raw = Vec::with_capacity(pcm.len() * 2);
             for s in pcm {
                 raw.extend_from_slice(&s.to_le_bytes());
@@ -1125,19 +1142,28 @@ impl Engine {
             let srv = crate::tools::local_voice_url(&e.host);
             let lang_q = if lang.trim().is_empty() { "ru" } else { lang.trim() };
             let url = format!("{srv}/stt/wake-check?model=gigaam-v3&lang={lang_q}");
-            let Ok(resp) = crate::net::direct()
+            let resp = match crate::net::direct()
                 .post(&url)
                 .header("Content-Type", "application/octet-stream")
                 .body(raw)
-                .timeout(Duration::from_millis(700))
+                .timeout(Duration::from_millis(1100))
                 .send()
                 .await
-            else {
-                return;
+            {
+                Ok(r) if r.status().is_success() => r,
+                Ok(r) => {
+                    if border_prob >= 0.78 {
+                        log::info!("2-stage wake: GigaAM-v3 вернул HTTP {} (oww={border_prob:.2})", r.status());
+                    }
+                    return;
+                }
+                Err(err) => {
+                    if border_prob >= 0.78 {
+                        log::info!("2-stage wake: GigaAM-v3 таймаут/ошибка ({err}, oww={border_prob:.2})");
+                    }
+                    return;
+                }
             };
-            if !resp.status().is_success() {
-                return;
-            }
             let Ok(val) = resp.json::<serde_json::Value>().await else {
                 return;
             };
@@ -3186,5 +3212,24 @@ mod tests {
         engine.clear_say_leds(true);
         assert_eq!(leds.phase(), super::Mode::Listening);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn normalize_wake_check_pcm_boosts_quiet_voice_without_clipping_or_boosting_silence() {
+        let mut silence = vec![20i16, -20];
+        super::Engine::normalize_wake_check_pcm(&mut silence, 20.0);
+        assert_eq!(silence, vec![20, -20]);
+
+        let mut quiet = vec![100i16, -100];
+        super::Engine::normalize_wake_check_pcm(&mut quiet, 100.0);
+        assert_eq!(quiet, vec![1200, -1200]);
+
+        let mut mid = vec![1000i16, -1000];
+        super::Engine::normalize_wake_check_pcm(&mut mid, 1000.0);
+        assert_eq!(mid, vec![6000, -6000]);
+
+        let mut loud = vec![5000i16, -5000];
+        super::Engine::normalize_wake_check_pcm(&mut loud, 5000.0);
+        assert_eq!(loud, vec![5000, -5000]);
     }
 }

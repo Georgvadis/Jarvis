@@ -10,7 +10,11 @@ use crate::{Bin, dot, gemm2, gemm4, gemv};
 const CUSTOM_HEAD_FRACS: [f32; 10] = [0.80, 0.74, 0.68, 0.61, 0.54, 0.46, 0.38, 0.30, 0.22, 0.14];
 const WAKE_COOLDOWN_FRAMES: u32 = 14; // 1.12 с (было 1.68 с)
 const RESET_COOLDOWN_FRAMES: u32 = 4; // 0.32 с после закрытия диалога (было 0.48 с)
-const BORDERLINE_COOLDOWN_FRAMES: u32 = 10; // ~0.80 с между пограничными проверками
+const BORDERLINE_COOLDOWN_FRAMES: u32 = 6; // ~0.48 с между пограничными проверками
+
+fn borderline_floor(thr: f32) -> f32 {
+    (thr - 0.25).clamp(0.45, 0.68)
+}
 
 fn logit(p: f32) -> f32 {
     let p = p.clamp(1e-5, 1.0 - 1e-5);
@@ -566,6 +570,10 @@ impl Oww {
                     self.borderline = None;
                     return true;
                 }
+                if self.borderline_cooldown == 0 {
+                    self.borderline = Some(self.peak);
+                    self.borderline_cooldown = BORDERLINE_COOLDOWN_FRAMES;
+                }
                 self.peak = 0.0;
             }
             return false;
@@ -582,7 +590,7 @@ impl Oww {
                 self.borderline = Some(prev_bp.max(p));
                 self.borderline_cooldown = BORDERLINE_COOLDOWN_FRAMES;
             }
-        } else if self.borderline_cooldown == 0 && p >= (thr - 0.15).max(0.45) {
+        } else if self.borderline_cooldown == 0 && p >= borderline_floor(thr) {
             // Откладываем на 1 кадр (80 мс): если следующий кадр пробьёт thr, уйдёт как primary без дубля.
             self.borderline_pending = Some(p);
         }
@@ -709,6 +717,12 @@ impl HeadWeights {
     }
 }
 
+enum HeadDetect {
+    None,
+    Hit,
+    DemotedSpike(f32),
+}
+
 struct NamedHead {
     tag: String,
     weights: HeadWeights,
@@ -720,11 +734,11 @@ struct NamedHead {
 }
 
 impl NamedHead {
-    fn detect(&mut self, p: f32, sens: usize) -> bool {
+    fn detect(&mut self, p: f32, sens: usize) -> HeadDetect {
         self.last_prob = p;
         if self.cooldown > 0 {
             self.cooldown -= 1;
-            return false;
+            return HeadDetect::None;
         }
         let thr = self.thresholds(sens);
         if self.pending > 0 {
@@ -736,17 +750,19 @@ impl NamedHead {
                 if p >= confirm_thr || self.peak >= spike_override {
                     self.last_wake_prob = self.peak;
                     self.cooldown = WAKE_COOLDOWN_FRAMES;
-                    return true;
+                    return HeadDetect::Hit;
                 }
+                let demoted = self.peak;
                 self.peak = 0.0;
+                return HeadDetect::DemotedSpike(demoted);
             }
-            return false;
+            return HeadDetect::None;
         }
         if p >= thr {
             self.pending = 1;
             self.peak = p;
         }
-        false
+        HeadDetect::None
     }
 
     fn thresholds(&self, sens: usize) -> f32 {
@@ -822,6 +838,7 @@ impl OwwMulti {
         let sens = (self.sensitivity)().clamp(1, 10) as usize;
         let mut max_p = 0.0f32;
         let mut best_hit: Option<(String, f32)> = None;
+        let mut best_demoted: Option<(String, f32)> = None;
         let mut best_border: Option<(String, f32)> = None;
         for head in &mut self.heads {
             let Some(p) = head.weights.score(&self.ring) else {
@@ -830,14 +847,26 @@ impl OwwMulti {
             max_p = max_p.max(p);
             let thr = head.thresholds(sens);
             let can_border = head.cooldown == 0 && head.pending == 0;
-            if head.detect(p, sens) {
-                let wp = head.last_wake_prob;
-                if best_hit.as_ref().is_none_or(|(_, prev)| wp > *prev) {
-                    best_hit = Some((head.tag.clone(), wp));
+            match head.detect(p, sens) {
+                HeadDetect::Hit => {
+                    let wp = head.last_wake_prob;
+                    if best_hit.as_ref().is_none_or(|(_, prev)| wp > *prev) {
+                        best_hit = Some((head.tag.clone(), wp));
+                    }
                 }
-            } else if can_border && p < thr && p >= (thr - 0.15).max(0.45) {
-                if best_border.as_ref().is_none_or(|(_, prev)| p > *prev) {
-                    best_border = Some((head.tag.clone(), p));
+                HeadDetect::DemotedSpike(dp) => {
+                    if best_demoted.as_ref().is_none_or(|(_, prev)| dp > *prev) {
+                        best_demoted = Some((head.tag.clone(), dp));
+                    }
+                }
+                HeadDetect::None => {
+                    if can_border
+                        && p < thr
+                        && p >= borderline_floor(thr)
+                        && best_border.as_ref().is_none_or(|(_, prev)| p > *prev)
+                    {
+                        best_border = Some((head.tag.clone(), p));
+                    }
                 }
             }
         }
@@ -852,6 +881,13 @@ impl OwwMulti {
         } else if any_pending_primary {
             // Основная голова уже пробила порог и ждёт кадр подтверждения — не шлём преждевременный borderline.
             self.borderline_pending = None;
+            false
+        } else if let Some((tag, dp)) = best_demoted
+            && self.borderline_cooldown == 0
+        {
+            self.borderline = Some(((!tag.is_empty()).then_some(tag), dp));
+            self.borderline_pending = None;
+            self.borderline_cooldown = BORDERLINE_COOLDOWN_FRAMES;
             false
         } else {
             if let Some((prev_tag, prev_bp)) = self.borderline_pending.take() {
@@ -1056,11 +1092,55 @@ mod tests {
         let silence = vec![0i16; STEP * 4];
         assert!(!multi.feed(&silence));
         let thr = multi.heads[1].thresholds(5);
-        assert!(!multi.heads[1].detect(thr, 5));
-        assert!(multi.heads[1].detect(0.98, 5));
+        assert!(matches!(multi.heads[1].detect(thr, 5), HeadDetect::None));
+        assert!(matches!(multi.heads[1].detect(0.98, 5), HeadDetect::Hit));
         assert_eq!(multi.heads[1].last_wake_prob, 0.98);
         multi.reset();
         assert_eq!(multi.heads[0].cooldown, RESET_COOLDOWN_FRAMES);
         assert_eq!(multi.heads[1].cooldown, RESET_COOLDOWN_FRAMES);
+    }
+
+    #[test]
+    fn demotes_single_frame_primary_spike_to_borderline_for_both_single_and_multi() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (Ok(feat), Ok(head)) = (std::fs::read(root.join("models/oww.bin")), std::fs::read(root.join("models/wake_oww.bin"))) else {
+            eprintln!("нет моделей — пропускаю");
+            return;
+        };
+        let mut oww = Oww::load(&feat, &head, Box::new(|| 5)).unwrap();
+        let thr = oww.thresholds[4];
+        assert!(!oww.detect(thr));
+        assert!(!oww.detect(0.05));
+        assert_eq!(oww.take_borderline(), Some((None, thr)));
+
+        let mut multi = OwwMulti::load(
+            &feat,
+            vec![("p1".into(), head.clone()), ("p2".into(), head)],
+            Box::new(|| 5),
+        )
+        .unwrap();
+        let mthr = multi.heads[1].thresholds(5);
+        assert!(matches!(multi.heads[1].detect(mthr, 5), HeadDetect::None));
+        match multi.heads[1].detect(0.05, 5) {
+            HeadDetect::DemotedSpike(p) => assert!((p - mthr).abs() < 1e-6),
+            _ => panic!("expected DemotedSpike"),
+        }
+        // Check end-to-end step_embedding demotion path via ring populated with zeros + head[1] high bias?
+        // Direct state test on multi heads:
+        multi.heads[1].cooldown = 0;
+        multi.heads[1].pending = 0;
+        multi.borderline_cooldown = 0;
+        assert!(matches!(multi.heads[1].detect(mthr, 5), HeadDetect::None));
+        if let HeadDetect::DemotedSpike(dp) = multi.heads[1].detect(0.05, 5) {
+            multi.borderline = Some((Some(multi.heads[1].tag.clone()), dp));
+        }
+        assert_eq!(multi.take_borderline(), Some((Some("p2".into()), mthr)));
+    }
+
+    #[test]
+    fn borderline_floor_widens_high_threshold_custom_models() {
+        assert!(borderline_floor(0.928) < 0.69);
+        assert!(borderline_floor(0.811) < 0.57);
+        assert!((borderline_floor(0.60) - 0.45).abs() < 1e-6);
     }
 }

@@ -534,6 +534,10 @@ fn is_similar_phoneme(a: char, b: char) -> bool {
     )
 }
 
+fn is_ru_stop_consonant(c: char) -> bool {
+    matches!(c, 'б' | 'п' | 'д' | 'т' | 'г' | 'к' | 'х')
+}
+
 /// Взвешенное фонетическое расстояние (×10) для верификации слова активации по выводу GigaAM-v3.
 fn acoustic_distance(a: &str, b: &str) -> usize {
     let ra: Vec<char> = a.chars().collect();
@@ -639,14 +643,38 @@ fn matches_single_wake_target(norm_transcript: &str, tokens: &[&str], target: &s
             }
             let short_call = tokens.len() <= 4 && idx < 2;
             if short_call {
-                // «Брюк» / «Крюк» (одна согласная перед «рюк») или «Люк» (замена р↔л, ad <= 4)
+                // «Брюк» / «Крюк» / «Дрюк» (одна согласная перед «рюк»)
                 if wlen == tlen + 1 && w.ends_with(t) {
                     return true;
                 }
-                if wlen == tlen && acoustic_distance(w, t) <= 4 {
-                    let wt: Vec<char> = w.chars().skip(1).collect();
-                    let tt: Vec<char> = t.chars().skip(1).collect();
-                    if wt == tt {
+                // 3-буквенные фонетические сдвиги после акустического срабатывания OWW:
+                // «Люк», «Дюк» (совпадает финал «юк» и оба начинаются на согласный), либо «Рук» (ad <= 4)
+                if wlen == tlen {
+                    let wc: Vec<char> = w.chars().collect();
+                    let tc: Vec<char> = t.chars().collect();
+                    if acoustic_distance(w, t) <= 4 {
+                        return true;
+                    }
+                    if wc[1..] == tc[1..] && !is_ru_vowel(wc[0]) && !is_ru_vowel(tc[0]) {
+                        return true;
+                    }
+                    // Голый 1–2-словный зов: «Люб.» ← «Рюк.» (похожий старт + похожая гласная + смычный финал)
+                    if tokens.len() <= 2
+                        && idx == 0
+                        && wc.len() == 3
+                        && tc.len() == 3
+                        && is_similar_phoneme(wc[0], tc[0])
+                        && is_similar_phoneme(wc[1], tc[1])
+                        && is_ru_stop_consonant(wc[2])
+                        && is_ru_stop_consonant(tc[2])
+                    {
+                        return true;
+                    }
+                }
+                // Слитный зов «Рюк, а ты?» → «Рука ты?» (основа + «а» в начале короткой фразы)
+                if tokens.len() <= 3 && idx == 0 && wlen == tlen + 1 && w.ends_with('а') {
+                    let stem: String = w.chars().take(tlen).collect();
+                    if wake_starts_compat(&stem, t) && acoustic_distance(&stem, t) <= 4 {
                         return true;
                     }
                 }
@@ -749,10 +777,29 @@ mod tests {
             "Брюк. Брюк.",
             "Эй, люк",
             "Брюк, включи музыку",
+            "Дюк.",
+            "Люб.",
+            "Рук.",
+            "Рука ты?",
+            "Дрюк, включи.",
         ] {
             assert!(
                 matches_wake_verification(ok, "Рюк", "Рюк"),
                 "expected positive match for Рюк: {ok:?}"
+            );
+        }
+        for ok in [
+            "Какаши.",
+            "Какаша?",
+            "Какаше.",
+            "Какаси",
+            "Кокаши",
+            "Хакаши",
+            "Как аши",
+        ] {
+            assert!(
+                matches_wake_verification(ok, "Какаши", "Какаши"),
+                "expected positive match for Какаши: {ok:?}"
             );
         }
         for ok in ["Джарвис", "Жарвис", "Чарвис", "Джарис", "Jarvis"] {
@@ -790,6 +837,12 @@ mod tests {
             "Ананас",
             "Я открыл люк в машине на улице",
             "Он купил себе новые брюки вчера вечером",
+            "Люблю тебя",
+            "Моя рука болит сегодня",
+            "Каша",
+            "Хорошо",
+            "Покажи",
+            "Конечно",
         ] {
             assert!(
                 !matches_wake_verification(bad, "Аянами", "Аянами"),
@@ -798,6 +851,10 @@ mod tests {
             assert!(
                 !matches_wake_verification(bad, "Рюк", "Рюк"),
                 "unexpected false match for Рюк: {bad:?}"
+            );
+            assert!(
+                !matches_wake_verification(bad, "Какаши", "Какаши"),
+                "unexpected false match for Какаши: {bad:?}"
             );
             assert!(
                 !matches_wake_verification(bad, "Джарвис", "Джарвис"),
