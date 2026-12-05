@@ -391,8 +391,12 @@
   }
 
   async function pauseBook() {
-    readerState = await api("POST", "/api/books/stop", {}, { signal });
-    toast("Книга на паузе");
+    try {
+      readerState = await api("POST", "/api/books/stop", {}, { signal });
+      if (!signal.aborted) toast("Книга на паузе");
+    } catch (error) {
+      if (!signal.aborted) toast(error.message, true);
+    }
   }
 
   async function navBook(delta) {

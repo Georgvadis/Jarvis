@@ -84,7 +84,7 @@ impl Engine {
                 return Ok(question.into());
             }
             if !is_bedtime && active_mode == SpecialMode::Normal {
-                if let Some(answer) = self.tools.fast_local(command) {
+                if let Some(answer) = self.tools.fast_local(command).await {
                     return Ok(answer);
                 }
                 if let Some(answer) = self.host.command(command).await {

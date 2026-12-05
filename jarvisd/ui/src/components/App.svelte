@@ -195,6 +195,9 @@
         lastSseEventAt = Date.now();
         void musicData();
       });
+      es.addEventListener("ping", () => {
+        if (eventSource === es) lastSseEventAt = Date.now();
+      });
       es.onerror = () => {
         if (eventSource !== es) return;
         closeEventStream();
@@ -238,11 +241,11 @@
     if (sseHealthy) {
       const age = Date.now() - lastSseEventAt;
       const talking = Boolean(S?.speaker?.talking);
-      if (age > 15000) {
+      if (age > 25000) {
         closeEventStream();
         sseRetryTimer = setTimeout(() => openEventStream(), 1000);
       }
-      else if (!((talking && age > 1500) || age > 10000)) {
+      else if (!((talking && age > 1500) || age > 15000)) {
         // SSE свежий: фоново синхронизируем только прогресс плеера (редко)
         if (!talking) void musicData();
         schedulePoll(talking ? 1500 : 8000);

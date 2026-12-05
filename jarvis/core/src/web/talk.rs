@@ -228,6 +228,7 @@ pub async fn events(State(app): State<App>) -> impl axum::response::IntoResponse
         let mut last_music_sig = String::new();
         let mut last_sys_push = Instant::now() - Duration::from_secs(60);
         let mut last_vol_read = Instant::now() - Duration::from_secs(60);
+        let mut last_event_sent = Instant::now();
         let mut last_vol_gen: u64 = u64::MAX;
         let mut cached_vol: i64 = -1;
 
@@ -281,6 +282,7 @@ pub async fn events(State(app): State<App>) -> impl axum::response::IntoResponse
                 if tx.send(Event::default().event("journal").data(payload.to_string())).await.is_err() {
                     break;
                 }
+                last_event_sent = Instant::now();
             }
 
             let act_val = activity_payload(&app).await;
@@ -301,6 +303,7 @@ pub async fn events(State(app): State<App>) -> impl axum::response::IntoResponse
                 if tx.send(Event::default().event("activity").data(act_val.to_string())).await.is_err() {
                     break;
                 }
+                last_event_sent = Instant::now();
             }
 
             let ms = app.engine.music.state();
@@ -318,6 +321,14 @@ pub async fn events(State(app): State<App>) -> impl axum::response::IntoResponse
                 if tx.send(Event::default().event("music").data(m_payload.to_string())).await.is_err() {
                     break;
                 }
+                last_event_sent = Instant::now();
+            }
+
+            if last_event_sent.elapsed() >= Duration::from_secs(10) {
+                if tx.send(Event::default().event("ping").data("1")).await.is_err() {
+                    break;
+                }
+                last_event_sent = Instant::now();
             }
 
             let step = if talking { Duration::from_millis(180) } else { Duration::from_millis(600) };
@@ -2049,8 +2060,16 @@ pub async fn notes_save(State(app): State<App>, axum::Json(value): axum::Json<se
     if content.is_empty() || content.chars().count() > 20000 || content.len() > 64000 {
         return super::bad("Текст заметки должен быть от 1 до 20000 символов");
     }
-    let title = value["title"].as_str().unwrap_or("").trim();
-    let folder = value["folder"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("Голосовые заметки");
+    let raw_title = value["title"].as_str().unwrap_or("").trim();
+    let title = crate::tools::sanitize_note_segment(raw_title).replace('/', " ");
+    let raw_folder = value["folder"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("Голосовые заметки");
+    let clean_folder = raw_folder
+        .split('/')
+        .map(crate::tools::sanitize_note_segment)
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("/");
+    let folder = if clean_folder.is_empty() { "Голосовые заметки".to_string() } else { clean_folder };
     let tags: Vec<String> = value["tags"]
         .as_array()
         .map(|arr| arr.iter().filter_map(|v| v.as_str()).map(str::to_string).collect())

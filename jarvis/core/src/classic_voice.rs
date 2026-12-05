@@ -220,7 +220,11 @@ impl Classic {
                 let model=if context.profile.stt_model.is_empty(){if stt=="openai"{"gpt-4o-mini-transcribe"}else{"scribe_v2"}}else{&context.profile.stt_model};
                 match context.host.provider(stt)?.request(stt,json!({"op":"stt","key":key,"model":model,"language":context.settings.language,"audio":wav_b64}),Duration::from_secs(45)).await {
                     Ok(v) => v,
-                    Err(e) => { self.record_failure(context, stt, crate::voice_error::Stage::Connect, &e); return Err(e); }
+                    Err(e) => {
+                        *context.active_turn_pcm.lock().unwrap() = None;
+                        self.record_failure(context, stt, crate::voice_error::Stage::Connect, &e);
+                        return Err(e);
+                    }
                 }
             },
             "local-rvc-voice" => {
@@ -258,7 +262,11 @@ impl Classic {
                             let wav_b64 = B64.encode(&wav_bytes);
                             match context.host.plugin_stt("local-rvc-voice", json!({"audio_b64":wav_b64,"format":"wav","rate":16000,"model":stt_mdl,"language":stt_lang})).await {
                                 Ok(v) => v,
-                                Err(e) => { self.record_failure(context, "local-rvc-voice", crate::voice_error::Stage::Connect, &e); return Err(e); }
+                                Err(e) => {
+                                    *context.active_turn_pcm.lock().unwrap() = None;
+                                    self.record_failure(context, "local-rvc-voice", crate::voice_error::Stage::Connect, &e);
+                                    return Err(e);
+                                }
                             }
                         }
                     }
@@ -269,11 +277,16 @@ impl Classic {
                 let wav_b64=B64.encode(&wav_bytes);
                 match context.host.plugin_stt(id,json!({"audio_b64":wav_b64,"format":"wav","rate":16000,"model":context.profile.stt_model,"language":context.settings.language})).await {
                     Ok(v) => v,
-                    Err(e) => { self.record_failure(context, id, crate::voice_error::Stage::Connect, &e); return Err(e); }
+                    Err(e) => {
+                        *context.active_turn_pcm.lock().unwrap() = None;
+                        self.record_failure(context, id, crate::voice_error::Stage::Connect, &e);
+                        return Err(e);
+                    }
                 }
             },
         };
         if self.generation.load(Ordering::SeqCst) != generation {
+            *context.active_turn_pcm.lock().unwrap() = None;
             return Ok(());
         }
         *context.active_turn_pcm.lock().unwrap() = None;
@@ -472,7 +485,7 @@ impl Classic {
             return Ok(());
         }
         if !is_bedtime && active_mode == SpecialMode::Normal {
-            if let Some(answer) = context.tools.fast_local(command) {
+            if let Some(answer) = context.tools.fast_local(command).await {
                 context.pending_user_text.lock().unwrap().clear();
                 self.dialog.set_trace_meta(&context.profile.name, "fast_local");
                 self.dialog.on_bot(&answer);
@@ -661,26 +674,28 @@ impl Classic {
                 &whisper_hint,
             );
             let speech_started = Arc::new(AtomicBool::new(false));
-            let filler_handle = if prefetched_auth.is_none() {
+            let filler_handle = {
                 let me_f = self.clone();
                 let ctx_f = context.clone();
                 let started = speech_started.clone();
                 let cmd_f = command.to_string();
                 Some(tokio::spawn(async move {
                     tokio::time::sleep(Duration::from_millis(1200)).await;
-                    if me_f.generation.load(Ordering::SeqCst) != generation || started.swap(true, Ordering::SeqCst) {
+                    if me_f.generation.load(Ordering::SeqCst) != generation
+                        || ctx_f.has_spoken_turn.load(Ordering::SeqCst)
+                        || started.swap(true, Ordering::SeqCst)
+                    {
                         return;
                     }
                     let filler = crate::humanize::wait_filler(&cmd_f, &ctx_f.profile.name, &ctx_f.instructions, is_night);
                     me_f.dialog.set_filler(filler);
                     if let Ok(pcm) = me_f.synthesize_one(&ctx_f, filler, None).await
                         && me_f.generation.load(Ordering::SeqCst) == generation
+                        && !ctx_f.has_spoken_turn.load(Ordering::SeqCst)
                     {
-                        let _ = me_f.send_pcm_samples(&pcm, generation).await;
+                        let _ = me_f.send_pcm_samples_ctx(Some(&ctx_f), &pcm, generation).await;
                     }
                 }))
-            } else {
-                None
             };
             let t_llm0 = std::time::Instant::now();
             // Идём сразу в основной потоковый LLM без блокирующего ожидания локального Ollama;

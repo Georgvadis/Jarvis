@@ -158,7 +158,7 @@ pub async fn notify_telegram_checked(plugins: &Host, proxy: &Proxy, text: &str) 
         .timeout(Duration::from_secs(20))
         .send()
         .await
-        .map_err(|e| format!("Telegram недоступен: {e}"))?;
+        .map_err(|e| format!("Telegram недоступен: {}", crate::net::short(&e)))?;
     let status = resp.status();
     let body: Value = resp.json().await.unwrap_or_default();
     if !status.is_success() || body["ok"].as_bool() == Some(false) {
@@ -215,7 +215,7 @@ pub async fn send_audio_telegram(
         .timeout(Duration::from_secs(60))
         .send()
         .await
-        .map_err(|e| format!("Ошибка отправки в Telegram: {e}"))?;
+        .map_err(|e| format!("Ошибка отправки в Telegram: {}", crate::net::short(&e)))?;
     if !resp.status().is_success() {
         return Err(format!("Telegram вернул HTTP {}", resp.status()));
     }
@@ -410,10 +410,10 @@ async fn handle_voice(
     let meta: Value = match tg_client.get(&meta_url).send().await {
         Ok(r) if r.status().is_success() => match r.json().await {
             Ok(v) => v,
-            Err(e) => return format!("Ошибка чтения getFile: {e}"),
+            Err(e) => return format!("Ошибка чтения getFile: {}", crate::net::short(&e)),
         },
         Ok(r) => return format!("Telegram getFile HTTP {}", r.status()),
-        Err(e) => return format!("Не удалось получить файл из Telegram: {e}"),
+        Err(e) => return format!("Не удалось получить файл из Telegram: {}", crate::net::short(&e)),
     };
     let Some(file_path) = meta["result"]["file_path"].as_str() else {
         return "Telegram не вернул путь к голосовому файлу.".into();
@@ -423,10 +423,10 @@ async fn handle_voice(
         Ok(r) if r.status().is_success() => match r.bytes().await {
             Ok(b) if !b.is_empty() && b.len() <= 8 * 1024 * 1024 => b.to_vec(),
             Ok(_) => return "Пустой или слишком большой аудиофайл.".into(),
-            Err(e) => return format!("Ошибка скачивания аудио: {e}"),
+            Err(e) => return format!("Ошибка скачивания аудио: {}", crate::net::short(&e)),
         },
         Ok(r) => return format!("Ошибка скачивания аудио HTTP {}", r.status()),
-        Err(e) => return format!("Ошибка скачивания аудио: {e}"),
+        Err(e) => return format!("Ошибка скачивания аудио: {}", crate::net::short(&e)),
     };
 
     let srv = voice_server(plugins);

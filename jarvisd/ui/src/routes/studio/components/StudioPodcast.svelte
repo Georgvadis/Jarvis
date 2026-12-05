@@ -180,7 +180,8 @@
           ...(p1 ? { p1_id: p1 } : {}),
           ...(p2 && p2 !== p1 ? { p2_id: p2 } : {}),
         }).toString();
-        await upload("POST", "/api/notebook/upload?" + qs, nbFile);
+        await upload("POST", "/api/notebook/upload?" + qs, nbFile, { signal });
+        if (signal.aborted) return;
         nbFile = null;
       } else {
         const url = nbUrl.trim();
@@ -195,14 +196,15 @@
           ...(p1 ? { p1_id: p1 } : {}),
           ...(p2 && p2 !== p1 ? { p2_id: p2 } : {}),
           turns: nbTurns,
-        });
+        }, { signal });
       }
+      if (signal.aborted) return;
       nbUrl = "";
       nbText = "";
       await refreshActivity();
-      toast("Подкаст запущен");
+      if (!signal.aborted) toast("Подкаст запущен");
     } catch (error) {
-      toast(error.message, true);
+      if (!signal.aborted) toast(error.message, true);
     } finally {
       busy = false;
     }
@@ -219,12 +221,13 @@
         rounds: debateRounds,
         ...(p1 ? { p1_id: p1 } : {}),
         ...(p2 && p2 !== p1 ? { p2_id: p2 } : {}),
-      });
+      }, { signal });
+      if (signal.aborted) return;
       debateTopic = "";
       await refreshActivity();
-      toast("Мини-спор запущен");
+      if (!signal.aborted) toast("Мини-спор запущен");
     } catch (error) {
-      toast(error.message, true);
+      if (!signal.aborted) toast(error.message, true);
     } finally {
       busy = false;
     }
@@ -235,12 +238,13 @@
     if (busy) return;
     busy = true;
     try {
-      await api("POST", "/api/modes", { mode: "bedtime", topic: bedtimeTopic.trim() || "уютный маяк у ночного океана" });
+      await api("POST", "/api/modes", { mode: "bedtime", topic: bedtimeTopic.trim() || "уютный маяк у ночного океана" }, { signal });
+      if (signal.aborted) return;
       bedtimeTopic = "";
       await refreshActivity();
-      toast("История на ночь запущена");
+      if (!signal.aborted) toast("История на ночь запущена");
     } catch (error) {
-      toast(error.message, true);
+      if (!signal.aborted) toast(error.message, true);
     } finally {
       busy = false;
     }
@@ -251,11 +255,12 @@
     busy = true;
     const next = activeMode === "translator" && activeLang === transLang ? "off" : "translator";
     try {
-      await api("POST", "/api/modes", { mode: next, lang: transLang });
+      await api("POST", "/api/modes", { mode: next, lang: transLang }, { signal });
+      if (signal.aborted) return;
       await refreshActivity();
-      toast(next === "off" ? "Переводчик выключен" : "Переводчик включён");
+      if (!signal.aborted) toast(next === "off" ? "Переводчик выключен" : "Переводчик включён");
     } catch (error) {
-      toast(error.message, true);
+      if (!signal.aborted) toast(error.message, true);
     } finally {
       busy = false;
     }

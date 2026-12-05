@@ -82,6 +82,7 @@ pub struct Tools {
     /// Определение присутствия по Wi-Fi.
     pub presence: Option<Arc<crate::presence::Presence>>,
     session_ctx: Arc<std::sync::Mutex<Option<VoiceSessionContext>>>,
+    home_cache: std::sync::Mutex<std::collections::HashMap<&'static str, (std::time::Instant, bool)>>,
 }
 
 const DAYS: [&str; 7] = ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"];
@@ -102,6 +103,11 @@ fn as_str(v: &Value) -> String {
         Value::String(s) => s.clone(),
         _ => String::new(),
     }
+}
+
+fn spoken_err(tag: &str, err: impl std::fmt::Display, spoken: &str) -> String {
+    log::warn!("{tag}: {err}");
+    spoken.to_string()
 }
 
 fn extract_temp_celsius(s: &str) -> Option<i32> {
@@ -353,6 +359,7 @@ impl Tools {
             courses: None,
             presence: None,
             session_ctx: Arc::default(),
+            home_cache: std::sync::Mutex::default(),
         }
     }
 
@@ -503,9 +510,22 @@ impl Tools {
     }
     /// Каталог из контекста определяет доступность инструментов уже в первой реплике.
     pub async fn prepare(&self)->(String,Vec<Value>) {
-        let context=self.context().await;
-        let definitions=self.definitions().await;
-        (context,definitions)
+        tokio::join!(self.context(), self.definitions())
+    }
+
+    async fn cached_home_flag<F, Fut>(&self, key: &'static str, ttl: Duration, probe: F) -> bool
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = bool>,
+    {
+        if let Some((at, val)) = self.home_cache.lock().unwrap().get(key).copied()
+            && at.elapsed() < ttl
+        {
+            return val;
+        }
+        let val = probe().await;
+        self.home_cache.lock().unwrap().insert(key, (std::time::Instant::now(), val));
+        val
     }
 
     /// Запрос к плагину, который даёт возможность cap.
@@ -552,7 +572,14 @@ impl Tools {
     }
 
     async fn has_catalog(&self) -> bool {
-        self.yandex("has-catalog", Value::Null, Duration::from_secs(1)).await.ok().and_then(|v| v.as_bool()).unwrap_or(false)
+        self.cached_home_flag("yandex_catalog", Duration::from_secs(30), || async {
+            self.yandex("has-catalog", Value::Null, Duration::from_secs(1))
+                .await
+                .ok()
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+        })
+        .await
     }
 
     pub async fn prewarm(&self) {
@@ -562,7 +589,7 @@ impl Tools {
     }
 
     /// Мгновенные встроенные команды YaJarvis (Фокус, Фон/Радио, Читалка, Игры, AI-DJ, Спор, Сценарии) без обращения к Алисе и облаку.
-    pub fn fast_local(&self, text: &str) -> Option<String> {
+    pub async fn fast_local(&self, text: &str) -> Option<String> {
         if let Some(scenario_id) = parse_scenario_command(text)
             && let Some(eng) = self.engine()
             && let Ok(ans) = run_scenario(eng, scenario_id)
@@ -590,7 +617,7 @@ impl Tools {
         if let Some(ans) = self.fast_time_date_command(text) {
             return Some(ans);
         }
-        if let Some(ans) = self.fast_volume_command(text) {
+        if let Some(ans) = self.fast_volume_command(text).await {
             return Some(ans);
         }
         if let Some(ans) = self.fast_sleep_sound_command(text) {
@@ -678,9 +705,13 @@ impl Tools {
         format_time_date_reply(text, &now)
     }
 
-    fn fast_volume_command(&self, text: &str) -> Option<String> {
+    async fn fast_volume_command(&self, text: &str) -> Option<String> {
         let intent = parse_volume_intent(text)?;
-        let cur = crate::speakervol::speaker_volume().unwrap_or(5);
+        let cur = tokio::task::spawn_blocking(crate::speakervol::speaker_volume)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or(5);
         let raw_target = match intent {
             VolumeIntent::Up(step) => (cur + step).min(10),
             VolumeIntent::Down(step) => (cur - step).max(1),
@@ -703,13 +734,16 @@ impl Tools {
         if let Some(eng) = self.engine() {
             crate::engine::flash_volume_clock(&eng, target);
         }
-        match crate::speakervol::set_alice_volume(target) {
+        match tokio::task::spawn_blocking(move || crate::speakervol::set_alice_volume(target))
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()))
+        {
             Ok(()) => Some(if muted_media {
                 "Выключил звук медиа и убавил громкость до минимума, чтобы меня было слышно.".into()
             } else {
                 format!("Поставил громкость {target} из 10.")
             }),
-            Err(e) => Some(format!("Не удалось изменить громкость: {e}")),
+            Err(e) => Some(spoken_err("громкость", e, "Не удалось изменить громкость колонки.")),
         }
     }
 
@@ -731,7 +765,7 @@ impl Tools {
 
     /// Быстрая команда Яндекс Умного дома без модели.
     pub async fn fast(&self, text: &str) -> Option<String> {
-        if let Some(ans) = self.fast_local(text) {
+        if let Some(ans) = self.fast_local(text).await {
             return Some(ans);
         }
         if is_book_recap_command(text)
@@ -889,8 +923,17 @@ impl Tools {
     }
 
     pub async fn ha_alive(&self) -> bool {
-        self.ready("homeassistant")
-            && self.vendor("homeassistant", "alive", Value::Null, Duration::from_secs(2)).await.ok().and_then(|v| v.as_bool()).unwrap_or(false)
+        if !self.ready("homeassistant") {
+            return false;
+        }
+        self.cached_home_flag("ha_alive", Duration::from_secs(30), || async {
+            self.vendor("homeassistant", "alive", Value::Null, Duration::from_secs(2))
+                .await
+                .ok()
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+        })
+        .await
     }
 
     /// Пылесос в Home Assistant — быстрым путём, без модели.
@@ -1100,10 +1143,9 @@ impl Tools {
             b += &format!(" Доступно на колонке: {}.", avail_parts.join("; "));
         }
         // Independent providers must not add their cold-start delays together.
-        // Definitions are still prepared after context, so their first catalog is ready.
-        let ha=async{if self.use_ch("homeassistant") && self.ha_alive().await{as_str(&self.vendor("homeassistant","context",Value::Null,Duration::from_secs(4)).await.unwrap_or_default())}else{String::new()}};
-        let vendor=|ch|async move{if self.use_ch(ch) && self.ready(ch){as_str(&self.vendor(ch,"context",Value::Null,Duration::from_secs(5)).await.unwrap_or_default())}else{String::new()}};
-        let yandex=async{if self.use_ch("yandex"){self.yandex("context",Value::Null,Duration::from_secs(5)).await.map(|v|as_str(&v)).unwrap_or_default()}else{String::new()}};
+        let ha=async{if self.use_ch("homeassistant") && self.ha_alive().await{as_str(&self.vendor("homeassistant","context",Value::Null,Duration::from_millis(1200)).await.unwrap_or_default())}else{String::new()}};
+        let vendor=|ch|async move{if self.use_ch(ch) && self.ready(ch){as_str(&self.vendor(ch,"context",Value::Null,Duration::from_millis(1200)).await.unwrap_or_default())}else{String::new()}};
+        let yandex=async{if self.use_ch("yandex"){self.yandex("context",Value::Null,Duration::from_millis(1200)).await.map(|v|as_str(&v)).unwrap_or_default()}else{String::new()}};
         let (ha,xiaomi,smartlife,yandex)=tokio::join!(ha,vendor("xiaomi"),vendor("smartlife"),yandex);
         b+=&ha;b+=&xiaomi;b+=&smartlife;
         if !self.use_ch("yandex") {
@@ -1119,8 +1161,19 @@ impl Tools {
 
     pub async fn definitions(&self) -> Vec<Value> {
         let mut defs = vec![];
-        let available=|ch|async move {self.ready(ch) && self.use_ch(ch) && self.vendor(ch,"devices",Value::Null,Duration::from_secs(5)).await.ok().and_then(|v|v.as_array().map(Vec::len)).unwrap_or(0)>0};
-        let (ha,xiaomi,smartlife)=tokio::join!(async{self.use_ch("homeassistant") && self.ha_alive().await},available("xiaomi"),available("smartlife"));
+        let available=|ch, key: &'static str|async move {
+            if !self.ready(ch) || !self.use_ch(ch) {
+                return false;
+            }
+            self.cached_home_flag(key, Duration::from_secs(30), || async {
+                self.vendor(ch,"devices",Value::Null,Duration::from_millis(1500)).await.ok().and_then(|v|v.as_array().map(Vec::len)).unwrap_or(0)>0
+            }).await
+        };
+        let (ha,xiaomi,smartlife)=tokio::join!(
+            async{self.use_ch("homeassistant") && self.ha_alive().await},
+            available("xiaomi", "xiaomi_devs"),
+            available("smartlife", "smartlife_devs")
+        );
         if ha {
             defs.push(def("home_assistant"));
         }
@@ -2143,8 +2196,8 @@ impl Tools {
                         .await
                     {
                         Ok(r) if r.status().is_success() => r.json::<Value>().await.unwrap_or_default(),
-                        Ok(r) => return format!("Не удалось получить список книг (HTTP {}).", r.status()),
-                        Err(e) => return format!("Сервер книг недоступен: {e}"),
+                        Ok(r) => return spoken_err("книги", format!("HTTP {}", r.status()), "Не удалось получить список книг."),
+                        Err(e) => return spoken_err("книги", e, "Сервер аудиокниг сейчас недоступен."),
                     };
                     let books = resp["books"].as_array().map(Vec::as_slice).unwrap_or(&[]);
                     if books.is_empty() {
@@ -2181,8 +2234,8 @@ impl Tools {
                             .await
                         {
                             Ok(r) if r.status().is_success() => r.json::<Value>().await.unwrap_or_default(),
-                            Ok(r) => return format!("Не удалось открыть библиотеку книг (HTTP {}).", r.status()),
-                            Err(e) => return format!("Сервер книг недоступен: {e}"),
+                            Ok(r) => return spoken_err("книги", format!("HTTP {}", r.status()), "Не удалось открыть библиотеку книг."),
+                            Err(e) => return spoken_err("книги", e, "Сервер аудиокниг сейчас недоступен."),
                         };
                         let books = resp["books"].as_array().map(Vec::as_slice).unwrap_or(&[]);
                         if books.is_empty() {
@@ -2704,8 +2757,8 @@ impl Tools {
                 .await
             {
                 Ok(r) if r.status().is_success() => r.json::<Value>().await.unwrap_or_default(),
-                Ok(r) => return format!("Не удалось загрузить архив подкастов (HTTP {}).", r.status()),
-                Err(e) => return format!("Сервер подкастов недоступен: {e}"),
+                Ok(r) => return spoken_err("подкасты", format!("HTTP {}", r.status()), "Не удалось загрузить архив подкастов."),
+                Err(e) => return spoken_err("подкасты", e, "Сервер подкастов сейчас недоступен."),
             };
             let episodes = list_v["episodes"].as_array().map(Vec::as_slice).unwrap_or(&[]);
             return match act.as_str() {
@@ -2747,8 +2800,8 @@ impl Tools {
                         .await
                     {
                         Ok(r) if r.status().is_success() => r.json::<Value>().await.unwrap_or_default(),
-                        Ok(r) => return format!("Выпуск не найден (HTTP {}).", r.status()),
-                        Err(e) => return format!("Сервер подкастов недоступен: {e}"),
+                        Ok(r) => return spoken_err("подкасты", format!("HTTP {}", r.status()), "Не удалось загрузить этот выпуск подкаста."),
+                        Err(e) => return spoken_err("подкасты", e, "Сервер подкастов сейчас недоступен."),
                     };
                     let title = resp["title"].as_str().unwrap_or("Выпуск").to_string();
                     let turns: Vec<(String, String)> = resp["turns"]
@@ -2946,11 +2999,11 @@ pub async fn capture_and_describe_screen(host: &Host, store: &Store, question: &
         .timeout(Duration::from_secs(10))
         .send()
         .await
-        .map_err(|e| format!("ПК-компаньон не отвечает: {e}"))?;
+        .map_err(|e| spoken_err("пк-экран", e, "Компьютер сейчас не отвечает."))?;
     if !resp.status().is_success() {
-        return Err(format!("ПК-компаньон вернул HTTP {}", resp.status()));
+        return Err(spoken_err("пк-экран", format!("HTTP {}", resp.status()), "Не получилось получить снимок экрана с компьютера."));
     }
-    let jpg = resp.bytes().await.map_err(|e| e.to_string())?;
+    let jpg = resp.bytes().await.map_err(|e| spoken_err("пк-экран", e, "Не удалось загрузить снимок экрана."))?;
     if jpg.len() < 100 {
         return Err("ПК-компаньон прислал пустой скриншот".into());
     }
@@ -3003,7 +3056,7 @@ pub async fn call_pc_action(store: &Store, action: &str, minutes: i64) -> Result
         .timeout(Duration::from_secs(8))
         .send()
         .await
-        .map_err(|e| format!("ПК-компаньон не отвечает: {e}"))?;
+        .map_err(|e| spoken_err("пк", e, "Компьютер сейчас не отвечает."))?;
     let status = resp.status();
     let data: Value = resp.json().await.unwrap_or_default();
     if !status.is_success() {
@@ -3020,7 +3073,7 @@ pub async fn pc_clipboard_read(store: &Store) -> Result<String, String> {
         .timeout(Duration::from_secs(5))
         .send()
         .await
-        .map_err(|e| format!("ПК-компаньон не отвечает: {e}"))?;
+        .map_err(|e| spoken_err("пк-буфер", e, "Компьютер сейчас не отвечает."))?;
     let status = resp.status();
     let data: Value = resp.json().await.unwrap_or_default();
     if !status.is_success() {
@@ -3042,7 +3095,7 @@ pub async fn pc_clipboard_write(store: &Store, text: &str) -> Result<String, Str
         .timeout(Duration::from_secs(5))
         .send()
         .await
-        .map_err(|e| format!("ПК-компаньон не отвечает: {e}"))?;
+        .map_err(|e| spoken_err("пк-буфер", e, "Компьютер сейчас не отвечает."))?;
     let status = resp.status();
     let data: Value = resp.json().await.unwrap_or_default();
     if !status.is_success() {
@@ -3061,7 +3114,7 @@ pub async fn pc_open_url(store: &Store, raw_url: &str) -> Result<String, String>
         .timeout(Duration::from_secs(5))
         .send()
         .await
-        .map_err(|e| format!("ПК-компаньон не отвечает: {e}"))?;
+        .map_err(|e| spoken_err("пк-ссылка", e, "Компьютер сейчас не отвечает."))?;
     let status = resp.status();
     let data: Value = resp.json().await.unwrap_or_default();
     if !status.is_success() {
@@ -3078,7 +3131,7 @@ pub async fn pc_macros_list(store: &Store) -> Result<Value, String> {
         .timeout(Duration::from_secs(4))
         .send()
         .await
-        .map_err(|e| format!("ПК-компаньон не отвечает: {e}"))?;
+        .map_err(|e| spoken_err("пк-макросы", e, "Компьютер сейчас не отвечает."))?;
     let status = resp.status();
     let data: Value = resp.json().await.unwrap_or_default();
     if !status.is_success() {
@@ -3100,7 +3153,7 @@ pub async fn pc_macro_run(store: &Store, id: &str) -> Result<String, String> {
         .timeout(Duration::from_secs(6))
         .send()
         .await
-        .map_err(|e| format!("ПК-компаньон не отвечает: {e}"))?;
+        .map_err(|e| spoken_err("пк-макрос", e, "Компьютер сейчас не отвечает."))?;
     let status = resp.status();
     let data: Value = resp.json().await.unwrap_or_default();
     if !status.is_success() {
@@ -3117,7 +3170,7 @@ pub async fn pc_system_info(store: &Store) -> Result<Value, String> {
         .timeout(Duration::from_secs(4))
         .send()
         .await
-        .map_err(|e| format!("ПК-компаньон не отвечает: {e}"))?;
+        .map_err(|e| spoken_err("пк-статус", e, "Компьютер сейчас не отвечает."))?;
     let status = resp.status();
     let data: Value = resp.json().await.unwrap_or_default();
     if !status.is_success() {
@@ -3126,21 +3179,38 @@ pub async fn pc_system_info(store: &Store) -> Result<Value, String> {
     Ok(data)
 }
 
+pub(crate) fn sanitize_note_segment(raw: &str) -> String {
+    raw.chars()
+        .filter(|&c| !c.is_control() && c != '\\' && c != '\0')
+        .collect::<String>()
+        .replace("..", "")
+        .trim_matches(['/', '.', ' '])
+        .to_string()
+}
+
 pub async fn save_cybernote(host: &Host, title: &str, content: &str, tags: &[String], folder: &str) -> Result<String, String> {
+    let clean_title = sanitize_note_segment(title).replace('/', " ");
+    let clean_folder = folder
+        .split('/')
+        .map(sanitize_note_segment)
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("/");
+    let clean_folder = if clean_folder.is_empty() { "Голосовые заметки".to_string() } else { clean_folder };
     let srv = local_voice_url(host);
     let resp = crate::net::direct()
         .post(format!("{srv}/notes/save"))
-        .json(&json!({"title": title, "content": content, "tags": tags, "folder": folder}))
+        .json(&json!({"title": clean_title, "content": content, "tags": tags, "folder": clean_folder}))
         .timeout(Duration::from_secs(8))
         .send()
         .await
-        .map_err(|e| format!("Сервер заметок недоступен: {e}"))?;
+        .map_err(|e| spoken_err("заметки", e, "Не удалось связаться с базой заметок."))?;
     let status = resp.status();
     let v: Value = resp.json().await.unwrap_or_default();
     if !status.is_success() {
         return Err(v["detail"].as_str().unwrap_or("Ошибка записи заметки").to_string());
     }
-    Ok(v["path"].as_str().unwrap_or(title).to_string())
+    Ok(v["path"].as_str().unwrap_or(&clean_title).to_string())
 }
 
 pub async fn semantic_search_all(
@@ -3175,16 +3245,20 @@ pub async fn semantic_search_all(
 }
 
 pub async fn read_cybernote(host: &Host, path: &str) -> Result<String, String> {
+    let clean_path = path.trim();
+    if !valid_note_path(clean_path) {
+        return Err("Недопустимый путь заметки".into());
+    }
     let srv = local_voice_url(host);
     let resp = crate::net::direct()
         .get(format!("{srv}/notes/read"))
-        .query(&[("path", path)])
+        .query(&[("path", clean_path)])
         .timeout(Duration::from_secs(6))
         .send()
         .await
-        .map_err(|e| format!("Сервер заметок недоступен: {e}"))?;
+        .map_err(|e| spoken_err("заметки", e, "Не удалось связаться с базой заметок."))?;
     let status = resp.status();
-    let v: Value = resp.json().await.map_err(|e| e.to_string())?;
+    let v: Value = resp.json().await.map_err(|e| spoken_err("заметки", e, "Не удалось прочитать ответ базы заметок."))?;
     if !status.is_success() {
         return Err(v["detail"].as_str().unwrap_or("Не удалось прочитать заметку").to_string());
     }
@@ -4329,6 +4403,13 @@ mod tests {
         let blitz = tools.call("manage_courses", r#"{"action":"blitz","course":"jp-1"}"#).await;
         assert!(!blitz.is_empty());
         assert!(matches!(modes.current(), crate::modes::SpecialMode::Tutor { .. }));
+
+        let (ctx, defs) = tools.prepare().await;
+        assert!(!ctx.is_empty() && !defs.is_empty());
+
+        let err = read_cybernote(&tools.host, "../secret.md").await.unwrap_err();
+        assert!(err.contains("Недопустимый путь"));
+        assert_eq!(sanitize_note_segment("../папка\\тест\n"), "папкатест");
 
         let _ = std::fs::remove_dir_all(dir);
     }

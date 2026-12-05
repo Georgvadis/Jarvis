@@ -519,7 +519,7 @@ impl Youtube {
         let base = std::env::var("JARVIS_VOICE_URL")
             .ok()
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "http://192.168.1.3:8768".to_string());
+            .unwrap_or_else(|| "http://127.0.0.1:8768".to_string());
         let url = format!("{}/youtube/resolve?id={}", base.trim_end_matches('/'), track.id);
         let client = reqwest::Client::builder()
             .no_proxy()

@@ -1,4 +1,4 @@
-const CACHE = "jarvis-shell-v39";
+const CACHE = "jarvis-shell-v40";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(self.skipWaiting());
@@ -43,18 +43,33 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (
-    url.pathname.startsWith("/_app/immutable/")
-    || url.pathname.startsWith("/icon-")
-    || url.pathname === "/manifest.webmanifest"
-  ) {
+  if (url.pathname.startsWith("/_app/immutable/")) {
     event.respondWith(
       caches.open(CACHE).then(async (cache) => {
         const hit = await cache.match(request);
         if (hit) return hit;
-        const resp = await fetch(request);
-        if (resp && resp.ok) void cache.put(request, resp.clone());
-        return resp;
+        try {
+          const resp = await fetch(request);
+          if (resp && resp.ok) void cache.put(request, resp.clone());
+          return resp;
+        } catch {
+          return new Response("", { status: 503 });
+        }
+      }),
+    );
+    return;
+  }
+
+  if (url.pathname.startsWith("/icon-") || url.pathname === "/manifest.webmanifest") {
+    event.respondWith(
+      caches.open(CACHE).then(async (cache) => {
+        try {
+          const resp = await fetch(request);
+          if (resp && resp.ok) void cache.put(request, resp.clone());
+          return resp;
+        } catch {
+          return (await cache.match(request)) || new Response("", { status: 503 });
+        }
       }),
     );
     return;

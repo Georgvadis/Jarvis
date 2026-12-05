@@ -78,13 +78,20 @@ impl Process {
         tokio::fs::create_dir_all(&data)
             .await
             .map_err(|e| e.to_string())?;
-        let mut child = Command::new(exe)
-            .current_dir(data)
+        let mut cmd = Command::new(exe);
+        cmd.current_dir(data)
             .env_clear()
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
-            .kill_on_drop(true)
+            .kill_on_drop(true);
+        if let Some(h) = host.upgrade() {
+            let voice_url = crate::tools::local_voice_url(&h);
+            if !voice_url.is_empty() {
+                cmd.env("JARVIS_VOICE_URL", voice_url);
+            }
+        }
+        let mut child = cmd
             .spawn()
             .map_err(|e| format!("Не удалось запустить Rust-плагин: {e}"))?;
         let mut input = child.stdin.take().ok_or("Нет stdin плагина")?;

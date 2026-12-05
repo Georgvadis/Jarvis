@@ -394,7 +394,7 @@
 
   async function copyNotifyCurl() {
     const tok = settings.notify_token || "<ТОКЕН>";
-    const host = typeof location !== "undefined" ? location.origin : "http://192.168.1.20:8080";
+    const host = typeof location !== "undefined" ? location.origin : "http://localhost:8080";
     const cmd = `curl -X POST "${host}/api/notify" -H "Authorization: Bearer ${tok}" -H "Content-Type: application/json" -d '{"text":"Готово!"}'`;
     try {
       await copyText(cmd);
