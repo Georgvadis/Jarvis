@@ -49,6 +49,7 @@ struct St {
     echo: EchoWindow,
     input_at: Option<Instant>,
     playback_started_at: Option<Instant>,
+    last_vol_spot_at: Option<Instant>,
 }
 
 const ECHO_TAIL: Duration = Duration::from_millis(220);
@@ -749,7 +750,7 @@ impl Engine {
                         e.leds.hear(f64::from(frame_peak) / 9000.0);
                     }
                     if let Some(c) = e.cmds.get() {
-                        if busy || live.is_some() || e.music_playing() {
+                        if busy || live.is_some() || e.music_playing() || e.store.mute_alice_mic() {
                             c.feed(&raw);
                         } else {
                             c.idle();
@@ -1226,11 +1227,148 @@ impl Engine {
         self.music.playing()
     }
 
-    /// Встроенный распознаватель услышал команду, пока Джарвис занят.
-    fn on_command(&self, phrase: &str) {
+    fn snapshot_spotcmd_volume_pcm(st: &mut St, now: Instant) -> Option<(Vec<i16>, f64)> {
+        if st.busy || st.live.is_some() || st.ring.len() < RATE / 4 {
+            return None;
+        }
+        let max_take = RATE * 22 / 10;
+        let take = if let Some(prev) = st.last_vol_spot_at {
+            let elapsed = now.saturating_duration_since(prev);
+            if elapsed < Duration::from_millis(2200) {
+                (((elapsed.as_secs_f64() + 0.15) * RATE as f64) as usize).clamp(RATE * 85 / 100, max_take)
+            } else {
+                max_take
+            }
+        } else {
+            max_take
+        };
+        st.last_vol_spot_at = Some(now);
+        let take = take.min(st.ring.len());
+        let skip = st.ring.len().saturating_sub(take);
+        let slice_len = st.ring.len() - skip;
+        let min_len = RATE * 3 / 5;
+        let mut pcm = Vec::with_capacity(slice_len.max(min_len));
+        if slice_len < min_len {
+            pcm.resize(min_len - slice_len, 0);
+        }
+        pcm.extend(st.ring.iter().skip(skip).copied());
+        let p_lvl = peak(&pcm);
+        Some((pcm, p_lvl))
+    }
+
+    fn resolve_spotcmd_volume_intent(
+        spot_phrase: &str,
+        stt_result: Option<&str>,
+    ) -> Option<crate::tools::VolumeIntent> {
+        match stt_result {
+            Some(text) => {
+                let t = text.trim();
+                if t.is_empty() {
+                    return None;
+                }
+                crate::tools::parse_wake_free_volume_intent(t)
+            }
+            None => {
+                let w = spot_phrase.to_lowercase();
+                if w.contains("тише") {
+                    Some(crate::tools::VolumeIntent::Down(5))
+                } else if w.contains("громче") {
+                    Some(crate::tools::VolumeIntent::Up(5))
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
+    /// Встроенный распознаватель услышал команду, пока Джарвис занят или Алиса заглушена.
+    fn on_command(self: &Arc<Self>, phrase: &str) {
         let w = phrase.to_lowercase();
         let has = |s: &str| w.contains(s);
         if !self.talking() {
+            if has("громче") || has("тише") {
+                let snap = {
+                    let mut st = self.st.lock().unwrap();
+                    Self::snapshot_spotcmd_volume_pcm(&mut st, Instant::now())
+                };
+                let Some((mut pcm, p_lvl)) = snap else {
+                    return;
+                };
+                if p_lvl < 45.0 {
+                    return;
+                }
+                let e = Arc::clone(self);
+                let phrase_owned = phrase.to_owned();
+                let lang = self.store.with(|s| s.language.clone());
+                self.rt.spawn(async move {
+                    let stt_text = if e.host.supports_stt("local-rvc-voice") {
+                        Self::normalize_wake_check_pcm(&mut pcm, p_lvl);
+                        let mut raw = Vec::with_capacity(pcm.len() * 2);
+                        for s in pcm {
+                            raw.extend_from_slice(&s.to_le_bytes());
+                        }
+                        let srv = crate::tools::local_voice_url(&e.host);
+                        let lang_q = if lang.trim().is_empty() { "ru" } else { lang.trim() };
+                        let url = format!("{srv}/stt/wake-check?model=gigaam-v3&lang={lang_q}");
+                        match crate::net::direct()
+                            .post(&url)
+                            .header("Content-Type", "application/octet-stream")
+                            .body(raw)
+                            .timeout(Duration::from_millis(700))
+                            .send()
+                            .await
+                        {
+                            Ok(r) if r.status().is_success() => r
+                                .json::<serde_json::Value>()
+                                .await
+                                .ok()
+                                .and_then(|v| v["text"].as_str().map(|s| s.trim().to_string())),
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    };
+                    if e.talking() {
+                        return;
+                    }
+                    match Self::resolve_spotcmd_volume_intent(&phrase_owned, stt_text.as_deref()) {
+                        Some(crate::tools::VolumeIntent::Up(step)) => {
+                            let cur = tokio::task::spawn_blocking(crate::speakervol::speaker_volume_for_spotcmd)
+                                .await
+                                .ok()
+                                .flatten()
+                                .unwrap_or(40);
+                            let target = (cur + step).clamp(5, 100);
+                            flash_volume_clock(&e, target);
+                            let _ = tokio::task::spawn_blocking(move || crate::speakervol::set_speaker_volume(target)).await;
+                            log::info!(
+                                "Джарвис: быстрая громкость «{}» → {cur} → {target}/100",
+                                stt_text.as_deref().unwrap_or(&phrase_owned)
+                            );
+                        }
+                        Some(crate::tools::VolumeIntent::Down(step)) => {
+                            let cur = tokio::task::spawn_blocking(crate::speakervol::speaker_volume_for_spotcmd)
+                                .await
+                                .ok()
+                                .flatten()
+                                .unwrap_or(40);
+                            let target = (cur - step).clamp(5, 100);
+                            flash_volume_clock(&e, target);
+                            let _ = tokio::task::spawn_blocking(move || crate::speakervol::set_speaker_volume(target)).await;
+                            log::info!(
+                                "Джарвис: быстрая громкость «{}» → {cur} → {target}/100",
+                                stt_text.as_deref().unwrap_or(&phrase_owned)
+                            );
+                        }
+                        _ => {
+                            if let Some(ref t) = stt_text {
+                                log::info!("быстрая громкость: отклонил «{t}» (spot={phrase_owned})");
+                            }
+                        }
+                    }
+                });
+                return;
+            }
             let music_paused = self.music.state().paused
                 || self.music.alice.lock().unwrap().paused_since().is_some();
             if !self.music_playing() {
@@ -1282,14 +1420,6 @@ impl Engine {
                 });
                 return;
             }
-            if has("громче") || has("тише") {
-                let step = crate::tools::volume_step_for_phrase(phrase);
-                let delta = if has("тише") { -step } else { step };
-                let level = (crate::speakervol::speaker_volume_for_spotcmd().unwrap_or(40) + delta).clamp(5, 100);
-                flash_volume_clock(self, level);
-                let _ = crate::speakervol::set_speaker_volume(level);
-                log::info!("Джарвис: «{phrase}» — громкость колонки {level}/100 (встроенный распознаватель)");
-            }
             return;
         }
         if fastcmd::is_stop(phrase) || has("хватит") || has("стоп") {
@@ -1307,21 +1437,6 @@ impl Engine {
                 });
             }
             self.journal.note("пауза", phrase, "");
-        } else if has("громче") || has("тише") {
-            if should_spotcmd_handle_volume(true, self.player.playing(), self.music_playing()) {
-                let step = if has("тише") { -10 } else { 10 };
-                let mut v = 0;
-                // громкость голоса активного ассистента (только пока он реально говорит)
-                let _ = self.store.update(|s| -> Result<(), std::io::Error> {
-                    let id = s.active_profile().id.clone();
-                    if let Some(p) = s.profiles.iter_mut().find(|p| p.id == id) {
-                        p.volume = (p.volume + step).clamp(10, 100);
-                        v = p.volume;
-                    }
-                    Ok(())
-                });
-                log::info!("Джарвис: «{phrase}» — громкость голоса {v}% (встроенный распознаватель)");
-            }
         } else {
             log::info!("Джарвис: распознаватель услышал «{phrase}» — не моя команда");
         }
@@ -3233,15 +3348,31 @@ mod tests {
     }
 
     #[test]
-    fn spotcmd_volume_guard_blocks_listening_hijack() {
-        assert!(super::should_spotcmd_handle_volume(false, false, true));
-        assert!(!super::should_spotcmd_handle_volume(false, false, false));
-        assert!(!super::should_spotcmd_handle_volume(true, false, true));
-        assert!(super::should_spotcmd_handle_volume(true, true, true));
-        assert!(super::should_spotcmd_handle_volume(true, true, false));
+    fn resolve_spotcmd_volume_intent_handles_stt_steps_rejections_and_offline_fallback() {
+        use crate::tools::VolumeIntent;
+        assert_eq!(
+            super::Engine::resolve_spotcmd_volume_intent("тише", Some("Чуть тише.")),
+            Some(VolumeIntent::Down(1))
+        );
+        assert_eq!(
+            super::Engine::resolve_spotcmd_volume_intent("громче", Some("Немного громче.")),
+            Some(VolumeIntent::Up(3))
+        );
+        assert_eq!(
+            super::Engine::resolve_spotcmd_volume_intent("тише", Some("Стало тише.")),
+            None
+        );
+        assert_eq!(
+            super::Engine::resolve_spotcmd_volume_intent("тише", Some("")),
+            None
+        );
+        assert_eq!(
+            super::Engine::resolve_spotcmd_volume_intent("громче", None),
+            Some(VolumeIntent::Up(5))
+        );
+        assert_eq!(
+            super::Engine::resolve_spotcmd_volume_intent("тише", None),
+            Some(VolumeIntent::Down(5))
+        );
     }
-}
-
-fn should_spotcmd_handle_volume(talking: bool, player_playing: bool, music_playing: bool) -> bool {
-    (!talking && music_playing) || (talking && player_playing)
 }

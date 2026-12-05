@@ -3785,7 +3785,7 @@ fn handle_manage_list(data_dir: &std::path::Path, list_key: &str, action: &str, 
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum VolumeIntent {
+pub(crate) enum VolumeIntent {
     Get,
     Up(i64),
     Down(i64),
@@ -4106,6 +4106,94 @@ fn parse_volume_intent(text: &str) -> Option<VolumeIntent> {
         return Some(VolumeIntent::Down(volume_step_for_phrase(bare)));
     }
     None
+}
+
+/// Строгий разбор коротких голосовых команд громкости без слова активации
+/// («громче», «чуть тише», «немного громче», «на 2 тише»): только слова из белого списка,
+/// чтобы фоновая речь или ТВ («стало тише», «говори тише») не срабатывали ложно.
+pub(crate) fn parse_wake_free_volume_intent(text: &str) -> Option<VolumeIntent> {
+    let clause = text
+        .split(['.', '!', '?'])
+        .map(str::trim)
+        .rfind(|s| !s.is_empty())?;
+    let n = fastcmd::norm_text(clause);
+    let bare = fastcmd::strip_lead(&n);
+    if bare.is_empty()
+        || bare.contains(" и ")
+        || bare.contains(" а потом ")
+        || bare.contains(" заодно ")
+        || bare.contains(" после ")
+        || bare.starts_with("не ")
+        || bare.contains(" не ")
+        || bare.contains("нельзя")
+    {
+        return None;
+    }
+    let tokens: Vec<&str> = bare.split_whitespace().collect();
+    if tokens.is_empty() || tokens.len() > 6 {
+        return None;
+    }
+    let is_up = tokens.iter().any(|&t| matches!(t, "громче" | "погромче"));
+    let is_down = tokens.iter().any(|&t| matches!(t, "тише" | "потише"));
+    if is_up == is_down {
+        return None;
+    }
+    let has_na = tokens.contains(&"на");
+    let is_allowed = |t: &str| {
+        matches!(
+            t,
+            "громче"
+                | "погромче"
+                | "тише"
+                | "потише"
+                | "сделай"
+                | "поставь"
+                | "чуть"
+                | "чуть-чуть"
+                | "чуточку"
+                | "чутка"
+                | "капельку"
+                | "каплю"
+                | "едва"
+                | "немного"
+                | "немножко"
+                | "слегка"
+                | "маленько"
+                | "малость"
+                | "заметно"
+                | "прилично"
+                | "ощутимо"
+                | "существенно"
+                | "сильно"
+                | "намного"
+                | "гораздо"
+                | "резко"
+                | "очень"
+                | "еще"
+                | "пожалуйста"
+                | "звук"
+                | "громкость"
+                | "музыку"
+                | "колонку"
+                | "на"
+        ) || (has_na && parse_ru_number_0_100(&[t]).is_some_and(|v| (1..=50).contains(&v)))
+    };
+    if !tokens.iter().all(|&t| is_allowed(t)) {
+        return None;
+    }
+    let step = if let Some(pos) = tokens.iter().position(|&t| t == "на")
+        && let Some(n) = parse_ru_number_0_100(&tokens[pos + 1..])
+        && (1..=50).contains(&n)
+    {
+        n
+    } else {
+        volume_step_for_phrase(clause)
+    };
+    if is_up {
+        Some(VolumeIntent::Up(step))
+    } else {
+        Some(VolumeIntent::Down(step))
+    }
 }
 
 fn parse_sleep_sound_intent(text: &str) -> Option<&'static str> {
@@ -4433,6 +4521,27 @@ mod tests {
         assert_eq!(parse_volume_intent("немного"), None);
         assert_eq!(parse_volume_intent("убавь чуть-чуть и поставь таймер на 5 минут"), None);
         assert_eq!(parse_volume_intent("не делай громче"), None);
+
+        assert_eq!(parse_wake_free_volume_intent("Громче."), Some(VolumeIntent::Up(5)));
+        assert_eq!(parse_wake_free_volume_intent("Тише."), Some(VolumeIntent::Down(5)));
+        assert_eq!(parse_wake_free_volume_intent("Чуть тише."), Some(VolumeIntent::Down(1)));
+        assert_eq!(parse_wake_free_volume_intent("Чуть-чуть погромче."), Some(VolumeIntent::Up(1)));
+        assert_eq!(parse_wake_free_volume_intent("Немного громче."), Some(VolumeIntent::Up(3)));
+        assert_eq!(parse_wake_free_volume_intent("Слегка тише."), Some(VolumeIntent::Down(3)));
+        assert_eq!(parse_wake_free_volume_intent("Заметно громче."), Some(VolumeIntent::Up(10)));
+        assert_eq!(parse_wake_free_volume_intent("Сильно тише."), Some(VolumeIntent::Down(15)));
+        assert_eq!(parse_wake_free_volume_intent("Ещё чуть тише."), Some(VolumeIntent::Down(1)));
+        assert_eq!(parse_wake_free_volume_intent("На 2 тише."), Some(VolumeIntent::Down(2)));
+        assert_eq!(parse_wake_free_volume_intent("Громче на три."), Some(VolumeIntent::Up(3)));
+        assert_eq!(parse_wake_free_volume_intent("Тише. Чуть громче."), Some(VolumeIntent::Up(1)));
+        assert_eq!(parse_wake_free_volume_intent("Стало тише."), None);
+        assert_eq!(parse_wake_free_volume_intent("На улице тише."), None);
+        assert_eq!(parse_wake_free_volume_intent("Говори тише."), None);
+        assert_eq!(parse_wake_free_volume_intent("Не делай громче."), None);
+        assert_eq!(parse_wake_free_volume_intent("Тише громче."), None);
+        assert_eq!(parse_wake_free_volume_intent("Сделай громче и поставь таймер."), None);
+        assert_eq!(parse_wake_free_volume_intent(""), None);
+        assert_eq!(parse_wake_free_volume_intent("Немного."), None);
         assert_eq!(parse_volume_intent("говори чуть тише"), None);
         assert_eq!(parse_volume_intent("сделай громкость 25 и поставь таймер на 5 минут"), None);
         assert_eq!(parse_volume_intent("громкость фона на 50"), None);

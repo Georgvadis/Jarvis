@@ -815,6 +815,7 @@ impl Store {
     pub fn wake_sensitivity(&self) -> i64 { self.hot.wake_sensitivity.load(Ordering::Relaxed) }
     pub fn train_mode(&self) -> bool { self.hot.train_mode.load(Ordering::Relaxed) }
     pub fn train_limit_mb(&self) -> i64 { self.hot.train_limit_mb.load(Ordering::Relaxed) }
+    pub fn mute_alice_mic(&self) -> bool { self.with(|s| s.mute_alice_mic) }
     pub fn timezone(&self) -> jiff::tz::TimeZone { self.hot.tz.read().unwrap().clone() }
     pub fn now(&self) -> jiff::Zoned { jiff::Timestamp::now().to_zoned(self.timezone()) }
     pub fn is_night(&self) -> bool {
