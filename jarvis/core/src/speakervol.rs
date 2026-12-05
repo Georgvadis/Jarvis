@@ -19,6 +19,7 @@ struct Vol {
     busy: bool, // фоновый плавный шагатель идёт к set
     last_known: Option<i64>,
     dialog_anchor: Option<i64>, // опорная громкость на время активного диалога (защита от maind fast_command_volume)
+    pre_external: Option<(i64, Instant)>, // громкость до внешнего скачка ALSA (защита от двойного сдвига в spotcmd)
     // последний прочитанный уровень 0..10 для voice_trim (не чаще раза в 3 с)
     pct: Option<f64>,
     pct_at: Option<Instant>,
@@ -110,6 +111,7 @@ pub fn on_hardware_volume_key() {
     {
         let mut v = VOL.lock().unwrap();
         v.dialog_anchor = None;
+        v.pre_external = None;
         v.set = None;
     }
     if let Some(pct) = master_percent().map(|p| p.clamp(0, 100)) {
@@ -123,6 +125,64 @@ pub fn on_hardware_volume_key() {
 pub fn speaker_volume_for_command() -> Option<i64> {
     if let Some(anchor) = VOL.lock().unwrap().dialog_anchor {
         return Some(anchor);
+    }
+    speaker_volume()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExternalVolumeAction {
+    Init,
+    Ignore,
+    UpdatedInDialog { prev: i64, cur: i64 },
+    Flash { prev: i64, cur: i64 },
+}
+
+fn decide_external_volume(
+    prev: Option<i64>,
+    cur: i64,
+    suppressed: bool,
+    in_dialog: bool,
+) -> ExternalVolumeAction {
+    if suppressed {
+        return ExternalVolumeAction::Ignore;
+    }
+    let Some(prev) = prev else {
+        return ExternalVolumeAction::Init;
+    };
+    if cur == prev {
+        return ExternalVolumeAction::Ignore;
+    }
+    if in_dialog {
+        ExternalVolumeAction::UpdatedInDialog { prev, cur }
+    } else {
+        ExternalVolumeAction::Flash { prev, cur }
+    }
+}
+
+fn resolve_spotcmd_baseline(
+    pre_external: Option<(i64, Instant)>,
+    current: Option<i64>,
+    now: Instant,
+) -> Option<i64> {
+    if let Some((prev, at)) = pre_external
+        && now.saturating_duration_since(at) < Duration::from_millis(1500)
+    {
+        return Some(prev);
+    }
+    current
+}
+
+pub fn speaker_volume_for_spotcmd() -> Option<i64> {
+    let pre = {
+        let mut v = VOL.lock().unwrap();
+        if let Some(anchor) = v.dialog_anchor {
+            return Some(anchor);
+        }
+        v.pre_external.take()
+    };
+    let now = Instant::now();
+    if let Some(prev) = resolve_spotcmd_baseline(pre, None, now) {
+        return Some(prev);
     }
     speaker_volume()
 }
@@ -266,6 +326,7 @@ pub fn set_speaker_volume(pct: i64) -> Result<(), String> {
         let mut v = VOL.lock().unwrap();
         v.set = Some(clamped);
         v.last_known = Some(clamped);
+        v.pre_external = None;
         if v.dialog_anchor.is_some() {
             v.dialog_anchor = Some(clamped);
         }
@@ -420,6 +481,82 @@ pub fn watch_night(store: Store, leds: std::sync::Arc<Leds>) {
     });
 }
 
+/// Отслеживать внешние изменения аппаратного регулятора ALSA `Master` (`maind`, кнопки, приложение,
+/// Bluetooth), чтобы сразу показать громкость `U XX` на табло и синхронизировать панель без fork `amixer`.
+pub fn watch_external_volume(store: Store, leds: std::sync::Arc<Leds>) {
+    if crate::audio::alsasink_path().is_none() {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("vol-watch".into())
+        .stack_size(128 * 1024)
+        .spawn(move || {
+            let mut last_observed: Option<i64> = None;
+            loop {
+                {
+                    let v = VOL.lock().unwrap();
+                    let suppressed = v.busy || recent(v.set_at, Duration::from_millis(400));
+                    if suppressed {
+                        if let Some(s) = v.set {
+                            last_observed = Some(s);
+                        }
+                        drop(v);
+                        std::thread::sleep(Duration::from_millis(200));
+                        continue;
+                    }
+                }
+                let Some(cur) = master_percent_alsasink().map(|p| p.clamp(0, 100)) else {
+                    std::thread::sleep(Duration::from_millis(200));
+                    continue;
+                };
+                let flash_info = {
+                    let mut v = VOL.lock().unwrap();
+                    let suppressed = v.busy || recent(v.set_at, Duration::from_millis(400));
+                    let in_dialog = v.dialog_anchor.is_some();
+                    match decide_external_volume(last_observed, cur, suppressed, in_dialog) {
+                        ExternalVolumeAction::Init => {
+                            last_observed = Some(cur);
+                            v.last_known = Some(cur);
+                            v.pct = Some(cur as f64 / 10.0);
+                            v.pct_at = Some(Instant::now());
+                            None
+                        }
+                        ExternalVolumeAction::Ignore => {
+                            if suppressed && let Some(s) = v.set {
+                                last_observed = Some(s);
+                            }
+                            None
+                        }
+                        ExternalVolumeAction::UpdatedInDialog { prev, cur } => {
+                            last_observed = Some(cur);
+                            v.pre_external = Some((prev, Instant::now()));
+                            v.last_known = Some(cur);
+                            v.pct = Some(cur as f64 / 10.0);
+                            v.pct_at = Some(Instant::now());
+                            VOL_GEN.fetch_add(1, Ordering::Relaxed);
+                            None
+                        }
+                        ExternalVolumeAction::Flash { prev, cur } => {
+                            last_observed = Some(cur);
+                            v.pre_external = Some((prev, Instant::now()));
+                            v.set = None;
+                            v.last_known = Some(cur);
+                            v.pct = Some(cur as f64 / 10.0);
+                            v.pct_at = Some(Instant::now());
+                            VOL_GEN.fetch_add(1, Ordering::Relaxed);
+                            Some((prev, cur))
+                        }
+                    }
+                };
+                if let Some((prev, cur)) = flash_info {
+                    log::info!("громкость колонки: внешнее изменение {prev} → {cur}/100");
+                    leds.flash_clock_volume(cur, store.is_night());
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -472,5 +609,31 @@ mod tests {
         assert_eq!(speaker_volume_for_command(), Some(40));
         clear_dialog_baseline();
         assert!(VOL.lock().unwrap().dialog_anchor.is_none());
+    }
+
+    #[test]
+    fn external_volume_decision_cases() {
+        assert_eq!(decide_external_volume(None, 40, false, false), ExternalVolumeAction::Init);
+        assert_eq!(decide_external_volume(Some(40), 50, true, false), ExternalVolumeAction::Ignore);
+        assert_eq!(decide_external_volume(Some(40), 40, false, false), ExternalVolumeAction::Ignore);
+        assert_eq!(
+            decide_external_volume(Some(40), 50, false, true),
+            ExternalVolumeAction::UpdatedInDialog { prev: 40, cur: 50 }
+        );
+        assert_eq!(
+            decide_external_volume(Some(40), 50, false, false),
+            ExternalVolumeAction::Flash { prev: 40, cur: 50 }
+        );
+    }
+
+    #[test]
+    fn spotcmd_baseline_uses_recent_pre_external_and_expires() {
+        let now = Instant::now();
+        let fresh = Some((40, now - Duration::from_millis(500)));
+        assert_eq!(resolve_spotcmd_baseline(fresh, Some(50), now), Some(40));
+
+        let expired = Some((40, now - Duration::from_millis(2000)));
+        assert_eq!(resolve_spotcmd_baseline(expired, Some(50), now), Some(50));
+        assert_eq!(resolve_spotcmd_baseline(None, Some(50), now), Some(50));
     }
 }

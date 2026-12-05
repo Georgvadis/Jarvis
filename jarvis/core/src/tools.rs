@@ -3890,11 +3890,11 @@ fn parse_ru_number_0_100(tokens: &[&str]) -> Option<i64> {
             return Some(v);
         }
         match tok {
-            "максимум" | "максимальную" | "максимально" | "полную" | "сто" | "сотня" | "сотню" => {
+            "максимум" | "максимальную" | "максимальная" | "максимально" | "полную" | "сто" | "сотня" | "сотню" => {
                 return Some(100);
             }
             "половину" | "половина" => return Some(50),
-            "минимум" | "минимальную" => return Some(10),
+            "минимум" | "минимальную" | "минимальная" => return Some(10),
             _ => {}
         }
         if let Some(t) = tens(tok) {
@@ -3913,12 +3913,12 @@ fn parse_ru_number_0_100(tokens: &[&str]) -> Option<i64> {
 
 pub(crate) fn volume_step_for_phrase(text: &str) -> i64 {
     let norm = fastcmd::norm_text(text);
-    if ["чуть", "чуточк", "капел", "каплю", "едва"]
+    if ["чуть", "чуточк", "чутк", "капел", "каплю", "едва"]
         .iter()
         .any(|k| norm.contains(k))
     {
         1
-    } else if ["немног", "немножк", "слегка", "маленьк"]
+    } else if ["немног", "немножк", "слегка", "маленьк", "малост"]
         .iter()
         .any(|k| norm.contains(k))
     {
@@ -3968,6 +3968,13 @@ fn parse_volume_intent(text: &str) -> Option<VolumeIntent> {
         || bare.contains("пк")
         || bare.contains("быстр")
         || bare.contains("медлен")
+        || bare.contains("свет")
+        || bare.contains("ламп")
+        || bare.contains("температур")
+        || bare.contains("таймер")
+        || bare.contains("будильник")
+        || bare.contains("скорост")
+        || bare.contains("кондиц")
     {
         return None;
     }
@@ -4023,8 +4030,11 @@ fn parse_volume_intent(text: &str) -> Option<VolumeIntent> {
             || bare.contains("опуст")
             || bare.contains("убав")
             || bare.contains("прибав")
+            || bare.contains("максимал")
+            || bare.contains("минимал")
             || bare.starts_with("громкость ")
-            || bare.starts_with("звук "))
+            || bare.starts_with("звук ")
+            || (bare.starts_with("на ") && wc <= 4))
     {
         let lvl = if (bare.contains("из 10") || bare.contains("из десяти")) && raw_n <= 10 {
             raw_n * 10
@@ -4044,14 +4054,51 @@ fn parse_volume_intent(text: &str) -> Option<VolumeIntent> {
     {
         return None;
     }
+    let is_standalone_vol_mod = |t: &str| {
+        matches!(
+            t,
+            "сделай"
+                | "чуть"
+                | "чуть-чуть"
+                | "чуточку"
+                | "чутка"
+                | "капельку"
+                | "каплю"
+                | "едва"
+                | "немного"
+                | "немножко"
+                | "слегка"
+                | "маленько"
+                | "малость"
+                | "заметно"
+                | "прилично"
+                | "ощутимо"
+                | "существенно"
+                | "сильно"
+                | "намного"
+                | "гораздо"
+                | "резко"
+                | "очень"
+                | "звук"
+                | "громкость"
+                | "пожалуйста"
+        )
+    };
+    let has_up_verb = tokens.iter().any(|&t| matches!(t, "прибавь" | "увеличь" | "подними"));
+    let has_down_verb = tokens.iter().any(|&t| matches!(t, "убавь" | "уменьши" | "опусти"));
+    let only_vol_tokens = |verb_check: fn(&str) -> bool| {
+        tokens.iter().all(|&t| verb_check(t) || is_standalone_vol_mod(t))
+    };
     let is_up = bare.contains("громче")
         || bare.contains("погромче")
         || ((bare.contains("прибав") || bare.contains("увелич"))
-            && (bare.contains("громкост") || bare.contains("звук")));
+            && (bare.contains("громкост") || bare.contains("звук")))
+        || (has_up_verb && only_vol_tokens(|t| matches!(t, "прибавь" | "увеличь" | "подними")));
     let is_down = bare.contains("тише")
         || bare.contains("потише")
         || ((bare.contains("убав") || bare.contains("уменьш"))
-            && (bare.contains("громкост") || bare.contains("звук")));
+            && (bare.contains("громкост") || bare.contains("звук")))
+        || (has_down_verb && only_vol_tokens(|t| matches!(t, "убавь" | "уменьши" | "опусти")));
     if is_up && !is_down {
         return Some(VolumeIntent::Up(volume_step_for_phrase(bare)));
     }
@@ -4371,6 +4418,20 @@ mod tests {
         assert_eq!(parse_volume_intent("сделай громкость 100"), Some(VolumeIntent::Set(100)));
         assert_eq!(parse_volume_intent("громкость на максимум"), Some(VolumeIntent::Set(100)));
         assert_eq!(parse_volume_intent("поставь громкость 5 из 10"), Some(VolumeIntent::Set(50)));
+        assert_eq!(parse_volume_intent("убавь чуть-чуть"), Some(VolumeIntent::Down(1)));
+        assert_eq!(parse_volume_intent("прибавь немного"), Some(VolumeIntent::Up(3)));
+        assert_eq!(parse_volume_intent("убавь"), Some(VolumeIntent::Down(5)));
+        assert_eq!(parse_volume_intent("прибавь"), Some(VolumeIntent::Up(5)));
+        assert_eq!(parse_volume_intent("чутка тише"), Some(VolumeIntent::Down(1)));
+        assert_eq!(parse_volume_intent("малость громче"), Some(VolumeIntent::Up(3)));
+        assert_eq!(parse_volume_intent("на 21 громкость"), Some(VolumeIntent::Set(21)));
+        assert_eq!(parse_volume_intent("максимальная громкость"), Some(VolumeIntent::Set(100)));
+        assert_eq!(parse_volume_intent("прибавь свет"), None);
+        assert_eq!(parse_volume_intent("убавь температуру"), None);
+        assert_eq!(parse_volume_intent("убавь яркость"), None);
+        assert_eq!(parse_volume_intent("прибавь скорость"), None);
+        assert_eq!(parse_volume_intent("немного"), None);
+        assert_eq!(parse_volume_intent("убавь чуть-чуть и поставь таймер на 5 минут"), None);
         assert_eq!(parse_volume_intent("не делай громче"), None);
         assert_eq!(parse_volume_intent("говори чуть тише"), None);
         assert_eq!(parse_volume_intent("сделай громкость 25 и поставь таймер на 5 минут"), None);

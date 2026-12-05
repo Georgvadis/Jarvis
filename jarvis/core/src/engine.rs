@@ -1285,9 +1285,10 @@ impl Engine {
             if has("громче") || has("тише") {
                 let step = crate::tools::volume_step_for_phrase(phrase);
                 let delta = if has("тише") { -step } else { step };
-                let level = (crate::speakervol::speaker_volume_for_command().unwrap_or(40) + delta).clamp(5, 100);
+                let level = (crate::speakervol::speaker_volume_for_spotcmd().unwrap_or(40) + delta).clamp(5, 100);
                 flash_volume_clock(self, level);
                 let _ = crate::speakervol::set_speaker_volume(level);
+                log::info!("Джарвис: «{phrase}» — громкость колонки {level}/100 (встроенный распознаватель)");
             }
             return;
         }

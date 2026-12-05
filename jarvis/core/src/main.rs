@@ -438,7 +438,10 @@ async fn run(f: Flags, store: settings::Store) {
         music.clone(),
     );
     #[cfg(unix)]
-    speakervol::watch_night(store.clone(), engine.leds.clone());
+    {
+        speakervol::watch_night(store.clone(), engine.leds.clone());
+        speakervol::watch_external_volume(store.clone(), engine.leds.clone());
+    }
     let _ = engine_cell.set(Arc::downgrade(&engine));
     let _ = engine.tools.engine.set(Arc::downgrade(&engine));
     {

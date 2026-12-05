@@ -1075,7 +1075,7 @@ impl Leds {
         self.write_clock_masks(masks, colon, 0.45);
     }
 
-    /// Кратко показать уровень громкости `U 21` / `U100` / `U --` на LED-дисплее на 3.8 сек (включая режим разговора).
+    /// Кратко показать уровень громкости `U 21` / `U  5` / `U100` / `U --` на LED-дисплее на 3.8 сек (включая режим разговора).
     pub fn flash_clock_volume(self: &Arc<Self>, vol: i64, night: bool) {
         const DIGIT: [u8; 10] = [
             0b0111111, 0b0000110, 0b1011011, 0b1001111, 0b1100110,
@@ -1086,11 +1086,14 @@ impl Leds {
             [0b0111110, 0, 0b1000000, 0b1000000] // U  --
         } else if v >= 100 {
             [0b0111110, DIGIT[1], DIGIT[0], DIGIT[0]] // U100
+        } else if v < 10 {
+            [0b0111110, 0, 0, DIGIT[v]] // U  5
         } else {
             [0b0111110, 0, DIGIT[v / 10], DIGIT[v % 10]] // U  21
         };
-        let bright = if night { 0.16 } else { 0.45 };
+        let bright = if night { 0.18 } else { 0.60 };
         let gen_id = self.clock_flash_gen.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
+        let mut flashed = false;
         {
             let mut st = self.inner.st.lock().unwrap();
             if !st.clock.is_empty() {
@@ -1098,18 +1101,41 @@ impl Leds {
                 st.clock_override = true;
                 st.sync_clock_shield();
                 apply_clock_masks(&mut st.clock, masks, false, false, bright);
+                flashed = true;
             }
+        }
+        if flashed {
+            log::info!("табло: громкость {v}/100");
         }
         let me = Arc::clone(self);
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(3800));
-            if me.clock_flash_gen.load(Ordering::SeqCst) == gen_id {
-                {
-                    let mut st = me.inner.st.lock().unwrap();
-                    st.clock_flash = None;
-                }
-                me.write_clock_masks(None, false, 0.45);
+            let mut st = me.inner.st.lock().unwrap();
+            if me.clock_flash_gen.load(Ordering::SeqCst) != gen_id {
+                return;
             }
+            st.clock_flash = None;
+            st.clock_override = false;
+            if st.mode == Mode::Off {
+                let restore_idle = st.own_clock_active;
+                let St { clock, saved, .. } = &mut *st;
+                for c in clock.iter_mut() {
+                    if restore_idle && c.clock_idle >= 0 {
+                        let v = c.clock_idle;
+                        c.write_val(v);
+                        c.last = v;
+                    } else if !restore_idle
+                        && let Some(&v) = saved.get(&c.path)
+                        && v >= 0
+                    {
+                        c.write_val(v);
+                        c.last = -1;
+                    } else {
+                        c.last = -1;
+                    }
+                }
+            }
+            st.sync_clock_shield();
         });
     }
 
@@ -1918,6 +1944,20 @@ mod tests {
             assert!(st.clock_flash.is_some());
             // 'U' (0b0111110) has bit 0 (a0) = 0 — must NOT be overwritten by clock_idle = 120
             assert_eq!(st.clock[0].last, 0);
+        }
+        leds.flash_clock_volume(5, false);
+        {
+            let st = inner.st.lock().unwrap();
+            let masks = st.clock_flash.unwrap().0;
+            // U  5 -> pos 2 off, pos 3 is 5 (0b1101101)
+            assert_eq!(masks, [0b0111110, 0, 0, 0b1101101]);
+        }
+        leds.flash_clock_volume(50, false);
+        {
+            let st = inner.st.lock().unwrap();
+            let masks = st.clock_flash.unwrap().0;
+            // Rapid consecutive flash keeps latest U 50
+            assert_eq!(masks, [0b0111110, 0, 0b1101101, 0b0111111]);
         }
         let _ = std::fs::remove_dir_all(dir);
     }
