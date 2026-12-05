@@ -550,6 +550,15 @@ impl Tools {
             return defs;
         }
         let has_any = |stems: &[&str]| stems.iter().any(|s| q.contains(s));
+        let narrow_utility = has_any(&[
+            "музык", "трек", "песн", "плейлист", "радио", "волн", "исполнител", "альбом",
+            "камин", "дожд", "океан", "лес", "шум", "таймер", "будильник", "громк", "тиш",
+            "погод", "температур", "фокус", "помодор", "помидор", "свет", "ламп", "розетк",
+            "пылесос", "кондиц", "штор", "стоп", "пауза", "дальше", "следующ", "предыдущ",
+        ]);
+        if !narrow_utility {
+            return defs;
+        }
         let want_notes = has_any(&["заметк", "запис", "сохран", "удал", "кибер", "cyber", "рецепт", "иде", "конспект", "спис", "помн", "найди"]);
         let want_pc = has_any(&["пк", "комп", "экран", "монитор", "окн", "буфер", "ссылк", "браузер", "макрос", "заблок", "скрин", "открой", "закрой", "выкл"]);
         let want_books = has_any(&["книг", "глав", "чита", "аудиокниг", "цитат", "роман", "библиотек"]);
@@ -4432,6 +4441,18 @@ mod tests {
         );
         assert!(focus_defs.iter().any(|d| d["name"] == "manage_focus"));
         assert!(!focus_defs.iter().any(|d| d["name"] == "pc_control"));
+
+        let open_ended_defs = Tools::filter_definitions_for_query(
+            vec![
+                json!({"name": "save_note"}),
+                json!({"name": "control_mode_or_game"}),
+                json!({"name": "control_book"}),
+                json!({"name": "manage_courses"}),
+                json!({"name": "pc_control"}),
+            ],
+            "мне скучно, придумай что-нибудь необычное прямо сейчас",
+        );
+        assert_eq!(open_ended_defs.len(), 5);
 
         let _ = std::fs::remove_dir_all(dir);
     }

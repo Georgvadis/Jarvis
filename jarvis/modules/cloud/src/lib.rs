@@ -119,7 +119,7 @@ impl Provider {
             #[cfg(feature="openai")]
             ("openai","text")=>client.post(self.base.join("v1/responses").unwrap()).json(&params["body"]),
             #[cfg(feature="grok")]
-            ("grok","text")=>client.post(self.base.join("v1/chat/completions").unwrap()).json(&params["body"]),
+            ("grok","text")=>client.post(self.base.join("v1/responses").unwrap()).json(&params["body"]),
             #[cfg(feature="gemini")]
             ("gemini","text")=>{
                 if !segment(model){return Err("Неверная модель Gemini".into());}

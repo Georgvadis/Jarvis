@@ -7,8 +7,8 @@
 
   const effortLabels = { none: "не думать", low: "немного", medium: "средне", high: "долго" };
   const llmPlaceholders = {
-    gemini: "gemini-3.8-flash",
-    grok: "grok-4-1-fast-non-reasoning",
+    gemini: "gemini-3.6-flash",
+    grok: "grok-4.7",
     openai: "gpt-4.1-mini",
     ollama: "gemma4-26b-a4b:latest",
   };

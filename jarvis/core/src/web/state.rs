@@ -100,8 +100,8 @@ pub fn memory_state(s: &Settings, host: &crate::plugins::Host) -> Value {
     let backend = catalog().get("backend_models").cloned().unwrap_or(json!([]));
     json!({
         "off": s.memory.off, "provider": s.memory.provider, "model": s.memory.model,
-        "has": {"chatgpt": has("chatgpt"), "gemini": has("gemini"), "openai": has("openai")},
-        "models": {"chatgpt": backend, "gemini": [crate::llm::GEMINI_TEXT_MODEL], "openai": backend},
+        "has": {"chatgpt": has("chatgpt"), "grok": has("grok"), "gemini": has("gemini"), "openai": has("openai")},
+        "models": {"chatgpt": backend, "grok": [crate::llm::GROK_TEXT_MODEL], "gemini": [crate::llm::GEMINI_TEXT_MODEL], "openai": backend},
         "active": active, "active_model": active.map(|provider| crate::llm::memory_model(s, provider)),
     })
 }

@@ -2,7 +2,7 @@ import { isClassicProfile, voiceEnabled } from "#state/panelState.js";
 
 export const builtInLlm = ["", "openai", "chatgpt", "gemini", "grok", "ollama"];
 export const isChatGptSubscription = (engine) => engine === "chatgpt";
-export const supportsReasoningEffort = (engine) => engine === "chatgpt" || engine === "openai";
+export const supportsReasoningEffort = (engine) => engine === "chatgpt" || engine === "openai" || engine === "grok";
 export const usesOpenAiModel = isChatGptSubscription;
 
 export function createProfile(base, state) {

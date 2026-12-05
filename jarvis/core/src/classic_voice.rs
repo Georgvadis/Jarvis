@@ -71,7 +71,7 @@ impl Classic {
     #[allow(clippy::too_many_arguments)]
     pub fn open_with(rt:&tokio::runtime::Handle,host:Arc<Host>,tools:Arc<Tools>,journal:Arc<Journal>,settings:Settings,profile:Profile,instructions:String,phrase:String,gemini_pool:Option<Arc<crate::gemini_pool::GeminiPool>>,proxy:Option<Arc<crate::vpn::Proxy>>)->Arc<Self>{
         let (out,audio)=sync_channel(512);let (frames,mut input)=mpsc::channel(512);let (say,mut messages)=mpsc::channel(8);
-        let model={let m=profile.effective_llm_model();let e=profile.effective_llm_engine();if !m.is_empty(){m}else if !e.is_empty(){e}else{&profile.backend_model}};
+        let model = crate::llm::resolved_llm_model(&settings, &profile);
         // Подтягиваем последние 6 реплик из постоянной памяти (переживает перезагрузку колонки),
         // а если память выключена или пуста — из оперативного журнала за 30 минут.
         let mut initial_history: Vec<crate::llm::Turn> = Vec::new();
@@ -95,7 +95,7 @@ impl Classic {
                 }
             }
         }
-        let me=Arc::new(Self{dialog:Dialog::new(journal,"классический",model),frames,say,out:Mutex::new(Some(out)),audio:Mutex::new(Some(audio)),closed:AtomicBool::new(false),generation:AtomicU64::new(0),interrupted:AtomicBool::new(false),stop:tokio::sync::Notify::new(),last_failure:Mutex::new(None)});
+        let me=Arc::new(Self{dialog:Dialog::new(journal,"классический",&model),frames,say,out:Mutex::new(Some(out)),audio:Mutex::new(Some(audio)),closed:AtomicBool::new(false),generation:AtomicU64::new(0),interrupted:AtomicBool::new(false),stop:tokio::sync::Notify::new(),last_failure:Mutex::new(None)});
         let actor=me.clone();let context=Arc::new(Context{host,tools,settings,profile,instructions,phrase,history:Arc::new(Mutex::new(initial_history)),gemini_pool,proxy,pending_user_text:Arc::new(Mutex::default()),active_turn_pcm:Arc::new(Mutex::default()),has_spoken_turn:Arc::new(AtomicBool::new(false)),play_cursor:Arc::new(Mutex::default())});
         rt.spawn(async move {
             let mut vad=Capture::new(context.settings.vad_threshold, context.settings.vad_silence_ms);let mut tasks=tokio::task::JoinSet::new();
@@ -2751,9 +2751,9 @@ fn is_citation_group(inner: &str) -> bool {
     found_link
 }
 
-/// Удаляет веб-цитаты OpenAI вроде `([ghibli.jp](https://...))` и маркеры `【4:0†source】`,
+/// Удаляет веб-цитаты OpenAI/Grok вроде `([ghibli.jp](https://...))`, `[[1]](https://...)` и маркеры `【4:0†source】`,
 /// чтобы они не портили чат и не зачитывались вслух.
-fn strip_web_citations(input: &str) -> String {
+pub(crate) fn strip_web_citations(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let bytes = input.as_bytes();
     let mut i = 0;
@@ -2803,6 +2803,28 @@ fn strip_web_citations(input: &str) -> String {
                 }
             }
         }
+        // Двойные сноски Grok вида [[1]](https://...) или [[источник]](https://...)
+        if input[i..].starts_with("[[") {
+            if let Some(close_bb) = input[i + 2..].find("]]") {
+                let mid = i + 2 + close_bb;
+                if bytes.get(mid + 2) == Some(&b'(') {
+                    if let Some(close_p) = input[mid + 3..].find(')') {
+                        let url = input[mid + 3..mid + 3 + close_p].trim();
+                        if url.starts_with("http://") || url.starts_with("https://") {
+                            let after = mid + 3 + close_p + 1;
+                            let next_ch = input[after..].chars().next();
+                            if out.ends_with(' ')
+                                && next_ch.is_none_or(|c| c.is_whitespace() || matches!(c, '.' | ',' | '!' | '?' | ';' | ':' | '…' | ')' | '»' | '['))
+                            {
+                                out.pop();
+                            }
+                            i = after;
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
         // Markdown-ссылки [label](http...) без внешних скобок
         if bytes[i] == b'[' {
             if let Some(close_b) = input[i + 1..].find(']') {
@@ -2813,7 +2835,9 @@ fn strip_web_citations(input: &str) -> String {
                         let url = input[mid + 2..mid + 2 + close_p].trim();
                         if url.starts_with("http://") || url.starts_with("https://") {
                             let after = mid + 2 + close_p + 1;
-                            if looks_like_domain_or_url(label) {
+                            let is_num_ref = !label.trim().is_empty()
+                                && label.trim().chars().all(|c| c.is_ascii_digit() || matches!(c, ',' | ' ' | '-'));
+                            if looks_like_domain_or_url(label) || is_num_ref {
                                 let next_ch = input[after..].chars().next();
                                 if out.ends_with(' ') && next_ch.is_none_or(|c| c.is_whitespace() || matches!(c, '.' | ',' | '!' | '?' | ';' | ':' | '…' | ')' | '»')) {
                                     out.pop();
@@ -3320,6 +3344,14 @@ fn wav(pcm:&[i16])->Vec<u8>{
         assert_eq!(
             clean_for_tts("Посмотри [эту статью](https://example.com/a) ([site1.ru](https://site1.ru), [site2.org](https://site2.org))."),
             "Посмотри эту статью."
+        );
+        assert_eq!(
+            strip_web_citations("Последняя стабильная версия Python — 3.15.2. [[1]](https://www.python.org/downloads/latest/)"),
+            "Последняя стабильная версия Python — 3.15.2."
+        );
+        assert_eq!(
+            clean_for_tts("Версия 3.15.2.[[1]](https://a.example)[[2]](https://b.example)"),
+            "Версия 3.15.2."
         );
         // Потоковая нарезка не отдаёт цитату в озвучку и не режет внутри скобок
         let mut buf = String::from(raw);

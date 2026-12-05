@@ -54,16 +54,8 @@ impl Engine {
         let command = command_owned.as_deref().unwrap_or(command);
         let s = self.store.get();
         let p = s.active_profile();
-        let llm_engine = p.effective_llm_engine();
-        let llm_model = p.effective_llm_model();
-        let model = if !llm_model.is_empty() {
-            llm_model
-        } else if !llm_engine.is_empty() {
-            llm_engine
-        } else {
-            &p.backend_model
-        };
-        let id = self.journal.new_turn("текст", model);
+        let model = crate::llm::resolved_llm_model(&s, &p);
+        let id = self.journal.new_turn("текст", &model);
         self.journal.update(id, |t| {
             t.text = text.into();
             t.live = true;
@@ -293,8 +285,10 @@ impl Engine {
                 }
             }=>Err("Запрос отменён".into()),
         };
-        let result = result.map(|raw| raw);
-        let display_result = result.as_ref().map(|ans| crate::sfx::strip_tags(ans)).map_err(|e| e.clone());
+        let display_result = result
+            .as_ref()
+            .map(|ans| crate::classic_voice::strip_web_citations(&crate::sfx::strip_tags(ans)))
+            .map_err(|e| e.clone());
         self.journal.update(id, |t| {
             t.live = false;
             match &display_result {
