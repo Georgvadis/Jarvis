@@ -143,11 +143,36 @@ impl Engine {
                         }
                         crate::music::PlayDirect::Playlist { query, shuffle } if has_yt => {
                             self.tools.stop_audio_for_standalone_music();
-                            Some(self.music.play_playlist(&self.host, &query, shuffle, false).await)
+                            let mut r = self.music.play_playlist(&self.host, &query, shuffle, false).await;
+                            if r.starts_with("Не получилось:") && !r.contains("операция отменена") && use_ym {
+                                let cmd = crate::tools::format_yandex_music_cmd(&query);
+                                if let Ok(Ok(())) = tokio::task::spawn_blocking(move || alice::text(&cmd, true)).await {
+                                    r = format!("В YouTube Music не нашлось, поэтому включил в Яндекс Музыке: {query}.");
+                                }
+                            }
+                            Some(r)
                         }
                         crate::music::PlayDirect::Wave { mood, fresh } if has_yt => {
                             self.tools.stop_audio_for_standalone_music();
-                            Some(self.music.play_wave(&self.host, &mood, fresh, false).await)
+                            let mut r = self.music.play_wave(&self.host, &mood, fresh, false).await;
+                            if r.starts_with("Не получилось:") && !r.contains("операция отменена") && use_ym {
+                                let ym_q = if mood.is_empty() {
+                                    "моя волна"
+                                } else if mood == "other" {
+                                    "другую музыку"
+                                } else {
+                                    mood.as_str()
+                                };
+                                let cmd = crate::tools::format_yandex_music_cmd(ym_q);
+                                if let Ok(Ok(())) = tokio::task::spawn_blocking(move || alice::text(&cmd, true)).await {
+                                    r = if mood.is_empty() || mood == "other" {
+                                        "YouTube Music не ответил, поэтому включил Яндекс Музыку.".into()
+                                    } else {
+                                        format!("YouTube Music не ответил, поэтому включил в Яндекс Музыке: {ym_q}.")
+                                    };
+                                }
+                            }
+                            Some(r)
                         }
                         crate::music::PlayDirect::Wave { mood, .. } if use_ym && mood.is_empty() => {
                             self.tools.stop_audio_for_standalone_music();

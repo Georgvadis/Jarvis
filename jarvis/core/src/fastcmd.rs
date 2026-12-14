@@ -609,22 +609,33 @@ fn matches_single_wake_target(norm_transcript: &str, tokens: &[&str], target: &s
         return tokens.iter().any(|w| name_like(w));
     }
     let tlen = t.chars().count();
-    let mut cands: Vec<String> = tokens.iter().map(|s| (*s).to_string()).collect();
+    let mut cands: Vec<(String, bool)> = tokens.iter().map(|s| ((*s).to_string(), false)).collect();
     for k in 2..=3 {
         if tokens.len() >= k {
             for win in tokens.windows(k) {
                 let joined = win.concat();
                 let jlen = joined.chars().count();
                 if jlen + 1 >= tlen && jlen <= tlen + 2 {
-                    cands.push(joined);
+                    cands.push((joined, true));
                 }
             }
         }
     }
-    for (idx, w) in cands.iter().enumerate() {
+    for (idx, (w, is_joined)) in cands.iter().enumerate() {
         let wlen = w.chars().count();
         if w == t {
             return true;
+        }
+        if *is_joined {
+            if tlen >= 5
+                && wlen == tlen
+                && wake_starts_compat(w, t)
+                && edit_distance(w, t) <= 1
+                && acoustic_distance(w, t) <= 6
+            {
+                return true;
+            }
+            continue;
         }
         if tlen <= 3 {
             // Односложные слова (например, «Рюк»):
@@ -796,6 +807,7 @@ mod tests {
             "Кокаши",
             "Хакаши",
             "Как аши",
+            "Как аше",
         ] {
             assert!(
                 matches_wake_verification(ok, "Какаши", "Какаши"),
@@ -843,6 +855,13 @@ mod tests {
             "Хорошо",
             "Покажи",
             "Конечно",
+            "Бля, как же я жду.",
+            "Как-как же?",
+            "Как же оказывается",
+            "Как ещё",
+            "Как уж",
+            "Как жить",
+            "Какой же",
         ] {
             assert!(
                 !matches_wake_verification(bad, "Аянами", "Аянами"),

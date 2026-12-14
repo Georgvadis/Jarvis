@@ -271,7 +271,11 @@ impl Music {
         if !propose && !is_spoken_video_query(query) {
             if !queue && (is_mood_playlist_query(query) || is_generic_music_query(query)) {
                 let w_res = self.play_wave(host, query, false, false).await;
-                if !w_res.starts_with("Не получилось:") {
+                if !w_res.starts_with("Не получилось:")
+                    || w_res.contains("операция отменена")
+                    || w_res.contains("таймаут")
+                    || w_res.contains("timed out")
+                {
                     return w_res;
                 }
             }
@@ -846,14 +850,31 @@ pub fn parse_direct_music_request(text: &str) -> Option<PlayDirect> {
     }
     if DIRECT_TRACK_VERBS.iter().any(|v| stripped.starts_with(v))
         && (stripped.contains("яндекс музык")
+            || stripped.contains("яндексмузык")
             || stripped.contains("на яндекс")
             || stripped.contains("в яндекс")
+            || stripped.contains("через яндекс")
             || ((stripped.contains("моя волн") || stripped.contains("мою волн"))
                 && stripped.contains("яндекс")))
         && !stripped.contains("алис")
     {
         return Some(PlayDirect::Yandex {
             query: stripped.to_string(),
+        });
+    }
+    if matches!(
+        stripped,
+        "волну какую нибудь"
+            | "волну какую-нибудь"
+            | "какую нибудь волну"
+            | "какую-нибудь волну"
+            | "мою волну"
+            | "моя волна"
+            | "ты музыку включи"
+    ) {
+        return Some(PlayDirect::Wave {
+            mood: String::new(),
+            fresh: false,
         });
     }
     if fastcmd::yandex_music_request(stripped)
@@ -2003,6 +2024,23 @@ mod tests {
         assert!(parse_direct_music_request("включи мою волну и поставь таймер сна на 30 минут").is_none());
         assert!(parse_direct_music_request("включи мои лайки и погаси свет").is_none());
         assert!(parse_direct_music_request("Включи музыку для сна в Яндекс.Музыке").is_some());
+        assert_eq!(
+            parse_direct_music_request("Включи музыку на ЯндексМузыке."),
+            Some(PlayDirect::Yandex { query: "включи музыку на яндексмузыке".into() })
+        );
+        assert_eq!(
+            parse_direct_music_request("Включи музыку для сна. Через ЯндексМузыку."),
+            Some(PlayDirect::Yandex { query: "включи музыку для сна через яндексмузыку".into() })
+        );
+        assert_eq!(
+            parse_direct_music_request("Волну какую-нибудь."),
+            Some(PlayDirect::Wave { mood: String::new(), fresh: false })
+        );
+        assert_eq!(
+            parse_direct_music_request("Ты музыку включи."),
+            Some(PlayDirect::Wave { mood: String::new(), fresh: false })
+        );
+        assert!(parse_direct_music_request("Включи музыку на ЯндексМузыке и поставь таймер на 30 минут").is_none());
         assert!(parse_direct_music_request("включи камин").is_none());
         assert!(parse_direct_music_request("включи песню Белый свет").is_none());
 

@@ -1028,7 +1028,7 @@ impl Engine {
             let lang_q = if lang.trim().is_empty() { "ru" } else { lang.trim() };
             let url = format!("{srv}/stt/wake-check?model=gigaam-v3&lang={lang_q}");
             let fail_open = |why: &str| {
-                if prob >= 0.88 && !e.talking() {
+                if prob >= 0.96 && !e.talking() {
                     if let Some(pid) = hit_tag.as_deref()
                         && !pid.is_empty()
                     {

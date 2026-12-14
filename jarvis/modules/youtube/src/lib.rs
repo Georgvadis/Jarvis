@@ -2092,7 +2092,7 @@ impl Youtube {
                     }
                     let seed = random::<8>().map(u64::from_le_bytes).unwrap_or(0) as usize;
                     let start = seed % cands.len();
-                    for off in 0..cands.len().min(3) {
+                    for off in 0..cands.len().min(2) {
                         let pl = cands[(start + off) % cands.len()];
                         if let Ok(t) = self.remote.ytm_playlist_tracks(&pl.id, 60, allow_long).await
                             && !t.is_empty()
@@ -2182,7 +2182,13 @@ impl Youtube {
                 };
                 let liked = match cached {
                     Some(v) => v,
-                    None => self.remote.liked_tracks(headers, 100).await.unwrap_or_default(),
+                    None => {
+                        let v = self.remote.liked_tracks(headers, 100).await.unwrap_or_default();
+                        if !v.is_empty() {
+                            self.library_cache.lock().await.liked = Some((Instant::now(), v.clone()));
+                        }
+                        v
+                    }
                 };
                 if !liked.is_empty() {
                     let mut cands: Vec<&Track> = liked
@@ -2239,7 +2245,7 @@ impl Youtube {
             if tracks.is_empty() {
                 let seed = random::<8>().map(u64::from_le_bytes).unwrap_or(0) as usize;
                 let n = remote::YTM_DISCOVERY_MOODS.len();
-                for off in 0..n {
+                for off in 0..n.min(3) {
                     let (label, params) = remote::YTM_DISCOVERY_MOODS[(seed + off) % n];
                     if let Ok(pls) = self.remote.ytm_mood_playlists(params).await
                         && !pls.is_empty()

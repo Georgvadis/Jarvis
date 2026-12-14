@@ -38,7 +38,12 @@ pub fn is_night_hour(hour: i8) -> bool {
 pub fn yandex_music_reply(clean_query: &str, profile_name: &str, instructions: &str, is_night: bool) -> String {
     let q = crate::tools::clean_yandex_music_query(clean_query);
     let persona = detect_persona(profile_name, instructions);
-    if q.is_empty() {
+    if q.is_empty()
+        || matches!(
+            q.as_str(),
+            "музыку" | "музыка" | "какую нибудь музыку" | "какую-нибудь музыку"
+        )
+    {
         let t = if is_night {
             pick(&["Тихо включаю Яндекс Музыку.", "Ставлю Яндекс Музыку, отдыхай."])
         } else if persona == PersonaStyle::Playful {

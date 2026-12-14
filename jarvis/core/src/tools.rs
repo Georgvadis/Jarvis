@@ -3600,22 +3600,38 @@ pub fn run_scenario(engine: Arc<crate::engine::Engine>, id: &str) -> Result<Stri
 }
 
 pub(crate) fn format_yandex_music_cmd(query: &str) -> String {
-    let q = query.trim();
-    let low = q.to_lowercase().replace('ё', "е");
-    if low.starts_with("включи ") || low.starts_with("поставь ") || low.starts_with("запусти ") {
-        q.to_string()
-    } else if low.contains("моя волна") || low.contains("мою волну") {
-        format!("включи {q}")
-    } else if low.contains("яндекс") {
-        format!("включи {q}")
+    let clean = clean_yandex_music_query(query);
+    if clean.is_empty()
+        || matches!(
+            clean.as_str(),
+            "музыку"
+                | "музыка"
+                | "какую нибудь музыку"
+                | "какую-нибудь музыку"
+                | "что нибудь послушать"
+                | "что-нибудь послушать"
+                | "моя волна"
+                | "мою волну"
+                | "волну"
+                | "волну какую нибудь"
+                | "какую нибудь волну"
+        )
+    {
+        "включи мою волну".into()
+    } else if clean.starts_with("для ") || clean.starts_with("под ") || clean.starts_with("про ") {
+        format!("включи музыку {clean}")
     } else {
-        format!("включи в яндекс музыке {q}")
+        format!("включи {clean}")
     }
 }
 
 /// Запрос без глагола и упоминаний платформы: «музыку для сна».
 pub(crate) fn clean_yandex_music_query(query: &str) -> String {
-    let mut s = query.to_lowercase().replace('ё', "е").replace('.', " ");
+    let mut s = query
+        .to_lowercase()
+        .replace('ё', "е")
+        .replace('.', " ")
+        .replace("яндексмузык", "яндекс музык");
     s = s.split_whitespace().collect::<Vec<_>>().join(" ");
     for verb in ["включи ", "поставь ", "запусти ", "сыграй ", "воспроизведи "] {
         if let Some(rest) = s.strip_prefix(verb) {
@@ -3624,6 +3640,10 @@ pub(crate) fn clean_yandex_music_query(query: &str) -> String {
         }
     }
     for phrase in [
+        "через яндекс музыку",
+        "через яндекс музыке",
+        "через яндекс музыка",
+        "через яндекс",
         "в яндекс музыке",
         "на яндекс музыке",
         "в яндексе",
@@ -3631,20 +3651,36 @@ pub(crate) fn clean_yandex_music_query(query: &str) -> String {
         "яндекс музыку",
         "яндекс музыке",
         "яндекс музыка",
+        "яндекс",
     ] {
         s = s.replace(phrase, " ");
     }
-    s.split_whitespace()
+    let mut clean = s
+        .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
         .trim_matches(|c: char| !c.is_alphanumeric())
-        .to_string()
+        .to_string();
+    for tail in [" через", " на", " в"] {
+        if let Some(rest) = clean.strip_suffix(tail) {
+            clean = rest.trim().to_string();
+        }
+    }
+    if matches!(clean.as_str(), "через" | "на" | "в") {
+        clean.clear();
+    }
+    clean
 }
 
 /// Короткое озвучиваемое подтверждение запуска Яндекс Музыки без служебных слов запроса.
 pub(crate) fn format_yandex_music_reply(query: &str) -> String {
     let clean = clean_yandex_music_query(query);
-    if clean.is_empty() {
+    if clean.is_empty()
+        || matches!(
+            clean.as_str(),
+            "музыку" | "музыка" | "какую нибудь музыку" | "какую-нибудь музыку"
+        )
+    {
         "Включил Яндекс Музыку.".into()
     } else {
         format!("Включил в Яндекс Музыке: {clean}.")
@@ -4416,7 +4452,22 @@ mod tests {
     fn yandex_music_reply_is_clean() {
         assert_eq!(format_yandex_music_reply("включи музыку для сна в яндекс музыке"), "Включил в Яндекс Музыке: музыку для сна.");
         assert_eq!(format_yandex_music_reply("включи яндекс музыку"), "Включил Яндекс Музыку.");
+        assert_eq!(format_yandex_music_reply("включи музыку на яндексмузыке"), "Включил Яндекс Музыку.");
+        assert_eq!(format_yandex_music_reply("включи какую-нибудь музыку на яндексмузыке"), "Включил Яндекс Музыку.");
+        assert_eq!(format_yandex_music_reply("включи музыку через яндекс музыку"), "Включил Яндекс Музыку.");
+        assert_eq!(format_yandex_music_reply("включи музыку для сна. через яндексмузыку"), "Включил в Яндекс Музыке: музыку для сна.");
+        assert_eq!(format_yandex_music_reply("включи другую музыку на яндексмузыке"), "Включил в Яндекс Музыке: другую музыку.");
         assert_eq!(format_yandex_music_reply("моя волна"), "Включил в Яндекс Музыке: моя волна.");
+
+        assert_eq!(format_yandex_music_cmd("включи музыку на яндексмузыке"), "включи мою волну");
+        assert_eq!(format_yandex_music_cmd("включи какую-нибудь музыку на яндексмузыке"), "включи мою волну");
+        assert_eq!(format_yandex_music_cmd("включи другую музыку на яндексмузыке"), "включи другую музыку");
+        assert_eq!(format_yandex_music_cmd("включи музыку через яндекс музыку"), "включи мою волну");
+        assert_eq!(format_yandex_music_cmd("включи музыку для сна. через яндексмузыку"), "включи музыку для сна");
+        assert_eq!(format_yandex_music_cmd("включи музыку для сна в яндекс музыке"), "включи музыку для сна");
+        assert_eq!(format_yandex_music_cmd("включи яндекс музыку"), "включи мою волну");
+        assert_eq!(format_yandex_music_cmd("включи мою волну в яндекс музыке"), "включи мою волну");
+        assert_eq!(format_yandex_music_cmd("для сна"), "включи музыку для сна");
     }
 
     #[test]
