@@ -5,7 +5,7 @@
   import { profilePath } from "#helpers/paths.js";
   import { activity, fmtClock, refreshActivity, runActivityNext, runScenario, stopActivityItem, summarizeActivity } from "#state/activity.js";
   import { getPanel } from "#state/panelContext.js";
-  import { S, readOrb, refreshRoute, reload, speaker } from "#state/panelState.js";
+  import { S, journal, readOrb, reload, speaker } from "#state/panelState.js";
   import HomeAmbient from "./HomeAmbient/HomeAmbient.svelte";
   import HomeChat from "./HomeChat/HomeChat.svelte";
   import { readOverview } from "./HomeOverview/overview.js";
@@ -41,6 +41,25 @@
   let isMobile = $state(false);
   let orbState = $state(readOrb().state);
   let switchDir = $state("");
+  let lastAnswer = $state({ key: "", text: "" });
+  let dismissedBubbleKey = $state("");
+
+  let showComicBubble = $derived(
+    rightPanel !== "chat"
+      && (orbState === "thinking" || (Boolean(lastAnswer.text) && lastAnswer.key !== dismissedBubbleKey)),
+  );
+
+  function readLastAnswer() {
+    const list = Array.isArray(journal) ? journal : [];
+    for (const turn of list) {
+      if (turn?.route === "ложное срабатывание") continue;
+      if (turn?.answer && String(turn.answer).trim()) {
+        const text = String(turn.answer).trim();
+        return { key: `${turn.id ?? turn.ts ?? ""}:${text.slice(0, 24)}`, text };
+      }
+    }
+    return { key: "", text: "" };
+  }
 
   let presence = $derived($activity.presence || { state: "unknown" });
   let ambActive = $derived($activity.ambient?.active || "");
@@ -92,6 +111,7 @@
     sys = S.sys || {};
     isTalking = Boolean(S.speaker?.talking);
     orbState = readOrb().state;
+    lastAnswer = readLastAnswer();
     chat?.refresh();
   }
 
@@ -140,7 +160,6 @@
       await reload();
       refresh();
       toast(`Активен: ${p.name}`);
-      refreshRoute();
     } catch (e) {
       toast(e.message, true);
     } finally {
@@ -318,16 +337,45 @@
         </button>
       </div>
 
-      {#key activeProfile?.id || "default"}
-        <AvatarOrb3D
-          profile={activeProfile}
-          orbState={orbState}
-          switchDir={switchDir}
-          size={isMobile ? 188 : 276}
-          title={isTalking ? "Остановить разговор" : "Нажмите, чтобы поговорить"}
-          onclick={toggleTalk}
-        />
-      {/key}
+      <div class="orbital-orb-stage">
+        {#key activeProfile?.id || "default"}
+          <AvatarOrb3D
+            profile={activeProfile}
+            orbState={orbState}
+            switchDir={switchDir}
+            size={isMobile ? 176 : 248}
+            title={isTalking ? "Остановить разговор" : "Нажмите, чтобы поговорить"}
+            onclick={toggleTalk}
+          />
+        {/key}
+
+        {#if showComicBubble}
+          <div class="comic-bubble glass-over-media" role="status" aria-live="polite">
+            <button
+              type="button"
+              class="comic-bubble-body"
+              title="Открыть полный диалог"
+              onclick={() => toggleRight("chat")}
+            >
+              {#if orbState === "thinking"}
+                <span class="comic-dots" aria-label="Думает"><i></i><i></i><i></i></span>
+              {:else}
+                {#key lastAnswer.key}
+                  <p class="comic-text">{lastAnswer.text}</p>
+                {/key}
+              {/if}
+            </button>
+            {#if orbState !== "thinking"}
+              <button
+                type="button"
+                class="comic-close"
+                aria-label="Скрыть реплику"
+                onclick={(e) => { e.stopPropagation(); dismissedBubbleKey = lastAnswer.key; }}
+              >{@html icon("x")}</button>
+            {/if}
+          </div>
+        {/if}
+      </div>
 
       <!-- Правая дуга орбиты: Диалог · Соседи · Сценарии -->
       <div class="orbital-arc right">
