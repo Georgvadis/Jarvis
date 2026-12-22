@@ -31,8 +31,11 @@
   let chat = $state();
   let now = $state(new Date());
 
-  let activePanel = $state("chat"); // "chat" | "ambient" | "tools" | "scenes" | null
+  // Независимые плавающие крылья вокруг всегда центрированного ассистента
+  let leftPanel = $state(null);  // "ambient" | "tools" | null
+  let rightPanel = $state(null); // "chat" | "scenes" | null
   let chatExpanded = $state(false);
+  let quickDraft = $state("");
   let busy = $state("");
   let pcBusy = $state("");
   let isMobile = $state(false);
@@ -91,8 +94,40 @@
     chat?.refresh();
   }
 
-  function togglePanel(id) {
-    activePanel = activePanel === id ? null : id;
+  function handleKeydown(event) {
+    if (event.key === "Escape" && (leftPanel || rightPanel)) {
+      if (rightPanel) rightPanel = null;
+      else leftPanel = null;
+    }
+  }
+
+  function toggleLeft(id) {
+    leftPanel = leftPanel === id ? null : id;
+    if (isMobile && leftPanel) rightPanel = null;
+  }
+
+  function toggleRight(id) {
+    rightPanel = rightPanel === id ? null : id;
+    if (rightPanel !== "chat") chatExpanded = false;
+    if (isMobile && rightPanel) leftPanel = null;
+  }
+
+  async function sendQuick(event) {
+    event?.preventDefault();
+    const text = quickDraft.trim();
+    if (!text || busy) return;
+    busy = "say";
+    try {
+      quickDraft = "";
+      rightPanel = "chat";
+      if (isMobile) leftPanel = null;
+      await api("POST", "/api/say", { text, speak: true });
+      await poll();
+    } catch (e) {
+      toast(e.message, true);
+    } finally {
+      busy = "";
+    }
   }
 
   async function switchProfile(p) {
@@ -227,6 +262,8 @@
   }
 </script>
 
+<svelte:window onkeydown={handleKeydown} />
+
 <div class="orbital-home" class:lit={fireplaceOn}>
   <!-- Верхняя тихая телеметрия -->
   <div class="orbital-meta-row">
@@ -243,7 +280,7 @@
     <HomeStrip {activeProfile} {sys} />
   </div>
 
-  <!-- Центрированный фокус: 3D WebGL-орб + 2.5D-портрет и соседние ассистенты -->
+  <!-- Постоянно центрированный ассистент с воздухом вокруг -->
   <section class="orbital-hero" aria-label="Активный ассистент">
     <div class="orbital-focal">
       <div class="orbital-side left">
@@ -266,7 +303,7 @@
       <AvatarOrb3D
         profile={activeProfile}
         orbState={orbState}
-        size={isMobile ? 148 : 188}
+        size={isMobile ? 148 : 196}
         title={isTalking ? "Остановить разговор" : "Нажмите, чтобы поговорить"}
         onclick={toggleTalk}
       />
@@ -329,20 +366,20 @@
       </div>
     {/if}
 
-    <!-- Орбитальные спутники (прогрессивное раскрытие без перегруза) -->
-    <div class="orbital-satellites" role="tablist" aria-label="Пульт ассистента">
-      <button type="button" role="tab" aria-selected={activePanel === "chat"} class="orbital-sat-btn" class:on={activePanel === "chat"} onclick={() => togglePanel("chat")}>
-        {@html icon("send")}<span>Диалог</span>
-      </button>
-      <button type="button" role="tab" aria-selected={activePanel === "ambient"} class="orbital-sat-btn" class:on={activePanel === "ambient"} onclick={() => togglePanel("ambient")}>
+    <!-- Орбитальные спутники вокруг центра -->
+    <div class="orbital-satellites" role="tablist" aria-label="Панели вокруг ассистента">
+      <button type="button" role="tab" aria-selected={leftPanel === "ambient"} class="orbital-sat-btn" class:on={leftPanel === "ambient"} onclick={() => toggleLeft("ambient")}>
         {@html icon("flame")}<span>Уют</span>
         {#if ambActive}<span class="sdot ok"></span>{/if}
       </button>
-      <button type="button" role="tab" aria-selected={activePanel === "tools"} class="orbital-sat-btn" class:on={activePanel === "tools"} onclick={() => togglePanel("tools")}>
+      <button type="button" role="tab" aria-selected={leftPanel === "tools"} class="orbital-sat-btn" class:on={leftPanel === "tools"} onclick={() => toggleLeft("tools")}>
         {@html icon("clock")}<span>Таймеры и дом</span>
         {#if activeTimers.length || nonAmbientLive.length}<span class="sdot"></span>{/if}
       </button>
-      <button type="button" role="tab" aria-selected={activePanel === "scenes"} class="orbital-sat-btn" class:on={activePanel === "scenes"} onclick={() => togglePanel("scenes")}>
+      <button type="button" role="tab" aria-selected={rightPanel === "chat"} class="orbital-sat-btn" class:on={rightPanel === "chat"} onclick={() => toggleRight("chat")}>
+        {@html icon("send")}<span>Диалог</span>
+      </button>
+      <button type="button" role="tab" aria-selected={rightPanel === "scenes"} class="orbital-sat-btn" class:on={rightPanel === "scenes"} onclick={() => toggleRight("scenes")}>
         {@html icon("sparkles")}<span>Сценарии</span>
         {#if focusRunning}<span class="sdot ok"></span>{/if}
       </button>
@@ -350,21 +387,37 @@
         {@html icon("sliders")}<span>Характер</span>
       </a>
     </div>
+
+    <!-- Компактная строка быстрого сообщения прямо под центром -->
+    <form class="orbital-quick-form glass-island" onsubmit={sendQuick}>
+      <input
+        type="text"
+        bind:value={quickDraft}
+        placeholder={`Написать ${activeProfile?.name || "ассистенту"}…`}
+        aria-label="Быстрое сообщение"
+      />
+      <button type="submit" class="btn primary sm" disabled={!quickDraft.trim() || busy === "say"} aria-label="Отправить">
+        {@html icon("send")}
+      </button>
+    </form>
   </section>
 
-  <!-- Центрированная раскрывающаяся рабочая панель -->
-  {#if activePanel}
-    <div class="orbital-workbench" class:expanded={chatExpanded && activePanel === "chat"}>
-      {#if activePanel === "chat"}
-        <section class="tg" id="home-chat" aria-label="Переписка с ассистентом">
-          <HomeChat {poll} expanded={chatExpanded} onToggleExpand={() => { chatExpanded = !chatExpanded; }} bind:this={chat} />
-        </section>
-      {:else if activePanel === "ambient"}
-        <section class="card lounge-card-compact" aria-label="Атмосфера и эмбиент">
+  <!-- Левое плавающее стеклянное крыло: Уют / Таймеры и дом -->
+  {#if leftPanel}
+    <aside class="orbital-wing left glass-over-media" aria-label={leftPanel === "ambient" ? "Уют и атмосфера" : "Таймеры и дом"}>
+      <header class="orbital-wing-head">
+        <span class="orbital-wing-title">
+          {@html icon(leftPanel === "ambient" ? "flame" : "clock")}
+          <span>{leftPanel === "ambient" ? "Уют и атмосфера" : "Таймеры и дом"}</span>
+        </span>
+        <button type="button" class="ib" onclick={() => { leftPanel = null; }} title="Свернуть" aria-label="Свернуть панель">
+          {@html icon("x")}
+        </button>
+      </header>
+      <div class="orbital-wing-body thin-scroll">
+        {#if leftPanel === "ambient"}
           <HomeAmbient embedded={true} />
-        </section>
-      {:else if activePanel === "tools"}
-        <section class="card orbital-tools-card" aria-label="Таймеры и дом">
+        {:else}
           <div class="lounge-section-lbl">
             <span>Быстрый таймер</span>
             <a class="quick-link" href="/studio?tab=schedule">Расписание {@html icon("right")}</a>
@@ -435,9 +488,40 @@
               {@html icon("right")}
             </a>
           {/if}
+        {/if}
+      </div>
+    </aside>
+  {/if}
+
+  <!-- Правое плавающее стеклянное крыло: Диалог (целиком над SpeakerDock!) / Сценарии -->
+  {#if rightPanel}
+    <aside
+      class="orbital-wing right glass-over-media"
+      class:chat-wing={rightPanel === "chat"}
+      class:expanded={rightPanel === "chat" && chatExpanded}
+      aria-label={rightPanel === "chat" ? "Диалог с ассистентом" : "Сценарии дома"}
+    >
+      {#if rightPanel === "chat"}
+        <section class="tg" id="home-chat" aria-label="Переписка с ассистентом">
+          <HomeChat
+            {poll}
+            expanded={chatExpanded}
+            onToggleExpand={() => { chatExpanded = !chatExpanded; }}
+            onClose={() => { rightPanel = null; chatExpanded = false; }}
+            bind:this={chat}
+          />
         </section>
-      {:else if activePanel === "scenes"}
-        <section class="card orbital-scenes-card" aria-label="Сценарии дома">
+      {:else}
+        <header class="orbital-wing-head">
+          <span class="orbital-wing-title">
+            {@html icon("sparkles")}
+            <span>Сценарии дома</span>
+          </span>
+          <button type="button" class="ib" onclick={() => { rightPanel = null; }} title="Свернуть" aria-label="Свернуть панель">
+            {@html icon("x")}
+          </button>
+        </header>
+        <div class="orbital-wing-body thin-scroll">
           <div class="orbital-scenes-head">
             <button type="button" class="btn hearth-pill-btn" class:on={focusRunning} disabled={busy === "focus"} onclick={toggleFocus}>
               {@html icon("bolt")}
@@ -448,7 +532,7 @@
               <span>Брифинг</span>
             </button>
           </div>
-          <div class="scene-ribbon">
+          <div class="orbital-scenes-stack">
             {#each BASE_SCENES as sc (sc.id)}
               <button type="button" class="scene-tile" data-sc={sc.id} disabled={Boolean(busy)} onclick={() => triggerScene(sc.id)}>
                 <span class="scene-badge">{@html icon(sc.ic)}</span>
@@ -468,12 +552,12 @@
               </button>
             {/each}
           </div>
-        </section>
+        </div>
       {/if}
-    </div>
+    </aside>
   {/if}
 
-  {#if isMobile}
+  {#if isMobile && !leftPanel && !rightPanel}
     <div class="mobile-only-cards">
       <HomePlayer />
       <HomeVolume />

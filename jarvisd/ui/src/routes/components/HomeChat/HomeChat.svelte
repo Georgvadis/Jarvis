@@ -7,7 +7,7 @@
   import { chatMessages } from "./messages.js";
   import Message from "./Message/Message.svelte";
 
-  let { poll, expanded = false, onToggleExpand = null } = $props();
+  let { poll, expanded = false, onToggleExpand = null, onClose = null } = $props();
   const controller = new AbortController();
   const { signal } = controller;
   let snapshot = $state.raw(readChat());
@@ -376,6 +376,11 @@
       title={expanded ? "Свернуть чат" : "Развернуть чат"}
       aria-label={expanded ? "Свернуть чат" : "Развернуть чат"}>
       {@html icon(expanded ? "minimize" : "maximize")}
+    </button>
+  {/if}
+  {#if onClose}
+    <button class="ib lg" type="button" onclick={onClose} title="Закрыть панель чата" aria-label="Закрыть панель чата">
+      {@html icon("x")}
     </button>
   {/if}
 </header>

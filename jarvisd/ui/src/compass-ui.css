@@ -2526,7 +2526,7 @@ body.hearth-lit {
 
 .app.orbital-shell .stage-column {
   width: 100%;
-  max-width: 1240px;
+  max-width: 1400px;
   margin-inline: auto;
   min-height: calc(100dvh - 82px);
 }
@@ -2656,6 +2656,7 @@ body.hearth-lit {
   height: 100%;
   display: block;
   pointer-events: none;
+  border-radius: 9999px;
 }
 .orb3d-ring {
   position: absolute;
@@ -2868,5 +2869,255 @@ body.hearth-lit {
   .orb3d-btn[data-s="listening"] .orb3d-ring,
   .orb3d-btn[data-s="speaking"] .orb3d-ring {
     animation: none !important;
+  }
+}
+
+/* Permanent Centered Assistant Stage (Symmetric 3-Column Orbital Layout on Desktop) */
+.orbital-home {
+  position: relative;
+  min-height: calc(100dvh - 172px);
+  max-width: 1440px;
+  width: 100%;
+  margin-inline: auto;
+  display: grid;
+  grid-template-columns: minmax(310px, 1fr) minmax(420px, 500px) minmax(350px, 1fr);
+  grid-template-rows: auto 1fr;
+  align-items: center;
+  gap: 14px 18px;
+  padding-bottom: 12px;
+}
+.orbital-meta-row {
+  position: static;
+  grid-column: 1 / -1;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.orbital-hero {
+  grid-column: 2;
+  grid-row: 2;
+  width: 100%;
+  padding-top: 8px;
+}
+.orbital-wing {
+  grid-row: 2;
+  position: relative;
+  top: auto;
+  bottom: auto;
+  left: auto;
+  right: auto;
+  width: 100%;
+  min-width: 0;
+  max-width: 380px;
+  height: min(620px, calc(100dvh - 208px));
+  z-index: 38;
+  border-radius: var(--panel-r);
+  background: var(--bg-elevated);
+  border: 1px solid var(--glass-border);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: var(--card-shadow);
+  animation: wing-in-left 260ms var(--ease-spring) both;
+}
+.orbital-wing.left {
+  grid-column: 1;
+  justify-self: start;
+  max-width: 340px;
+}
+.orbital-wing.right {
+  grid-column: 3;
+  justify-self: end;
+  width: 100%;
+  min-width: 340px;
+  max-width: 400px;
+  animation-name: wing-in-right;
+}
+.orbital-wing.right.expanded {
+  position: fixed;
+  top: 76px;
+  bottom: 84px;
+  right: 18px;
+  height: auto;
+  width: min(680px, calc(100vw - 36px));
+  max-width: none;
+  z-index: 50;
+}
+.orbital-wing.glass-over-media {
+  background: rgba(22, 20, 18, 0.94);
+  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  backdrop-filter: blur(22px) saturate(145%);
+}
+[data-theme="light"] .orbital-wing.glass-over-media {
+  background: rgba(255, 253, 248, 0.96);
+}
+@keyframes wing-in-left {
+  from { opacity: 0; transform: translateX(-20px) scale(0.985); }
+  to   { opacity: 1; transform: translateX(0) scale(1); }
+}
+@keyframes wing-in-right {
+  from { opacity: 0; transform: translateX(20px) scale(0.985); }
+  to   { opacity: 1; transform: translateX(0) scale(1); }
+}
+
+.orbital-wing-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px 10px 14px;
+  border-bottom: 1px solid var(--glass-sep);
+  flex: none;
+}
+.orbital-wing-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--fg-primary);
+}
+.orbital-wing-title .ic { width: 15px; height: 15px; color: var(--acc-ink); }
+.orbital-wing-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px;
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+.orbital-scenes-stack {
+  display: grid;
+  gap: 8px;
+}
+
+/* Chat inside right wing fills exact available height above SpeakerDock */
+/* Keep satellites & quick-prompt bar comfortably centered in column 2 */
+.orbital-quick-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  max-width: 440px;
+  margin-top: 6px;
+  padding: 5px 5px 5px 14px;
+  border-radius: 9999px;
+}
+.orbital-quick-form input[type="text"] {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 30px;
+  padding: 0;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  font-size: 13px;
+  color: var(--fg-primary);
+}
+.orbital-quick-form .btn.sm {
+  border-radius: 9999px;
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+  flex: none;
+}
+.orbital-satellites { max-width: 520px; }
+
+@media (max-width: 1120px) {
+  .orbital-home {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+  .orbital-wing,
+  .orbital-wing.left,
+  .orbital-wing.right {
+    position: fixed;
+    top: 76px;
+    bottom: 84px;
+    width: min(380px, calc(100vw - 32px));
+    max-width: none;
+    height: auto;
+    z-index: 48;
+  }
+  .orbital-wing.left { left: 16px; }
+  .orbital-wing.right { right: 16px; }
+}
+.orbital-wing.chat-wing .tg {
+  height: 100% !important;
+  min-height: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+.orbital-wing .tg-h {
+  background: var(--glass-bg-dense);
+  border-bottom: 1px solid var(--glass-sep);
+  flex: none;
+}
+.orbital-wing .tg-body {
+  background: transparent;
+}
+.orbital-wing .tg-f {
+  padding: 8px 12px 12px;
+  background: var(--glass-bg-dense);
+  flex: none;
+}
+/* Remove redundant hollow ring circle beside name inside chat header */
+.orbital-wing .tg-h .tg-av .ringbox { display: none !important; }
+.orbital-wing .tg-h .tg-av {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.orbital-wing .tg-h .tg-av .av {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+}
+.orbital-wing .tg-f {
+  padding: 8px 12px 12px;
+}
+
+@media (max-width: 860px) {
+  .orbital-home {
+    min-height: 0;
+    justify-content: flex-start;
+  }
+  .orbital-meta-row {
+    position: static;
+  }
+  .orbital-hero {
+    padding-top: 8px;
+  }
+  .orbital-wing,
+  .orbital-wing.left,
+  .orbital-wing.right,
+  .orbital-wing.right.expanded {
+    left: 10px;
+    right: 10px;
+    top: auto;
+    bottom: calc(68px + env(safe-area-inset-bottom));
+    width: auto;
+    max-height: 74dvh;
+    height: min(560px, 74dvh);
+    border-radius: 18px;
+    z-index: 52;
+    animation-name: wing-in-bottom;
+  }
+  @keyframes wing-in-bottom {
+    from { opacity: 0; transform: translateY(20px); }
+    to   { opacity: 1; transform: translateY(0); }
   }
 }
