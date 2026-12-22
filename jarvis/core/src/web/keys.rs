@@ -300,6 +300,8 @@ mod tests {
                 {"name": "models/gemini-2.5-flash-001", "displayName": "Gemini 2.5 Flash 001", "supportedGenerationMethods": ["generateContent"]},
                 {"name": "models/gemini-2.5-flash", "displayName": "Gemini 2.5 Flash", "supportedGenerationMethods": ["generateContent"]},
                 {"name": "models/gemini-4-live", "displayName": "Gemini 4 Live", "supportedGenerationMethods": ["bidiGenerateContent", "generateContent"]},
+                {"name": "models/gemini-nano-banana-3", "displayName": "Nano Banana 3", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-omni-1.2-flash", "displayName": "Gemini Omni 1.2 Flash", "supportedGenerationMethods": ["generateContent"]},
                 {"name": "models/gemini-2.5-flash-native-audio-preview", "supportedGenerationMethods": ["bidiGenerateContent", "generateContent"]}
             ]
         });
@@ -447,7 +449,7 @@ fn parse_gemini_models(val: &Value) -> Vec<Value> {
                     let excluded = [
                         "embedding", "aqa", "imagen", "veo", "tts", "native-audio", "live", "image", "robotics",
                         "transcribe", "translate", "customtools", "computer-use", "deep-research", "vision", "-exp",
-                        "experimental", "audio", "dialog", "tuning", "-latest",
+                        "experimental", "audio", "dialog", "tuning", "-latest", "nano-banana", "omni",
                     ]
                     .iter()
                     .any(|bad| low.contains(bad));
