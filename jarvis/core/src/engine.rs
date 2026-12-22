@@ -592,6 +592,7 @@ pub fn llm_missing(host: &Host, s: &Settings, p: &Profile) -> String {
                 String::new()
             }
         }
+        "ollama" => String::new(),
         id @ ("openai" | "live" | "gemini" | "grok") => key_missing(host, s, id),
         id => {
             if host.supports_chat(id) {
@@ -3374,5 +3375,21 @@ mod tests {
             super::Engine::resolve_spotcmd_volume_intent("тише", None),
             Some(VolumeIntent::Down(5))
         );
+    }
+
+    #[test]
+    fn llm_missing_accepts_builtin_local_ollama_provider() {
+        let dir = std::env::temp_dir().join("jarvis-llm-missing-test");
+        let _ = std::fs::create_dir_all(&dir);
+        let host = super::Host::new(dir, crate::plugins::Hooks::default());
+        let s = crate::settings::Settings::default();
+        let p = crate::settings::Profile {
+            mode: "classic".into(),
+            engine: "classic".into(),
+            llm_engine: "ollama".into(),
+            llm_plugin: "ollama".into(),
+            ..crate::settings::Profile::default()
+        };
+        assert_eq!(super::llm_missing(&host, &s, &p), "");
     }
 }

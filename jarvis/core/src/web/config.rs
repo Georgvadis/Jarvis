@@ -310,7 +310,7 @@ pub async fn profile(State(app): State<App>, Json(mut p): Json<Profile>) -> Resp
         if p.llm_engine.is_empty() && !p.llm_plugin.is_empty() {
             p.llm_engine = p.llm_plugin.clone();
         }
-        if matches!(p.llm_engine.as_str(), "" | "openai" | "chatgpt" | "gemini" | "grok") {
+        if matches!(p.llm_engine.as_str(), "" | "openai" | "chatgpt" | "gemini" | "grok" | "ollama") {
             p.llm_plugin.clear();
         } else {
             p.llm_plugin = p.llm_engine.clone();
