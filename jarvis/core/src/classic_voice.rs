@@ -720,13 +720,13 @@ impl Classic {
                 &whisper_hint,
             );
             let speech_started = Arc::new(AtomicBool::new(false));
-            let filler_handle = {
+            let filler_handle = if crate::humanize::needs_wait_filler(command) {
                 let me_f = self.clone();
                 let ctx_f = context.clone();
                 let started = speech_started.clone();
                 let cmd_f = command.to_string();
                 Some(tokio::spawn(async move {
-                    tokio::time::sleep(Duration::from_millis(1200)).await;
+                    tokio::time::sleep(Duration::from_millis(2600)).await;
                     if me_f.generation.load(Ordering::SeqCst) != generation
                         || ctx_f.has_spoken_turn.load(Ordering::SeqCst)
                         || started.swap(true, Ordering::SeqCst)
@@ -742,6 +742,8 @@ impl Classic {
                         let _ = me_f.send_pcm_samples_ctx(Some(&ctx_f), &pcm, generation).await;
                     }
                 }))
+            } else {
+                None
             };
             let t_llm0 = std::time::Instant::now();
             // Идём сразу в основной потоковый LLM без блокирующего ожидания локального Ollama;
@@ -779,6 +781,41 @@ impl Classic {
                         None
                     }
                 }
+            } else if llm_provider == "gemini" && !crate::humanize::needs_wait_filler(text) {
+                let (delta_tx, delta_rx) = mpsc::unbounded_channel::<String>();
+                let me_s = self.clone();
+                let ctx_s = context.clone();
+                let stream_task = tokio::spawn(async move {
+                    me_s.speak_stream_deltas(&ctx_s, delta_rx, generation, is_whisper).await
+                });
+                match crate::llm::ask_gemini_stream(
+                    &context.settings,
+                    &context.profile,
+                    context.proxy.as_deref(),
+                    &sys_prompt,
+                    &history,
+                    text,
+                    &defs,
+                    context.gemini_pool.as_deref(),
+                    delta_tx,
+                )
+                .await
+                {
+                    Ok(r) => {
+                        let spoken = stream_task.await.ok().and_then(|res| res.ok()).unwrap_or(0);
+                        if spoken > 0 && r.final_streamed {
+                            already_spoken = true;
+                        }
+                        Some(r)
+                    }
+                    Err(e) => {
+                        stream_task.abort();
+                        if e != "tool_call" {
+                            log::debug!("Gemini stream: {e}, перехожу на стандартный путь");
+                        }
+                        None
+                    }
+                }
             } else {
                 None
             };
@@ -800,7 +837,7 @@ impl Classic {
                     let mut h=context.history.lock().unwrap();
                     h.push(crate::llm::Turn{role:"user",content:text.to_owned()});
                     h.push(crate::llm::Turn{role:"assistant",content:display_reply.clone()});
-                    if h.len()>12{let drop_n=h.len()-12;h.drain(..drop_n);}
+                    if h.len()>20{let drop_n=h.len()-20;h.drain(..drop_n);}
                 } else if let Some(modes) = &context.tools.modes {
                     modes.push_turn(text, &display_reply);
                 }

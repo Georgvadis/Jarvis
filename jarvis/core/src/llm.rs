@@ -297,6 +297,153 @@ fn resolve_primary_provider<'a>(s: &Settings, p: &'a Profile) -> Result<&'a str,
     Ok(id)
 }
 
+pub fn adaptive_temperature(text: &str, reply_style: &str) -> f32 {
+    let low = text.to_lowercase();
+    if reply_style == "story"
+        || [
+            "расскажи", "сказк", "истори", "придумай", "сочини", "пошути", "анекдот",
+            "факт", "интересн", "посоветуй", "что посмотреть", "что почитать", "легенд",
+        ]
+        .iter()
+        .any(|w| low.contains(w))
+    {
+        return 0.90;
+    }
+    if [
+        "включи", "выключи", "таймер", "будильник", "громче", "тише", "громкост",
+        "погод", "курс", "сколько врем", "экран", "напомни", "заметк", "телеграм",
+        "свет", "поставь", "стоп", "пауза", "дальше", "следующ",
+    ]
+    .iter()
+    .any(|w| low.contains(w))
+    {
+        return 0.25;
+    }
+    0.75
+}
+
+fn gemini_stream_client(proxy: Option<&crate::vpn::Proxy>) -> Result<reqwest::Client, String> {
+    let tun_key = match proxy.map(|p| p.route("gemini")) {
+        Some(crate::vpn::Route::Tunnel(t)) => Some((t.socks, t.user, t.pass)),
+        Some(crate::vpn::Route::Blocked(why)) => return Err(why),
+        Some(crate::vpn::Route::Direct) | None => None,
+    };
+    let mut builder = reqwest::Client::builder()
+        .user_agent(crate::net::user_agent())
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(8))
+        .timeout(Duration::from_secs(60));
+    if let Some((ref socks, ref user, ref pass)) = tun_key {
+        let p = reqwest::Proxy::all(format!("socks5h://{socks}"))
+            .map_err(|e| e.to_string())?
+            .basic_auth(user, pass);
+        builder = builder.proxy(p);
+    }
+    builder.build().map_err(|e| e.to_string())
+}
+
+pub async fn ask_gemini_stream(
+    s: &Settings,
+    p: &Profile,
+    proxy: Option<&crate::vpn::Proxy>,
+    instructions: &str,
+    history: &[Turn],
+    text: &str,
+    defs: &[Value],
+    gemini_pool: Option<&crate::gemini_pool::GeminiPool>,
+    delta_tx: tokio::sync::mpsc::UnboundedSender<String>,
+) -> Result<AskReply, String> {
+    use futures_util::StreamExt;
+    let client = gemini_stream_client(proxy)?;
+    let all_keys = crate::gemini_pool::effective_keys(&s.gemini_keys, &s.gemini_key);
+    if all_keys.is_empty() {
+        return Err("Добавьте ключ Gemini в «Подключениях»".into());
+    }
+    let gem_models = gemini_candidate_models(p.effective_llm_model());
+    let key_and_model = if let Some(pool) = gemini_pool {
+        let cands = pool.candidates(&all_keys, &s.gemini_key, &gem_models, crate::gemini_pool::now_unix());
+        cands.into_iter().next().map(|c| (c.key, c.model))
+    } else {
+        gem_models.first().cloned().map(|m| (all_keys[0].clone(), m))
+    };
+    let Some((key, model)) = key_and_model else {
+        return Err("Все ключи Gemini в лимите".into());
+    };
+    let temp = adaptive_temperature(text, &p.reply_style);
+    let mut contents: Vec<Value> = history
+        .iter()
+        .map(|t| json!({"role": if t.role == "assistant" { "model" } else { "user" }, "parts": [{"text": t.content}]}))
+        .collect();
+    contents.push(json!({"role": "user", "parts": [{"text": text}]}));
+    let declarations = crate::gemini::declarations(defs);
+    let mut body = json!({
+        "contents": contents,
+        "systemInstruction": {"parts": [{"text": instructions}]},
+        "generationConfig": {"temperature": temp}
+    });
+    if !declarations.is_empty() {
+        body["tools"] = json!([{"functionDeclarations": declarations}]);
+    }
+    let url = format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse&key={key}");
+    let resp = client
+        .post(&url)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("Gemini stream: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("Gemini stream HTTP {}", resp.status().as_u16()));
+    }
+    let mut stream = resp.bytes_stream();
+    let mut buf = String::new();
+    let mut full = String::new();
+    let mut sent_any = false;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| format!("Gemini stream read: {e}"))?;
+        buf.push_str(&String::from_utf8_lossy(&chunk));
+        while let Some(pos) = buf.find('\n') {
+            let line = buf[..pos].trim().to_string();
+            buf.drain(..=pos);
+            let Some(data) = line.strip_prefix("data:").map(str::trim) else {
+                continue;
+            };
+            if data.is_empty() || data == "[DONE]" {
+                continue;
+            }
+            let Ok(val) = serde_json::from_str::<Value>(data) else {
+                continue;
+            };
+            if let Some(parts) = val.pointer("/candidates/0/content/parts").and_then(Value::as_array) {
+                for part in parts {
+                    if part.get("functionCall").is_some() {
+                        return Err("tool_call".into());
+                    }
+                    if let Some(t) = part.get("text").and_then(Value::as_str)
+                        && !t.is_empty()
+                    {
+                        full.push_str(t);
+                        if delta_tx.send(t.to_string()).is_ok() {
+                            sent_any = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if full.trim().is_empty() {
+        return Err("Gemini stream: пустой ответ".into());
+    }
+    if let Some(pool) = gemini_pool {
+        pool.record_success(&key, &model);
+    }
+    Ok(AskReply {
+        text: full,
+        close_dialog: false,
+        final_streamed: sent_any,
+    })
+}
+
 pub async fn ask_with_history_detail_pool(host:&Host,s:&Settings,p:&Profile,instructions:&str,history:&[Turn],text:&str,tools:&Tools,defs:Vec<Value>,gemini_pool:Option<&crate::gemini_pool::GeminiPool>)->Result<AskReply,String>{
     let explicit = p.effective_llm_engine();
     if explicit == "ollama" {
@@ -414,13 +561,22 @@ async fn ask_cloud_provider(
         let req_res: Result<Value, String> = match id {
             "gemini" => {
                 let use_web = p.web_search && crate::chatgpt::should_use_web_search(text);
+                let temp = adaptive_temperature(text, &p.reply_style);
                 let declarations = crate::gemini::declarations(defs);
-                let mut body_no_search = json!({"contents": contents, "systemInstruction": {"parts": [{"text": instructions}]}});
+                let mut body_no_search = json!({
+                    "contents": contents,
+                    "systemInstruction": {"parts": [{"text": instructions}]},
+                    "generationConfig": {"temperature": temp}
+                });
                 if !declarations.is_empty() {
                     body_no_search["tools"] = json!([{"functionDeclarations": declarations}]);
                 }
                 let body_with_search = if use_web {
-                    let mut b = json!({"contents": contents, "systemInstruction": {"parts": [{"text": instructions}]}});
+                    let mut b = json!({
+                        "contents": contents,
+                        "systemInstruction": {"parts": [{"text": instructions}]},
+                        "generationConfig": {"temperature": temp}
+                    });
                     let mut gem_tools = vec![];
                     if !declarations.is_empty() {
                         gem_tools.push(json!({"functionDeclarations": declarations}));
@@ -841,9 +997,11 @@ pub async fn ask_local_ollama(
     let model = preferred_small.as_str();
 
     for _ in 0..4 {
+        let temp = adaptive_temperature(text, &_s.active_profile().reply_style);
         let mut payload = json!({
             "messages": messages,
             "tools": schemas,
+            "temperature": temp,
         });
         if !model.is_empty() {
             payload["model"] = json!(model);
@@ -1277,6 +1435,15 @@ fn decode(id:&str,response:&Value)->Result<(String,Vec<Call>),String>{
     if calls.len()>32{return Err("Модель вернула слишком много инструментов".into());}Ok((answer,calls))
 }
 #[cfg(test)]mod tests{use super::*;
+    #[test]
+    fn adaptive_temperature_matches_intent() {
+        assert!((adaptive_temperature("расскажи интересную историю", "") - 0.90).abs() < 1e-6);
+        assert!((adaptive_temperature("привет", "story") - 0.90).abs() < 1e-6);
+        assert!((adaptive_temperature("поставь таймер на 5 минут", "") - 0.25).abs() < 1e-6);
+        assert!((adaptive_temperature("включи музыку", "") - 0.25).abs() < 1e-6);
+        assert!((adaptive_temperature("как у тебя дела", "") - 0.75).abs() < 1e-6);
+    }
+
     #[test]
     fn is_small_ollama_model_checks_parameter_size() {
         assert!(is_small_ollama_model("qwen3.5:2b"));

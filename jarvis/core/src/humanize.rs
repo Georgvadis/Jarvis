@@ -121,6 +121,16 @@ pub fn sleep_timer_reply(dur: &str, profile_name: &str, instructions: &str) -> S
     t.replace("{dur}", dur)
 }
 
+pub fn needs_wait_filler(command: &str) -> bool {
+    let low = command.to_lowercase();
+    [
+        "экран", "посмотри", "глянь", "поищи", "найди", "погугли", "новости", "курс", "погод",
+        "брифинг", "сводк", "подкаст", "дебат", "включи", "поставь",
+    ]
+    .iter()
+    .any(|w| low.contains(w))
+}
+
 pub fn wait_filler(command: &str, profile_name: &str, instructions: &str, is_night: bool) -> &'static str {
     let low = command.to_lowercase();
     if is_night {
@@ -172,6 +182,17 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn needs_wait_filler_only_for_slow_tools() {
+        assert!(needs_wait_filler("что на экране"));
+        assert!(needs_wait_filler("поищи новости про космос"));
+        assert!(needs_wait_filler("какая погода завтра"));
+        assert!(!needs_wait_filler("привет"));
+        assert!(!needs_wait_filler("как дела"));
+        assert!(!needs_wait_filler("расскажи историю"));
+        assert!(!needs_wait_filler("что посмотреть вечером"));
     }
 
     #[test]
