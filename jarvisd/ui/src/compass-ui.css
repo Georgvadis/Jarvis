@@ -2599,8 +2599,8 @@ body.hearth-lit {
 .orbital-neighbor:hover {
   opacity: 1;
   transform: translateY(-2px);
-  background: rgba(128, 128, 128, 0.08);
-  border-color: var(--glass-sep);
+  background: transparent;
+  border-color: transparent;
   color: var(--fg-primary);
 }
 .orbital-neighbor .av {
@@ -3252,5 +3252,159 @@ body.hearth-lit {
     padding: 0 11px;
     font-size: 12px;
     border-radius: 9999px;
+  }
+}
+
+/* ==========================================================================
+   Unified 3D Glass Orb Integration + Continuous Rotation + Swap Animations
+   ========================================================================== */
+
+/* Full circular portrait fused inside the 3D crystal sphere */
+.orb3d-medallion {
+  width: 72%;
+  height: 72%;
+  border-radius: 9999px !important;
+  border: 1.5px solid rgb(var(--orb-rgb) / 0.52);
+  box-shadow:
+    inset 0 0 28px rgba(10, 8, 6, 0.52),
+    0 0 38px -8px rgb(var(--orb-rgb) / 0.48),
+    0 18px 40px -14px rgba(0, 0, 0, 0.72);
+  position: relative;
+  overflow: hidden;
+}
+.orb3d-medallion img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  filter: saturate(1.06) contrast(1.03);
+}
+/* Glass dome reflection & colored Fresnel rim over the portrait */
+.orb3d-glass-dome {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 68% 40% at 34% 18%, rgba(255, 252, 247, 0.36), transparent 66%),
+    radial-gradient(circle at 74% 84%, rgb(var(--orb-rgb) / 0.36), transparent 56%),
+    radial-gradient(circle at 50% 50%, transparent 58%, rgba(10, 8, 6, 0.46) 100%);
+  box-shadow: inset 0 0 0 1px rgba(255, 252, 247, 0.14);
+}
+
+/* Continuous visible orbital ring rotation + glowing spark satellites */
+.orb3d-ring {
+  animation: orb-spin-rev 22s linear infinite;
+}
+.orb3d-ring::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  margin-left: -3px;
+  border-radius: 9999px;
+  background: rgb(var(--orb-rgb));
+  box-shadow: 0 0 10px 2px rgb(var(--orb-rgb) / 0.85);
+}
+.orb3d-ring.r2 {
+  animation: orb-spin 34s linear infinite;
+}
+.orb3d-ring.r2::after {
+  top: auto;
+  bottom: -2.5px;
+  width: 5px;
+  height: 5px;
+  margin-left: -2.5px;
+  opacity: 0.78;
+}
+@keyframes orb-spin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+@keyframes orb-spin-rev {
+  from { transform: rotate(360deg); }
+  to   { transform: rotate(0deg); }
+}
+
+/* Directional 3D character-switch arrival animations */
+.orb3d-btn.swap-left {
+  animation: orb-enter-left 440ms var(--ease-spring) both;
+}
+.orb3d-btn.swap-right {
+  animation: orb-enter-right 440ms var(--ease-spring) both;
+}
+.orb3d-btn.swap-pop {
+  animation: orb-enter-pop 380ms var(--ease-spring) both;
+}
+@keyframes orb-enter-left {
+  from { opacity: 0.3; transform: perspective(900px) translateX(-42px) rotateY(-24deg) scale(0.84); }
+  to   { opacity: 1; transform: perspective(900px) translateX(0) rotateY(0) scale(1); }
+}
+@keyframes orb-enter-right {
+  from { opacity: 0.3; transform: perspective(900px) translateX(42px) rotateY(24deg) scale(0.84); }
+  to   { opacity: 1; transform: perspective(900px) translateX(0) rotateY(0) scale(1); }
+}
+@keyframes orb-enter-pop {
+  from { opacity: 0.35; transform: scale(0.86); }
+  to   { opacity: 1; transform: scale(1); }
+}
+.orbital-identity.swap-fade {
+  animation: id-swap-fade 300ms var(--ease-spring) both;
+}
+@keyframes id-swap-fade {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* Matching circular mini-orb spheres for neighbor assistants */
+.neighbor-orb {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  border-radius: 9999px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border: 1.5px solid rgba(255, 250, 242, 0.22);
+  box-shadow: 0 8px 20px -8px rgba(0, 0, 0, 0.65);
+  transition: transform 220ms var(--ease-spring), border-color 180ms ease, box-shadow 220ms ease;
+}
+.orbital-neighbor:hover .neighbor-orb {
+  transform: scale(1.12);
+  border-color: rgba(var(--tint-rgb) / 0.62);
+  box-shadow: 0 0 18px -2px rgba(var(--tint-rgb) / 0.45), 0 10px 24px -8px rgba(0, 0, 0, 0.7);
+}
+.neighbor-orb .av,
+.orbital-arc .neighbor-orb .av {
+  width: 100%;
+  height: 100%;
+  border-radius: 9999px !important;
+  border: 0 !important;
+}
+.neighbor-orb-dome {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 70% 42% at 32% 18%, rgba(255, 252, 247, 0.34), transparent 66%),
+    radial-gradient(circle at 50% 50%, transparent 56%, rgba(10, 8, 6, 0.42) 100%);
+}
+.orbital-arc .orbital-neighbor-plus {
+  width: 48px;
+  height: 48px;
+  border-radius: 9999px !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orb3d-ring,
+  .orb3d-ring.r2,
+  .orb3d-btn.swap-left,
+  .orb3d-btn.swap-right,
+  .orb3d-btn.swap-pop,
+  .orbital-identity.swap-fade {
+    animation: none !important;
   }
 }

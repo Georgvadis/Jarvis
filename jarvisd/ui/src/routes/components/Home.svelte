@@ -40,6 +40,7 @@
   let pcBusy = $state("");
   let isMobile = $state(false);
   let orbState = $state(readOrb().state);
+  let switchDir = $state("");
 
   let presence = $derived($activity.presence || { state: "unknown" });
   let ambActive = $derived($activity.ambient?.active || "");
@@ -130,9 +131,10 @@
     }
   }
 
-  async function switchProfile(p) {
+  async function switchProfile(p, dir = "pop") {
     if (!p || p.id === activeProfile?.id || busy) return;
     busy = "sw:" + p.id;
+    switchDir = dir;
     try {
       await api("POST", "/api/active", { id: p.id });
       await reload();
@@ -297,10 +299,13 @@
               class="orbital-neighbor"
               disabled={Boolean(busy)}
               title={`Переключиться на «${p.name}»`}
-              onclick={() => switchProfile(p)}
+              onclick={() => switchProfile(p, "left")}
             >
-              <span class={"av c" + (p.color || 1)} class:av-img={Boolean(p.avatar)}>
-                {#if p.avatar}<img src={p.avatar} alt="">{:else}{(p.name || "?")[0]}{/if}
+              <span class="neighbor-orb">
+                <span class={"av c" + (p.color || 1)} class:av-img={Boolean(p.avatar)}>
+                  {#if p.avatar}<img src={p.avatar} alt="">{:else}{(p.name || "?")[0]}{/if}
+                </span>
+                <span class="neighbor-orb-dome" aria-hidden="true"></span>
               </span>
               <span class="orbital-neighbor-name">{p.name}</span>
             </button>
@@ -313,13 +318,16 @@
         </button>
       </div>
 
-      <AvatarOrb3D
-        profile={activeProfile}
-        orbState={orbState}
-        size={isMobile ? 188 : 276}
-        title={isTalking ? "Остановить разговор" : "Нажмите, чтобы поговорить"}
-        onclick={toggleTalk}
-      />
+      {#key activeProfile?.id || "default"}
+        <AvatarOrb3D
+          profile={activeProfile}
+          orbState={orbState}
+          switchDir={switchDir}
+          size={isMobile ? 188 : 276}
+          title={isTalking ? "Остановить разговор" : "Нажмите, чтобы поговорить"}
+          onclick={toggleTalk}
+        />
+      {/key}
 
       <!-- Правая дуга орбиты: Диалог · Соседи · Сценарии -->
       <div class="orbital-arc right">
@@ -334,10 +342,13 @@
               class="orbital-neighbor"
               disabled={Boolean(busy)}
               title={`Переключиться на «${p.name}»`}
-              onclick={() => switchProfile(p)}
+              onclick={() => switchProfile(p, "right")}
             >
-              <span class={"av c" + (p.color || 1)} class:av-img={Boolean(p.avatar)}>
-                {#if p.avatar}<img src={p.avatar} alt="">{:else}{(p.name || "?")[0]}{/if}
+              <span class="neighbor-orb">
+                <span class={"av c" + (p.color || 1)} class:av-img={Boolean(p.avatar)}>
+                  {#if p.avatar}<img src={p.avatar} alt="">{:else}{(p.name || "?")[0]}{/if}
+                </span>
+                <span class="neighbor-orb-dome" aria-hidden="true"></span>
               </span>
               <span class="orbital-neighbor-name">{p.name}</span>
             </button>
@@ -357,7 +368,8 @@
       </div>
     </div>
 
-    <div class="orbital-identity">
+    {#key activeProfile?.id || "default"}
+      <div class="orbital-identity swap-fade">
       {#if activeProfile?.tagline}
         <span class="orbital-kicker">{activeProfile.tagline}</span>
       {/if}
@@ -370,6 +382,7 @@
         </button>
       {/if}
     </div>
+    {/key}
 
     <!-- Мобильный переключатель ассистентов и спутников -->
     {#if neighborProfiles.length}

@@ -2,11 +2,12 @@
   import { onMount } from "svelte";
   import { icon } from "#helpers/core.js";
 
-  /** @type {{ profile?: any, orbState?: string, size?: number, onclick?: (() => void) | null, title?: string }} */
+  /** @type {{ profile?: any, orbState?: string, size?: number, switchDir?: string, onclick?: (() => void) | null, title?: string }} */
   let {
     profile = null,
     orbState = "idle",
     size = 272,
+    switchDir = "",
     onclick = null,
     title = "",
   } = $props();
@@ -85,10 +86,10 @@
       ctx.clearRect(0, 0, px, px);
 
       // Soft outer halo (fades to 0 well before canvas edge)
-      const haloR = px * 0.49;
-      const halo = ctx.createRadialGradient(cx, cy, px * 0.28, cx, cy, haloR);
-      halo.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${Math.min(0.42 * alphaBoost, 0.6)})`);
-      halo.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, ${Math.min(0.14 * alphaBoost, 0.26)})`);
+      const haloR = px * 0.495;
+      const halo = ctx.createRadialGradient(cx, cy, px * 0.30, cx, cy, haloR);
+      halo.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${Math.min(0.46 * alphaBoost, 0.65)})`);
+      halo.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, ${Math.min(0.16 * alphaBoost, 0.28)})`);
       halo.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
       ctx.fillStyle = halo;
       ctx.beginPath();
@@ -97,7 +98,7 @@
 
       // Organic harmonic 3D sphere path
       const steps = 96;
-      const baseR = px * 0.39;
+      const baseR = px * 0.42;
       ctx.save();
       ctx.beginPath();
       for (let i = 0; i <= steps; i++) {
@@ -165,6 +166,9 @@
 <button
   type="button"
   class="orb3d-btn"
+  class:swap-left={switchDir === "left"}
+  class:swap-right={switchDir === "right"}
+  class:swap-pop={switchDir === "pop"}
   data-s={orbState}
   style="--orb-size: {size}px; --orb-rgb: {rgbCss};"
   aria-label={title || (orbState === "listening" ? "Остановить прослушивание" : "Поговорить с ассистентом")}
@@ -186,6 +190,7 @@
     {:else}
       <span class="orb3d-mono">{initial}</span>
     {/if}
+    <span class="orb3d-glass-dome" aria-hidden="true"></span>
   </span>
   <span class="orb3d-voice-badge" class:active={orbState === "listening" || orbState === "speaking"} aria-hidden="true">
     {@html icon(orbState === "listening" || orbState === "speaking" ? "stop" : "mic", orbState === "listening" || orbState === "speaking" ? "solid" : "")}
