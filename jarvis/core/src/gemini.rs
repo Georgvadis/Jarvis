@@ -26,8 +26,9 @@ pub(crate) fn live_setup(model: &str, voice: &str, instructions: &str, language:
         "systemInstruction": {"parts": [{"text": instructions}]},
         "realtimeInputConfig": {
             "automaticActivityDetection": {
-                "endOfSpeechSensitivity": "END_SENSITIVITY_LOW",
-                "silenceDurationMs": 750
+                "startOfSpeechSensitivity": "START_SENSITIVITY_HIGH",
+                "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH",
+                "silenceDurationMs": 500
             }
         },
         "inputAudioTranscription": {},
@@ -89,7 +90,9 @@ mod tests {
         assert!(functions[0].get("parameters").is_none());
         assert_eq!(setup["setup"]["tools"][1], json!({"googleSearch": {}}));
         assert_eq!(setup["setup"]["inputAudioTranscription"], json!({"languageCodes": ["ru-RU"]}));
-        assert_eq!(setup["setup"]["realtimeInputConfig"]["automaticActivityDetection"]["silenceDurationMs"], 750);
+        assert_eq!(setup["setup"]["realtimeInputConfig"]["automaticActivityDetection"]["startOfSpeechSensitivity"], "START_SENSITIVITY_HIGH");
+        assert_eq!(setup["setup"]["realtimeInputConfig"]["automaticActivityDetection"]["endOfSpeechSensitivity"], "END_SENSITIVITY_HIGH");
+        assert_eq!(setup["setup"]["realtimeInputConfig"]["automaticActivityDetection"]["silenceDurationMs"], 500);
         assert!(
             live_setup("model", "voice", "instructions", "", &[], false)["setup"]
                 .get("tools")
