@@ -22,6 +22,31 @@
   let themeOpen = $state(false);
   let dragged = $state("");
   let playing = $state(false);
+  let topHovered = $state(false);
+  let topFocused = $state(false);
+  let topLeaveTimer = null;
+  let topAutoHide = $derived(page === "home");
+  let topRevealed = $derived(!topAutoHide || topHovered || topFocused || asstOpen || themeOpen || cmdOpen);
+
+  function onTopEnter() {
+    if (topLeaveTimer) {
+      clearTimeout(topLeaveTimer);
+      topLeaveTimer = null;
+    }
+    topHovered = true;
+  }
+
+  function onTopLeave() {
+    if (topLeaveTimer) clearTimeout(topLeaveTimer);
+    topLeaveTimer = setTimeout(() => {
+      topHovered = false;
+      topLeaveTimer = null;
+    }, 240);
+  }
+
+  $effect(() => () => {
+    if (topLeaveTimer) clearTimeout(topLeaveTimer);
+  });
 
   let isTalking = $derived(orb.state === "listening" || orb.state === "thinking" || orb.state === "speaking");
   let liveItems = $derived(summarizeActivity($activity));
@@ -132,9 +157,22 @@
 
 <Gate {access} {login} {retry} />
 
-<div id="app" class="app orbital-shell" class:hidden={!active} class:has-live={liveItems.length > 0}>
+<div id="app" class="app orbital-shell" class:hidden={!active} class:has-live={liveItems.length > 0} class:home-zen={topAutoHide} class:top-revealed={topRevealed}>
   <!-- Плавающая верхняя орбитальная панель навигации (L0 frosted glass, без левого сайдбара) -->
-  <div class="orbital-bar-wrap">
+  <div
+    class="orbital-bar-wrap"
+    class:autohide={topAutoHide}
+    class:revealed={topRevealed}
+    role="region"
+    aria-label="Верхняя навигация"
+    onpointerenter={onTopEnter}
+    onpointerleave={onTopLeave}
+    onfocusin={() => { topFocused = true; }}
+    onfocusout={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) topFocused = false; }}
+  >
+    {#if topAutoHide}
+      <div class="top-peek-handle" aria-hidden="true"><span></span></div>
+    {/if}
     <header class="orbital-bar glass-island" aria-label="Главная навигация">
       <a class="orbital-brand" href="/" title={orb.text || "Готов"}>
         <span class="brand-mark" aria-hidden="true">
