@@ -2105,6 +2105,10 @@ impl Session for Classic {
     fn close(&self){crate::speakervol::clear_dialog_baseline();self.closed.store(true,Ordering::SeqCst);self.stop.notify_one();}
     fn dialog(&self)->&Dialog{&self.dialog}
     fn interrupted(&self)->bool{self.interrupted.swap(false,Ordering::SeqCst)}
+    fn interrupt_speech(&self){
+        self.generation.fetch_add(1,Ordering::SeqCst);
+        self.interrupted.store(true,Ordering::SeqCst);
+    }
     fn last_failure(&self)->Option<crate::voice_error::VoiceFailure>{self.last_failure.lock().unwrap().clone()}
 }
 const CAPTURE_PREROLL: usize = 9600; // 600 мс при 16 кГц
@@ -2125,7 +2129,7 @@ struct Capture {
 }
 
 fn should_barge_in(has_spoken: bool, speaking: bool, voiced_samples: usize, neural_prob: f32) -> bool {
-    has_spoken && speaking && voiced_samples >= 4800 && neural_prob >= 0.45
+    has_spoken && speaking && voiced_samples >= 6400 && neural_prob >= 0.55
 }
 
 impl Capture {
@@ -3437,9 +3441,9 @@ fn wav(pcm:&[i16])->Vec<u8>{
     fn soft_barge_in_requires_duration_and_neural_voice() {
         assert!(!should_barge_in(false, true, 6400, 0.90));
         assert!(!should_barge_in(true, false, 6400, 0.90));
-        assert!(!should_barge_in(true, true, 1600, 0.90)); // <300ms («угу»/щелчок)
-        assert!(!should_barge_in(true, true, 6400, 0.20)); // шум без речевых формант
-        assert!(should_barge_in(true, true, 4800, 0.45));
+        assert!(!should_barge_in(true, true, 4800, 0.90)); // <400ms («угу»/щелчок/остаточное эхо)
+        assert!(!should_barge_in(true, true, 6400, 0.45)); // ниже порога уверенности при открытом микрофоне
+        assert!(should_barge_in(true, true, 6400, 0.55));
     }
     #[test]fn resamples_16k_24k_and_48k_to_24k(){
         let s16:Vec<i16>=(0..1600).map(|i|(i*10) as i16).collect();

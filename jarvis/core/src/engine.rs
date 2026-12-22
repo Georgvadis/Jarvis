@@ -291,6 +291,11 @@ impl EchoWindow {
         }
     }
 
+    fn mute_for(&mut self, now: Instant, dur: Duration) {
+        let target = now + dur;
+        self.mute_until = Some(self.mute_until.map_or(target, |u| u.max(target)));
+    }
+
     fn muted(&self, now: Instant) -> bool {
         self.mute_until.is_some_and(|until| until > now)
     }
@@ -2114,15 +2119,12 @@ impl Engine {
                             if onset {
                                 st.playback_started_at = Some(now);
                             }
-                            if p.engine == "gemini" || p.is_classic() {
-                                // Записываем кусок в EchoWindow ровно один раз (без двойного сложения длительности):
-                                // на старте TTS даём VQE AEC 320 мс на сходимость, далее короткий хвост ECHO_TAIL.
-                                let tail = if onset && p.is_classic() {
-                                    Duration::from_millis(320)
-                                } else {
-                                    ECHO_TAIL
-                                };
-                                st.echo.played_with_tail(now, &pcm, x.rate(), tail);
+                            if p.engine == "gemini" {
+                                st.echo.played_with_tail(now, &pcm, x.rate(), ECHO_TAIL);
+                            } else if p.is_classic() && onset {
+                                // На старте TTS даём аппаратному VQE AEC 320 мс на сходимость,
+                                // далее микрофон остаётся открытым для живого перебивания (barge-in).
+                                st.echo.mute_for(now, Duration::from_millis(320));
                             }
                         }
                         if is_loud {
@@ -2740,6 +2742,7 @@ impl Engine {
     fn interrupt(&self, sess: &Arc<dyn Session>, prob: f32) {
         log::info!("Джарвис: перебили словом (уверенность {prob:.2}) — замолкаю");
         sess.dialog().mute();
+        sess.interrupt_speech();
         self.player.stop(true);
         let mut st = self.st.lock().unwrap();
         st.echo.stopped(Instant::now());

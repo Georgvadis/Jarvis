@@ -33,6 +33,8 @@ pub trait Session: Send + Sync {
     fn interrupted(&self) -> bool {
         false
     }
+    /// Принудительно прервать текущую озвучку/генерацию (например, при перебивании по имени).
+    fn interrupt_speech(&self) {}
     /// Последний типизированный сбой голосовой сессии (если разговор прервался из-за ошибки).
     fn last_failure(&self) -> Option<crate::voice_error::VoiceFailure> {
         None
