@@ -27,6 +27,28 @@
   let topLeaveTimer = null;
   let topAutoHide = $derived(page === "home");
   let topRevealed = $derived(!topAutoHide || topHovered || topFocused || asstOpen || themeOpen || cmdOpen);
+  let navEl = $state();
+  let lens = $state({ x: 0, w: 0, show: false });
+
+  function syncLens(target = null) {
+    if (!navEl) return;
+    const el = target || navEl.querySelector("a.on");
+    if (!el) {
+      lens = { x: 0, w: 0, show: false };
+      return;
+    }
+    const nr = navEl.getBoundingClientRect();
+    const er = el.getBoundingClientRect();
+    if (!er.width) return;
+    lens = { x: er.left - nr.left + navEl.scrollLeft, w: er.width, show: true };
+  }
+
+  $effect(() => {
+    void page;
+    void topRevealed;
+    const id = requestAnimationFrame(() => syncLens());
+    return () => cancelAnimationFrame(id);
+  });
 
   function onTopEnter() {
     if (topLeaveTimer) {
@@ -186,30 +208,39 @@
         <span>Jarvis</span>
       </a>
 
-      <nav class="orbital-nav thin-scroll" id="nav" aria-label="Разделы">
-        <a href="/" data-page="home" class:on={page === "home"}>
+      <nav class="orbital-nav thin-scroll" id="nav" bind:this={navEl} onpointerleave={() => syncLens()} aria-label="Разделы">
+        <span
+          class="nav-lens-pill"
+          class:show={lens.show}
+          style:width={`${lens.w}px`}
+          style:transform={`translate3d(${lens.x}px, 0, 0)`}
+          aria-hidden="true"
+        ></span>
+        <a href="/" data-page="home" class:on={page === "home"} onpointerenter={(e) => syncLens(e.currentTarget)} onfocus={(e) => syncLens(e.currentTarget)}>
           {@html icon("flame")}<span>Очаг</span>
         </a>
-        <a href="/assistants" data-page="assistants" class:on={isAssistantsPage}>
+        <a href="/assistants" data-page="assistants" class:on={isAssistantsPage} onpointerenter={(e) => syncLens(e.currentTarget)} onfocus={(e) => syncLens(e.currentTarget)}>
           {@html icon("users")}<span>Ассистенты</span>
         </a>
-        <a href="/player" data-page="player" class:on={page === "player"}>
+        <a href="/player" data-page="player" class:on={page === "player"} onpointerenter={(e) => syncLens(e.currentTarget)} onfocus={(e) => syncLens(e.currentTarget)}>
           {@html icon("music")}<span>Медиа</span>
           <span class="nav-eq" class:hidden={!playing} id="nav-eq"><i></i><i></i><i></i></span>
           <span class="top-dot" class:hidden={playing || !mediaActive}></span>
         </a>
-        <a href="/studio" data-page="studio" class:on={page === "studio"}>
+        <a href="/studio" data-page="studio" class:on={page === "studio"} onpointerenter={(e) => syncLens(e.currentTarget)} onfocus={(e) => syncLens(e.currentTarget)}>
           {@html icon("layers")}<span>Студия</span>
           <span class="top-dot" class:hidden={!studioActive}></span>
         </a>
-        <a href="/memory" data-page="memory" class:on={page === "memory"}>
+        <a href="/memory" data-page="memory" class:on={page === "memory"} onpointerenter={(e) => syncLens(e.currentTarget)} onfocus={(e) => syncLens(e.currentTarget)}>
           {@html icon("brain")}<span>Знания</span>
         </a>
-        <a href="/speaker" data-page="system" class:on={isSettingsPage}>
+        <a href="/speaker" data-page="system" class:on={isSettingsPage} onpointerenter={(e) => syncLens(e.currentTarget)} onfocus={(e) => syncLens(e.currentTarget)}>
           {@html icon("sliders")}<span>Настройки</span>
           <span class="top-dot" class:hidden={!sidebar?.updateAvailable}></span>
         </a>
       </nav>
+
+      <span class="capsule-sep" aria-hidden="true"></span>
 
       <div class="orbital-tools">
         {#if activeProfile}
@@ -219,14 +250,13 @@
               class="orbital-asst-btn"
               class:on={isAssistantsPage || asstOpen}
               aria-expanded={asstOpen}
-              title="Ассистенты и характеры"
+              aria-label={`Ассистент: ${activeProfile.name}`}
+              title={`Ассистент: ${activeProfile.name}`}
               onclick={() => { themeOpen = false; asstOpen = !asstOpen; }}
             >
               <span class={"av sm c" + activeProfile.color} class:av-img={Boolean(activeProfile.avatar)}>
                 {#if activeProfile.avatar}<img src={activeProfile.avatar} alt="">{:else}{activeProfile.initial}{/if}
               </span>
-              <span class="orbital-asst-name">{activeProfile.name}</span>
-              <span class="top-asst-chev" class:open={asstOpen} aria-hidden="true">{@html icon("chevronDown")}</span>
             </button>
 
             {#if asstOpen}
@@ -261,7 +291,6 @@
 
         <button type="button" class="side-cmd-btn" title="Быстрые команды (Ctrl+K)" aria-label="Поиск команд" onclick={() => { closePopovers(); cmdOpen = true; }}>
           {@html icon("search")}
-          <kbd class="side-cmd-kbd">⌘K</kbd>
         </button>
 
         <div class="top-theme">

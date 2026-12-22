@@ -4006,3 +4006,133 @@ body.hearth-lit {
     transition: none !important;
   }
 }
+
+/* ==========================================================================
+   Concept 1: Dynamic Island Top Capsule with Gliding Glass Lens
+   ========================================================================== */
+@media (min-width: 861px) {
+  .orbital-bar-wrap {
+    width: fit-content;
+    max-width: calc(100vw - 24px);
+    margin-inline: auto;
+  }
+  .orbital-bar-wrap.autohide {
+    width: min(760px, calc(100vw - 24px));
+    display: flex;
+    justify-content: center;
+  }
+  .orbital-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 46px;
+    padding: 5px 8px;
+    border-radius: 9999px;
+    width: fit-content;
+    max-width: 100%;
+    overflow: visible;
+  }
+  .orbital-bar-wrap.autohide.revealed .orbital-bar {
+    border-color: rgba(var(--tint-rgb) / 0.28);
+  }
+  .orbital-brand {
+    padding: 0 4px 0 6px;
+    gap: 6px;
+  }
+  .orbital-brand > span:not(.brand-mark) {
+    display: none;
+  }
+  .orbital-nav {
+    position: relative;
+    gap: 2px;
+    padding: 0;
+  }
+  .nav-lens-pill {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    border-radius: 9999px;
+    background: rgba(var(--tint-rgb) / 0.18);
+    border: 1px solid rgba(var(--tint-rgb) / 0.30);
+    pointer-events: none;
+    opacity: 0;
+    transition: transform 260ms var(--ease-spring), width 260ms var(--ease-spring), opacity 180ms ease;
+    z-index: 0;
+  }
+  [data-theme="light"] .nav-lens-pill {
+    background: rgba(var(--tint-rgb) / 0.16);
+    border-color: rgba(var(--tint-rgb) / 0.34);
+  }
+  .nav-lens-pill.show {
+    opacity: 1;
+  }
+  .orbital-nav a {
+    position: relative;
+    z-index: 1;
+    height: 32px;
+    padding: 0 11px;
+    border-radius: 9999px;
+    border: 1px solid transparent;
+    background: transparent !important;
+    font-size: 12.5px;
+    font-weight: 560;
+  }
+  .orbital-nav a.on {
+    border-color: transparent !important;
+    box-shadow: none !important;
+    color: var(--fg-primary);
+  }
+  .capsule-sep {
+    width: 1px;
+    height: 18px;
+    background: var(--glass-sep);
+    margin: 0 2px;
+    flex: none;
+  }
+  .orbital-tools {
+    gap: 4px;
+  }
+  .orbital-asst-btn {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border-radius: 9999px;
+    justify-content: center;
+    border-color: transparent;
+    background: transparent;
+  }
+  .orbital-asst-btn .av {
+    border-radius: 9999px;
+  }
+  .orbital-asst-btn:hover,
+  .orbital-asst-btn.on {
+    background: rgba(128, 128, 128, 0.14);
+    border-color: var(--glass-border);
+  }
+  .orbital-tools .side-cmd-btn,
+  .orbital-tools .ib {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border-radius: 9999px;
+    border-color: transparent;
+    background: transparent;
+    justify-content: center;
+  }
+  .orbital-tools .side-cmd-btn:hover,
+  .orbital-tools .ib:hover,
+  .orbital-tools .ib.on {
+    background: rgba(128, 128, 128, 0.14);
+    border-color: var(--glass-border);
+  }
+  .app.orbital-shell.home-zen .orbital-meta-row {
+    display: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-lens-pill {
+    transition: none !important;
+  }
+}
