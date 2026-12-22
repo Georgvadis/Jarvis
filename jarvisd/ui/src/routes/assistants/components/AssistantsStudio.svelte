@@ -84,11 +84,17 @@
     <article class="card persona-card" class:active={isActive} data-c={p.color || 1}>
       <div class={"persona-cover c" + (p.color || 1)}>
         <a class="persona-cover-link" href={profilePath(p.id)} aria-label={`Настроить «${p.name}»`}>
-          {#if p.avatar}
-            <img class="persona-cover-img" src={p.avatar} alt={p.name} />
-          {:else}
-            <span class="persona-monogram" aria-hidden="true">{initial}</span>
-          {/if}
+          <span class="persona-orb-stage" class:active={isActive}>
+            <span class="persona-orb-ring" aria-hidden="true"></span>
+            <span class={"persona-orb-sphere c" + (p.color || 1)}>
+              {#if p.avatar}
+                <img class="persona-cover-img" src={p.avatar} alt={p.name} />
+              {:else}
+                <span class="persona-monogram" aria-hidden="true">{initial}</span>
+              {/if}
+              <span class="orb3d-glass-dome" aria-hidden="true"></span>
+            </span>
+          </span>
         </a>
 
         <div class="persona-cover-top">

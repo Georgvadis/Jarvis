@@ -4136,3 +4136,246 @@ body.hearth-lit {
     transition: none !important;
   }
 }
+
+/* ==========================================================================
+   Wave 1: Shared Spatial Chrome + Assistants 3D Spheres + Media Glass Deck
+   ========================================================================== */
+@media (min-width: 861px) {
+  .dock-wrap:not(.autohide) .dock {
+    max-width: 660px;
+    min-height: 50px;
+    padding: 7px 12px;
+    border-radius: 9999px;
+  }
+  .dock-wrap.autohide .dock {
+    border-radius: 9999px;
+  }
+  .asst-tabs,
+  .view > .hub-tabs {
+    display: flex;
+    margin-inline: auto;
+  }
+}
+.dock-art {
+  border-radius: 9999px;
+}
+.dock-talk {
+  border-radius: 9999px;
+  height: 34px;
+  padding: 0 14px;
+}
+
+/* Unified Centered Pill Sub-Navigation & Segmented Controls */
+.hub-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  border-radius: 9999px;
+  background: var(--track-bg);
+  border: 1px solid var(--glass-border);
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.hub-tabs::-webkit-scrollbar {
+  display: none;
+}
+.hub-tab {
+  height: 32px;
+  padding: 0 13px;
+  border-radius: 9999px;
+  border: 1px solid transparent;
+  font-size: 12.5px;
+  font-weight: 560;
+  white-space: nowrap;
+  transition: background 180ms ease, color 180ms ease, border-color 180ms ease;
+}
+.hub-tab.on {
+  background: rgba(var(--tint-rgb) / 0.16);
+  border-color: rgba(var(--tint-rgb) / 0.30);
+  color: var(--fg-primary);
+  box-shadow: none;
+}
+[data-theme="light"] .hub-tab.on {
+  background: rgba(var(--tint-rgb) / 0.15);
+  border-color: rgba(var(--tint-rgb) / 0.34);
+}
+.hub-tab-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--glass-sep);
+  margin: 0 3px;
+  flex: none;
+}
+.asst-tabs .av.sm {
+  border-radius: 9999px;
+}
+
+.seg {
+  border-radius: 9999px;
+  padding: 3px;
+}
+.seg button {
+  border-radius: 9999px;
+}
+
+/* Elevated Spatial Cards, Pill Buttons & Headings */
+.app.orbital-shell .stage-surface.view > :not(.hub-tabs):not(.orbital-home) {
+  width: 100%;
+  box-sizing: border-box;
+}
+.card,
+.sec,
+.kpi {
+  border-radius: 16px;
+  border: 1px solid var(--glass-border);
+  transition: border-color 200ms ease, transform 220ms var(--ease-spring), box-shadow 220ms ease;
+}
+.btn {
+  border-radius: 9999px;
+}
+.section-head {
+  margin-bottom: 18px;
+}
+.section-head h1 {
+  font-size: clamp(24px, 2.4vw, 30px);
+  letter-spacing: -0.03em;
+}
+
+/* Assistants Gallery — 3D Crystal Sphere Cards */
+.persona-grid {
+  gap: 18px;
+}
+.persona-card {
+  border-radius: 20px;
+  overflow: hidden;
+  background: var(--bg-elevated);
+}
+.persona-card:hover {
+  border-color: rgba(var(--tint-rgb) / 0.32);
+  transform: translateY(-2px);
+}
+.persona-card.active {
+  border-color: rgba(var(--tint-rgb) / 0.42);
+  box-shadow: 0 20px 44px -26px rgba(var(--tint-rgb) / 0.42);
+}
+.persona-cover {
+  position: relative;
+  height: 196px;
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(220px 160px at 50% 48%, rgba(var(--tint-rgb) / 0.18), transparent 74%),
+    rgba(12, 10, 9, 0.42) !important;
+  border-bottom: 1px solid var(--glass-border);
+}
+[data-theme="light"] .persona-cover {
+  background:
+    radial-gradient(220px 160px at 50% 48%, rgba(var(--tint-rgb) / 0.18), transparent 74%),
+    rgba(240, 236, 228, 0.65) !important;
+}
+.persona-cover-link {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  text-decoration: none;
+}
+.persona-orb-stage {
+  position: relative;
+  width: 124px;
+  height: 124px;
+  display: grid;
+  place-items: center;
+}
+.persona-orb-ring {
+  position: absolute;
+  inset: -6px;
+  border-radius: 9999px;
+  border: 1px solid rgba(var(--tint-rgb) / 0.22);
+  transition: transform 280ms var(--ease-spring), border-color 220ms ease;
+}
+.persona-orb-stage.active .persona-orb-ring {
+  border-color: rgba(var(--tint-rgb) / 0.52);
+  box-shadow: 0 0 26px -4px rgba(var(--tint-rgb) / 0.45);
+}
+.persona-card:hover .persona-orb-ring {
+  transform: scale(1.06);
+  border-color: rgba(var(--tint-rgb) / 0.46);
+}
+.persona-orb-sphere {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  border-radius: 9999px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid rgba(255, 250, 242, 0.24);
+  background: radial-gradient(circle at 32% 24%, #d99b70, #6a3e24 72%, #2b180e 100%);
+  box-shadow: 0 16px 32px -14px rgba(0, 0, 0, 0.72);
+}
+.persona-orb-sphere.c1 { background: radial-gradient(circle at 32% 24%, #e5a97f, #824d2c 72%, #2b180e 100%); }
+.persona-orb-sphere.c2 { background: radial-gradient(circle at 32% 24%, #9cc4f2, #2f5785 72%, #13253b 100%); }
+.persona-orb-sphere.c3 { background: radial-gradient(circle at 32% 24%, #94d6b0, #2c6d4a 72%, #122d1f 100%); }
+.persona-orb-sphere.c4 { background: radial-gradient(circle at 32% 24%, #c0aeec, #584688 72%, #221a38 100%); }
+.persona-orb-sphere.c5 { background: radial-gradient(circle at 32% 24%, #eb9e96, #873a35 72%, #351513 100%); }
+.persona-orb-sphere.c6 { background: radial-gradient(circle at 32% 24%, #d4ccc3, #5c544c 72%, #221f1c 100%); }
+.persona-cover-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 22%;
+}
+.persona-monogram {
+  font-size: 40px;
+  font-weight: 760;
+  color: rgba(255, 252, 248, 0.94);
+  line-height: 1;
+}
+.persona-cam-btn {
+  border-radius: 9999px;
+}
+.persona-add {
+  border-radius: 20px;
+  border: 1px dashed var(--glass-border);
+  background: transparent;
+}
+.persona-add:hover {
+  border-color: rgba(var(--tint-rgb) / 0.38);
+  background: rgba(var(--tint-rgb) / 0.04);
+}
+
+/* Media Spatial Glass Deck */
+.media-layout {
+  gap: 22px;
+  align-items: start;
+}
+.media-stage > * {
+  border-radius: 22px;
+  border: 1px solid var(--glass-border);
+  background:
+    radial-gradient(320px 260px at 50% 24%, rgba(var(--tint-rgb) / 0.14), transparent 72%),
+    var(--bg-elevated);
+}
+.np-art,
+.media-stage .art {
+  border-radius: 18px;
+  box-shadow: 0 22px 42px -18px rgba(0, 0, 0, 0.72);
+}
+.media-tabs {
+  margin-inline: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-lens-pill,
+  .card,
+  .sec,
+  .kpi,
+  .persona-orb-ring,
+  .hub-tab {
+    transition: none !important;
+  }
+}

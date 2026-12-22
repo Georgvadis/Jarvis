@@ -47,7 +47,14 @@
     void page;
     void topRevealed;
     const id = requestAnimationFrame(() => syncLens());
-    return () => cancelAnimationFrame(id);
+    const t = setTimeout(() => syncLens(), 160);
+    if (typeof document !== "undefined" && document.fonts?.ready) {
+      document.fonts.ready.then(() => syncLens());
+    }
+    return () => {
+      cancelAnimationFrame(id);
+      clearTimeout(t);
+    };
   });
 
   function onTopEnter() {
@@ -405,7 +412,7 @@
   <div class="stage-column">
     <main id="view" class="view stage-surface thin-scroll" use:observePills bind:this={view}>{@render children?.()}</main>
 
-    {#if active}
+    {#if active && page !== "player"}
       <SpeakerDock {orb} {liveItems} autoHide={page === "home"} />
     {/if}
   </div>
