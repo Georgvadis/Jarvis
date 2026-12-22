@@ -94,11 +94,6 @@
    "note": "для сложных вопросов, отвечает медленнее · отдельный лимит"
   },
   {
-   "id": "gemini-3-flash-live",
-   "name": "Gemini 3 Flash Live",
-   "note": "быстрая Flash · отдельный бесплатный лимит"
-  },
-  {
    "id": "gemini-3.1-flash-live-preview",
    "name": "Gemini 3.1 Flash Live",
    "note": "превью · отдельный бесплатный лимит"
@@ -113,7 +108,6 @@
   "gemini-4-live",
   "gemini-3.8-live",
   "gemini-3.8-live-extended-thinking",
-  "gemini-3-flash-live",
   "gemini-3.1-flash-live-preview",
   "gemini-2.5-flash-native-audio-preview-12-2025"
  ],

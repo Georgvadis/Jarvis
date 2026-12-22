@@ -606,7 +606,7 @@ pub async fn llm_models(
                         .unwrap_or_default();
                     json!({"provider": "ollama", "requested": requested, "source": "api", "models": list})
                 }
-                _ => json!({"provider": "ollama", "requested": requested, "source": "error", "models": [], "error": "Локальный сервер Ollama недоступен"}),
+                _ => json!({"provider": "ollama", "requested": requested, "source": "error", "models": [], "error": "Локальный сервер ИИ недоступен"}),
             }
         }
         other => {

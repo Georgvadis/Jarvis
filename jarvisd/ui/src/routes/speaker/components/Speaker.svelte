@@ -918,9 +918,9 @@
 {/snippet}
 
 {#snippet ollamaFields()}
-  {@render toggle("Локальный фолбэк Ollama", "local_llm_fallback", settings.local_llm_fallback !== false,
-    (value) => saveToggle("local_llm_fallback", value, "Локальный фолбэк Ollama включён", "Локальный фолбэк выключен"),
-    "Если облачный ИИ или VPN недоступны, колонка отвечает через локальную модель Ollama.")}
+  {@render toggle("Локальный фолбэк", "local_llm_fallback", settings.local_llm_fallback !== false,
+    (value) => saveToggle("local_llm_fallback", value, "Локальный фолбэк включён", "Локальный фолбэк выключен"),
+    "Если облачный ИИ или VPN недоступны, колонка отвечает через локальный ИИ.")}
   <div class="f">
     <label for="s-ollama-model">Модель</label>
     <div class="row">
@@ -985,7 +985,7 @@
     </section>
 
     <section class="card bento-card">
-      <h2>{@html icon("cpu")} Локальный ИИ (Ollama)</h2>
+      <h2>{@html icon("cpu")} Локальный ИИ</h2>
       <div class="studio-stack">{@render ollamaFields()}</div>
     </section>
 

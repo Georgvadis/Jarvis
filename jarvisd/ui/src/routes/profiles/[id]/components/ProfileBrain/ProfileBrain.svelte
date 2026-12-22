@@ -17,7 +17,7 @@
     openai: "OpenAI",
     gemini: "Gemini",
     grok: "Grok",
-    ollama: "Ollama",
+    ollama: "Локальный ИИ",
   };
   let { initial, profile, engines, ttsProvider, engineReady, onedit, onchange, onrefreshvoices } = $props();
   const original = untrack(() => initial);

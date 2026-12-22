@@ -26,7 +26,7 @@
       { id: "nav-memory", group: "Навигация", label: "Знания и память", hint: "Умный поиск и факты", icon: "brain", action: () => goto("/memory") },
       { id: "nav-notes", group: "Навигация", label: "Заметки CyberNotes", hint: "Знания · Заметки", icon: "note", action: () => goto("/memory?tab=notes") },
       { id: "nav-speaker", group: "Навигация", label: "Настройки · Колонка", hint: "Звук, микрофон, свет и ночь", icon: "speaker", action: () => goto("/speaker") },
-      { id: "nav-speaker-int", group: "Навигация", label: "Настройки · Интеграции", hint: "ПК-компаньон, присутствие, Ollama, брифинг", icon: "link", action: () => goto("/speaker?tab=integrations") },
+      { id: "nav-speaker-int", group: "Навигация", label: "Настройки · Интеграции", hint: "ПК-компаньон, присутствие, локальный ИИ, брифинг", icon: "link", action: () => goto("/speaker?tab=integrations") },
       { id: "nav-conn", group: "Навигация", label: "Настройки · Сервисы и ИИ", hint: "Ключи, YouTube, VPN и плагины", icon: "puzzle", action: () => goto("/connections") },
       { id: "nav-charts", group: "Навигация", label: "Настройки · Мониторинг", hint: "Узлы, CPU, память, температура", icon: "activity", action: () => goto("/charts") },
       { id: "nav-logs", group: "Навигация", label: "Настройки · Журнал", hint: "Логи событий", icon: "terminal", action: () => goto("/logs") },

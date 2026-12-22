@@ -594,7 +594,24 @@ impl Voice {
                         }
                     }
                     let kind = event["type"].as_str().unwrap_or("");
-                    diag.note_event(kind);
+                    if !kind.is_empty() {
+                        diag.note_event(kind);
+                    } else if let Some(obj) = event.as_object() {
+                        let mut first = true;
+                        for k in obj.keys() {
+                            if first {
+                                diag.note_event(k);
+                                first = false;
+                            } else if diag.seen_kinds.len() < 12 && !diag.seen_kinds.iter().any(|x| x == k) {
+                                diag.seen_kinds.push(k.to_owned());
+                            }
+                        }
+                        if first {
+                            diag.note_event("");
+                        }
+                    } else {
+                        diag.note_event("");
+                    }
                     if event.get("setupComplete").is_some() || ["session.started", "session.updated", "session.created"].contains(&kind) {
                         if let Some(rate) = negotiated_input_rate(&event) {
                             diag.input_rate = rate;
@@ -667,6 +684,7 @@ impl Voice {
                             music_turn.note_other();
                         }
                         if let Some(text) = content.pointer("/inputTranscription/text").and_then(Value::as_str) {
+                            diag.transcripts += 1;
                             self.dialog.on_user(text);
                         }
                         if let Some(text) = content.pointer("/outputTranscription/text").and_then(Value::as_str) {
@@ -674,11 +692,18 @@ impl Voice {
                         }
                         for part in content.pointer("/modelTurn/parts").and_then(Value::as_array).into_iter().flatten() {
                             if let Some(data) = part.pointer("/inlineData/data").and_then(Value::as_str) {
+                                diag.audio_chunks += 1;
                                 self.audio(data).await?;
                                 speaking = true;
                             }
                         }
                         if content["turnComplete"].as_bool() == Some(true) {
+                            if diag.audio_chunks == 0 {
+                                log::info!(
+                                    "Gemini Live: turnComplete без аудио (model={model}, keys={:?})",
+                                    content.as_object().map(|o| o.keys().collect::<Vec<_>>()),
+                                );
+                            }
                             self.dialog.provider_turn_complete();
                         }
                     }
@@ -923,7 +948,7 @@ impl SessionDiag {
 
 impl Drop for SessionDiag {
     fn drop(&mut self) {
-        if self.id != "gemini" && self.sent_chunks > 0 && self.audio_chunks == 0 {
+        if self.sent_chunks > 0 && self.audio_chunks == 0 {
             log::info!(
                 "{}: сессия завершилась без аудиоответа (mic_rate={}, session_rate={}, кадров={}, ненулевых={}, сэмплов={}, событий={}, первое={} мс, speech_started={}, транскриптов={}, типы=[{}])",
                 self.id,

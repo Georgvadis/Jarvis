@@ -103,7 +103,7 @@ export function brainOptions(state, profile) {
     ...providerOptions(textProviders, state.text_plugins, profile.llm_engine),
   ];
   if (!llmProviders.some(([id]) => id === "ollama")) {
-    llmProviders.push(["ollama", "Локальная Ollama"]);
+    llmProviders.push(["ollama", "Локальный ИИ"]);
   }
   return {
     providers: {
