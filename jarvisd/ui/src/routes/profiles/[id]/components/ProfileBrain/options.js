@@ -44,7 +44,7 @@ const realtimeModels = [
 const defaultStt = { elevenlabs: "scribe_v2", openai: "gpt-4o-mini-transcribe", "local-rvc-voice": "gigaam-v3" };
 const defaultTts = { elevenlabs: "eleven_flash_v2_5", openai: "gpt-4o-mini-tts" };
 const textProviders = [
-  ["openai", "OpenAI"], ["chatgpt", "ChatGPT по подписке"], ["gemini", "Google Gemini"], ["grok", "xAI Grok"],
+  ["openai", "OpenAI"], ["chatgpt", "ChatGPT по подписке"], ["gemini", "Google Gemini"], ["grok", "xAI Grok"], ["ollama", "Локальный ИИ"],
 ];
 const defaultTextProvider = ["", "Автовыбор (OpenAI / Gemini / Grok / ChatGPT)"];
 
@@ -102,9 +102,6 @@ export function brainOptions(state, profile) {
     defaultTextProvider,
     ...providerOptions(textProviders, state.text_plugins, profile.llm_engine),
   ];
-  if (!llmProviders.some(([id]) => id === "ollama")) {
-    llmProviders.push(["ollama", "Локальный ИИ"]);
-  }
   return {
     providers: {
       stt: providerOptions([["elevenlabs", "ElevenLabs Scribe"], ["openai", "OpenAI"]], state.stt_plugins, profile.stt_engine),
