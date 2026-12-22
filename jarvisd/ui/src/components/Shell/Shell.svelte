@@ -132,158 +132,135 @@
 
 <Gate {access} {login} {retry} />
 
-<div id="app" class="app topbar-shell" class:hidden={!active} class:has-live={liveItems.length > 0}>
-  <!-- Парящая верхняя стеклянная навигация (вместо старого админского сайдбара) -->
-  <div class="topbar-wrap">
-    <header class="topbar" aria-label="Главная навигация">
-      <a class="top-brand" href="/" title={orb.text || "Готов"}>
+<div id="app" class="app sidebar-shell" class:hidden={!active} class:has-live={liveItems.length > 0}>
+  <!-- Плавающий левый остров навигации (L0 frosted glass) -->
+  <aside class="side-island glass-island" aria-label="Главная навигация">
+    <div class="side-head">
+      <a class="side-brand" href="/" title={orb.text || "Готов"}>
         <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 32 32" width="22" height="22" fill="none" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="18" height="18" fill="none" aria-hidden="true">
             <circle cx="16" cy="16" r="11.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="14 5 7 5"/>
             <circle cx="16" cy="16" r="6.8" stroke="currentColor" stroke-opacity=".55" stroke-width="1.4" stroke-dasharray="8 4"/>
             <circle cx="16" cy="16" r="3" fill="currentColor"/>
           </svg>
           <span class="brand-mark-dot" id="orb" data-s={orb.state} title={orb.text}></span>
         </span>
-        <span class="top-brand-copy">
-          <b>Jarvis</b>
-        </span>
+        <span>Jarvis</span>
       </a>
+      <button type="button" class="side-cmd-btn" title="Быстрые команды (Ctrl+K)" aria-label="Поиск команд" onclick={() => { closePopovers(); cmdOpen = true; }}>
+        {@html icon("search")}
+        <kbd class="side-cmd-kbd">⌘K</kbd>
+      </button>
+    </div>
 
-      <nav class="top-nav" id="nav" aria-label="Разделы">
-        <a href="/" data-page="home" class:on={page === "home"}>
-          {@html icon("flame")}<span>Гостиная</span>
-        </a>
-        <a href="/assistants" data-page="assistants" class:on={isAssistantsPage}>
-          {@html icon("users")}<span>Ассистенты</span>
-        </a>
-        <a href="/player" data-page="player" class:on={page === "player"}>
-          {@html icon("music")}<span>Медиа</span>
-          <span class="nav-eq" class:hidden={!playing} id="nav-eq"><i></i><i></i><i></i></span>
-          <span class="top-dot" class:hidden={playing || !mediaActive}></span>
-        </a>
-        <a href="/studio" data-page="studio" class:on={page === "studio"}>
-          {@html icon("layers")}<span>Студия</span>
-          <span class="top-dot" class:hidden={!studioActive}></span>
-        </a>
-        <a href="/memory" data-page="memory" class:on={page === "memory"}>
-          {@html icon("brain")}<span>Знания</span>
-        </a>
-        <a href="/speaker" data-page="system" class:on={isSettingsPage}>
-          {@html icon("sliders")}<span>Настройки</span>
-          <span class="top-dot" class:hidden={!sidebar?.updateAvailable}></span>
-        </a>
-      </nav>
+    <nav class="side-nav thin-scroll" id="nav" aria-label="Разделы">
+      <a href="/" data-page="home" class:on={page === "home"}>
+        {@html icon("flame")}<span>Гостиная</span>
+      </a>
+      <a href="/assistants" data-page="assistants" class:on={isAssistantsPage}>
+        {@html icon("users")}<span>Ассистенты</span>
+      </a>
+      <a href="/player" data-page="player" class:on={page === "player"}>
+        {@html icon("music")}<span>Медиа</span>
+        <span class="nav-eq" class:hidden={!playing} id="nav-eq"><i></i><i></i><i></i></span>
+        <span class="top-dot" class:hidden={playing || !mediaActive}></span>
+      </a>
+      <a href="/studio" data-page="studio" class:on={page === "studio"}>
+        {@html icon("layers")}<span>Студия</span>
+        <span class="top-dot" class:hidden={!studioActive}></span>
+      </a>
+      <a href="/memory" data-page="memory" class:on={page === "memory"}>
+        {@html icon("brain")}<span>Знания</span>
+      </a>
+      <a href="/speaker" data-page="system" class:on={isSettingsPage}>
+        {@html icon("sliders")}<span>Настройки</span>
+        <span class="top-dot" class:hidden={!sidebar?.updateAvailable}></span>
+      </a>
+    </nav>
 
-      <div class="top-tools">
-        {#if activeProfile}
-          <div class="top-asst">
-            <button
-              type="button"
-              class="top-asst-btn"
-              class:on={isAssistantsPage || asstOpen}
-              aria-expanded={asstOpen}
-              title="Ассистенты и характеры"
-              onclick={() => { themeOpen = false; asstOpen = !asstOpen; }}
-            >
-              <span class={"av sm c" + activeProfile.color} class:av-img={Boolean(activeProfile.avatar)}>
-                {#if activeProfile.avatar}<img src={activeProfile.avatar} alt="">{:else}{activeProfile.initial}{/if}
-              </span>
-              <span class="top-asst-name">{activeProfile.name}</span>
-              <span class="top-asst-chev" class:open={asstOpen} aria-hidden="true">{@html icon("chevronDown")}</span>
-            </button>
-
-            {#if asstOpen}
-              <div class="top-pop asst-pop" id="profiles" role="list" aria-label="Ассистенты">
-                {#each profiles as profile (profile.id)}
-                  <div class="asst-pop-row" role="listitem" class:on={page === "p:" + profile.id} class:drag={dragged === profile.id}
-                    draggable="true" data-id={profile.id}
-                    ondragstart={(event) => startDrag(event, profile.id)} ondragend={() => { dragged = ""; }}
-                    ondragover={(event) => event.preventDefault()} ondrop={(event) => reorder(event, profile.id)}>
-                    <a href={profilePath(profile.id)} class="asst-pop-link">
-                      <span class={"av c" + profile.color} class:av-img={Boolean(profile.avatar)}>
-                        {#if profile.avatar}<img src={profile.avatar} alt="">{:else}{profile.initial}{/if}
-                      </span>
-                      <div class="meta"><div class="n">{profile.name}</div><div class="s">{profile.tagline || profile.detail}</div></div>
-                    </a>
-                    <button type="button" class="asst-act-pill" class:on={profile.active}
-                      title={profile.active ? "Активный ассистент" : `Выбрать «${profile.name}»`}
-                      aria-label={profile.active ? "Активный" : `Активировать ${profile.name}`}
-                      onclick={(event) => quickActivate(event, profile)}>
-                      {#if profile.active}{@html icon("check")}<span>Активен</span>{:else}<span>Выбрать</span>{/if}
-                    </button>
-                  </div>
-                {/each}
-                <div class="asst-pop-foot">
-                  <a href="/assistants">{@html icon("users")}<span>Все ассистенты</span></a>
-                  <a href={profilePath("new")} id="add-profile">{@html icon("plus")}<span>Новый</span></a>
-                </div>
-              </div>
-            {/if}
-          </div>
-        {/if}
-
-        <button type="button" class="top-cmd-btn" title="Быстрые команды (Ctrl+K)" aria-label="Поиск команд" onclick={() => { closePopovers(); cmdOpen = true; }}>
-          {@html icon("search")}
-          <kbd class="top-cmd-kbd">⌘K</kbd>
-        </button>
-
-        <div class="top-theme">
+    <div class="side-foot">
+      {#if activeProfile}
+        <div class="top-asst">
           <button
             type="button"
-            class="ib top-ib"
-            class:on={themeOpen}
-            title="Оформление и оттенок"
-            aria-label="Оформление"
-            aria-expanded={themeOpen}
-            onclick={() => { asstOpen = false; themeOpen = !themeOpen; }}
+            class="side-asst-btn"
+            class:on={isAssistantsPage || asstOpen}
+            aria-expanded={asstOpen}
+            title="Ассистенты и характеры"
+            onclick={() => { themeOpen = false; asstOpen = !asstOpen; }}
           >
-            {@html icon("palette")}
+            <span class={"av sm c" + activeProfile.color} class:av-img={Boolean(activeProfile.avatar)}>
+              {#if activeProfile.avatar}<img src={activeProfile.avatar} alt="">{:else}{activeProfile.initial}{/if}
+            </span>
+            <span class="side-asst-meta">
+              <b>{activeProfile.name}</b>
+              <small>{activeProfile.tagline || orb.text || "Активный"}</small>
+            </span>
+            <span class="top-asst-chev" class:open={asstOpen} aria-hidden="true">{@html icon("chevronDown")}</span>
           </button>
 
-          {#if themeOpen}
-            <div class="top-pop theme-pop" role="dialog" aria-label="Оформление">
-              <div class="theme-pop-row">
-                <span class="theme-pop-lbl">Тема</span>
-                <button type="button" class="btn sm" onclick={toggleThemeMode}>
-                  {@html icon($themeState.mode === "dark" ? "sun" : "moon")}
-                  <span>{$themeState.mode === "dark" ? "Светлая" : "Тёмная"}</span>
-                </button>
-              </div>
-              <div class="theme-pop-row">
-                <span class="theme-pop-lbl">Свечение</span>
-                <div class="side-accents" role="group" aria-label="Оттенок">
-                  {#each ACCENTS as acc (acc.id)}
-                    <button
-                      type="button"
-                      class={"side-acc-dot ac-" + acc.id}
-                      class:on={$themeState.accent === acc.id}
-                      title={acc.label}
-                      aria-label={acc.label}
-                      aria-pressed={$themeState.accent === acc.id}
-                      onclick={() => setAccent(acc.id)}
-                    ></button>
-                  {/each}
+          {#if asstOpen}
+            <div class="top-pop asst-pop glass-over-media ios-bottom-sheet" id="profiles" role="list" aria-label="Ассистенты">
+              {#each profiles as profile (profile.id)}
+                <div class="asst-pop-row" role="listitem" class:on={page === "p:" + profile.id} class:drag={dragged === profile.id}
+                  draggable="true" data-id={profile.id}
+                  ondragstart={(event) => startDrag(event, profile.id)} ondragend={() => { dragged = ""; }}
+                  ondragover={(event) => event.preventDefault()} ondrop={(event) => reorder(event, profile.id)}>
+                  <a href={profilePath(profile.id)} class="asst-pop-link">
+                    <span class={"av c" + profile.color} class:av-img={Boolean(profile.avatar)}>
+                      {#if profile.avatar}<img src={profile.avatar} alt="">{:else}{profile.initial}{/if}
+                    </span>
+                    <div class="meta"><div class="n">{profile.name}</div><div class="s">{profile.tagline || profile.detail}</div></div>
+                  </a>
+                  <button type="button" class="asst-act-pill" class:on={profile.active}
+                    title={profile.active ? "Активный ассистент" : `Выбрать «${profile.name}»`}
+                    aria-label={profile.active ? "Активный" : `Активировать ${profile.name}`}
+                    onclick={(event) => quickActivate(event, profile)}>
+                    {#if profile.active}{@html icon("check")}<span>Активен</span>{:else}<span>Выбрать</span>{/if}
+                  </button>
                 </div>
-              </div>
-              <div class="theme-pop-foot">
-                <small class="mono">v{sidebar?.version ?? "…"}</small>
-                <button class="btn sm ghost" id="logout" type="button" onclick={logout}>
-                  {@html icon("logOut")}<span>Выйти</span>
-                </button>
+              {/each}
+              <div class="asst-pop-foot">
+                <a href="/assistants">{@html icon("users")}<span>Все ассистенты</span></a>
+                <a href={profilePath("new")} id="add-profile">{@html icon("plus")}<span>Новый</span></a>
               </div>
             </div>
           {/if}
         </div>
+      {/if}
+
+      <div class="side-util-row">
+        <div class="side-accents" role="group" aria-label="Оттенок">
+          {#each ACCENTS as acc (acc.id)}
+            <button
+              type="button"
+              class={"side-acc-dot ac-" + acc.id}
+              class:on={$themeState.accent === acc.id}
+              title={acc.label}
+              aria-label={acc.label}
+              aria-pressed={$themeState.accent === acc.id}
+              onclick={() => setAccent(acc.id)}
+            ></button>
+          {/each}
+        </div>
+        <div class="side-util-btns">
+          <button type="button" class="ib" title={$themeState.mode === "dark" ? "Светлая тема" : "Тёмная тема"} aria-label="Переключить тему" onclick={toggleThemeMode}>
+            {@html icon($themeState.mode === "dark" ? "sun" : "moon")}
+          </button>
+          <button class="ib" id="logout" type="button" title="Выйти" aria-label="Выйти" onclick={logout}>
+            {@html icon("logOut")}
+          </button>
+        </div>
       </div>
-    </header>
-  </div>
+      <div class="side-ver mono">v{sidebar?.version ?? "…"}</div>
+    </div>
+  </aside>
 
   <!-- Мобильная верхняя шапка -->
   <header class="mbar">
     <a class="mbar-brand" href="/" title={orb.text || "Готов"}>
       <span class="brand-mark sm" aria-hidden="true">
-        <svg viewBox="0 0 32 32" width="18" height="18" fill="none" aria-hidden="true">
+        <svg viewBox="0 0 32 32" width="16" height="16" fill="none" aria-hidden="true">
           <circle cx="16" cy="16" r="11.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="14 5 7 5"/>
           <circle cx="16" cy="16" r="6.8" stroke="currentColor" stroke-opacity=".55" stroke-width="1.5" stroke-dasharray="8 4"/>
           <circle cx="16" cy="16" r="3.2" fill="currentColor"/>
@@ -305,7 +282,7 @@
           {@html icon("palette")}
         </button>
         {#if themeOpen}
-          <div class="top-pop theme-pop" role="dialog" aria-label="Оформление">
+          <div class="top-pop theme-pop glass-over-media ios-bottom-sheet" role="dialog" aria-label="Оформление">
             <div class="theme-pop-row">
               <span class="theme-pop-lbl">Тема</span>
               <button type="button" class="btn sm" onclick={toggleThemeMode}>
@@ -314,7 +291,7 @@
               </button>
             </div>
             <div class="theme-pop-row">
-              <span class="theme-pop-lbl">Свечение</span>
+              <span class="theme-pop-lbl">Оттенок</span>
               <div class="side-accents" role="group" aria-label="Оттенок">
                 {#each ACCENTS as acc (acc.id)}
                   <button
@@ -346,11 +323,13 @@
     </div>
   </header>
 
-  <main id="view" class="view" use:observePills bind:this={view}>{@render children?.()}</main>
+  <div class="stage-column">
+    <main id="view" class="view stage-surface thin-scroll" use:observePills bind:this={view}>{@render children?.()}</main>
 
-  {#if active}
-    <SpeakerDock {orb} {liveItems} />
-  {/if}
+    {#if active}
+      <SpeakerDock {orb} {liveItems} />
+    {/if}
+  </div>
 
   {#if liveItems.length}
     {@const topItem = liveItems[0]}

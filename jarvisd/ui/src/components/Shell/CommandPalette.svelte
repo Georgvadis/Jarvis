@@ -163,7 +163,7 @@
 
 {#if open}
   <div class="cmdk-bg" role="presentation" onclick={(e) => { if (e.target === e.currentTarget) onclose?.(); }}>
-    <div class="cmdk" role="dialog" aria-modal="true" aria-label="Быстрые команды" tabindex="-1" onkeydown={onKeydown}>
+    <div class="cmdk glass-over-media ios-bottom-sheet" role="dialog" aria-modal="true" aria-label="Быстрые команды" tabindex="-1" onkeydown={onKeydown}>
       <div class="cmdk-in">
         {@html icon("search")}
         <input

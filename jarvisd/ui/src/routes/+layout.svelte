@@ -1,7 +1,7 @@
 <script>
   import App from "#components/App.svelte";
   import "../app.css";
-  import "../warm-homeos.css";
+  import "../compass-ui.css";
 
   let { children } = $props();
 </script>

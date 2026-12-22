@@ -1,11 +1,12 @@
 import { writable } from "svelte/store";
 
 export const ACCENTS = [
-  { id: "orange", label: "Камин", hex: "#f2994a" },
-  { id: "emerald", label: "Хвоя", hex: "#63b888" },
-  { id: "blue", label: "Вечер", hex: "#76a2d6" },
-  { id: "violet", label: "Сумерки", hex: "#a892d6" },
-  { id: "rose", label: "Угли", hex: "#df786d" },
+  { id: "orange", label: "Кварц", hex: "#d99b70" },
+  { id: "smoked", label: "Дымка", hex: "#f4f1ea" },
+  { id: "emerald", label: "Хвоя", hex: "#94d6b0" },
+  { id: "blue", label: "Вечер", hex: "#9cc4f2" },
+  { id: "violet", label: "Сумерки", hex: "#c0aeec" },
+  { id: "rose", label: "Угли", hex: "#eb9e96" },
 ];
 
 const THEME_KEY = "jarvis.theme";
@@ -17,17 +18,16 @@ export const themeState = writable({ mode: "dark", accent: "orange" });
 function applyDom(mode, accent) {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
-  if (mode === "light") root.dataset.theme = "light";
-  else delete root.dataset.theme;
+  root.dataset.theme = mode === "light" ? "light" : "dark";
   if (accent && accent !== "orange") root.dataset.accent = accent;
   else delete root.dataset.accent;
 
   const metaTheme = document.querySelector('meta[name="theme-color"]');
-  if (metaTheme) metaTheme.setAttribute("content", mode === "light" ? "#f5ede3" : "#120e0b");
+  if (metaTheme) metaTheme.setAttribute("content", mode === "light" ? "#f1efe8" : "#121110");
   const metaScheme = document.querySelector('meta[name="color-scheme"]');
   if (metaScheme) metaScheme.setAttribute("content", mode === "light" ? "light" : "dark");
 
-  const hex = VALID_ACCENTS.get(accent) || "#f2994a";
+  const hex = VALID_ACCENTS.get(accent) || "#d99b70";
   document.querySelectorAll("#spark-fill stop").forEach((stop) => {
     stop.setAttribute("stop-color", hex);
   });

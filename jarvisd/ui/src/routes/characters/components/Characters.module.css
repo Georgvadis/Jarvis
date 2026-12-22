@@ -98,8 +98,8 @@
   border: 1.5px dashed var(--line2);
   border-radius: var(--r-lg, 22px);
   background: var(--glass-inset, transparent);
-  backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
   color: var(--fg2);
   text-align: center;
 }

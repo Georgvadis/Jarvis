@@ -83,7 +83,7 @@
 </script>
 
 <div class="dock-wrap">
-<footer class="dock" class:talking={isTalking} aria-label="Панель колонки">
+<footer class="dock glass-island" class:talking={isTalking} aria-label="Панель колонки">
   {#if active && progressPct > 0}
     <div class="dock-progress" aria-hidden="true">
       <span style:width={`${progressPct.toFixed(2)}%`}></span>
