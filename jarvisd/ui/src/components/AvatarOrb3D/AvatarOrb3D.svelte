@@ -1,11 +1,12 @@
 <script>
   import { onMount } from "svelte";
+  import { icon } from "#helpers/core.js";
 
   /** @type {{ profile?: any, orbState?: string, size?: number, onclick?: (() => void) | null, title?: string }} */
   let {
     profile = null,
     orbState = "idle",
-    size = 184,
+    size = 272,
     onclick = null,
     title = "",
   } = $props();
@@ -84,8 +85,8 @@
       ctx.clearRect(0, 0, px, px);
 
       // Soft outer halo (fades to 0 well before canvas edge)
-      const haloR = px * 0.48;
-      const halo = ctx.createRadialGradient(cx, cy, px * 0.24, cx, cy, haloR);
+      const haloR = px * 0.49;
+      const halo = ctx.createRadialGradient(cx, cy, px * 0.28, cx, cy, haloR);
       halo.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${Math.min(0.42 * alphaBoost, 0.6)})`);
       halo.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, ${Math.min(0.14 * alphaBoost, 0.26)})`);
       halo.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
@@ -96,7 +97,7 @@
 
       // Organic harmonic 3D sphere path
       const steps = 96;
-      const baseR = px * 0.36;
+      const baseR = px * 0.39;
       ctx.save();
       ctx.beginPath();
       for (let i = 0; i <= steps; i++) {
@@ -178,12 +179,15 @@
   <span
     class="orb3d-medallion"
     class:hovering
-    style="transform: perspective(640px) rotateX({tiltX.toFixed(2)}deg) rotateY({tiltY.toFixed(2)}deg) scale({hovering ? 1.04 : 1});"
+    style="transform: perspective(640px) rotateX({tiltX.toFixed(2)}deg) rotateY({tiltY.toFixed(2)}deg) scale({hovering ? 1.03 : 1});"
   >
     {#if avatarSrc}
       <img src={avatarSrc} alt={profile?.name || ""} />
     {:else}
       <span class="orb3d-mono">{initial}</span>
     {/if}
+  </span>
+  <span class="orb3d-voice-badge" class:active={orbState === "listening" || orbState === "speaking"} aria-hidden="true">
+    {@html icon(orbState === "listening" || orbState === "speaking" ? "stop" : "mic", orbState === "listening" || orbState === "speaking" ? "solid" : "")}
   </span>
 </button>

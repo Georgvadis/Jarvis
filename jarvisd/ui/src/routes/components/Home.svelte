@@ -280,55 +280,80 @@
     <HomeStrip {activeProfile} {sys} />
   </div>
 
-  <!-- Постоянно центрированный ассистент с воздухом вокруг -->
+  <!-- Постоянно центрированный большой ассистент с радиальной орбитой -->
   <section class="orbital-hero" aria-label="Активный ассистент">
     <div class="orbital-focal">
-      <div class="orbital-side left">
-        {#each leftNeighbors as p (p.id)}
-          <button
-            type="button"
-            class="orbital-neighbor"
-            disabled={Boolean(busy)}
-            title={`Переключиться на «${p.name}»`}
-            onclick={() => switchProfile(p)}
-          >
-            <span class={"av c" + (p.color || 1)} class:av-img={Boolean(p.avatar)}>
-              {#if p.avatar}<img src={p.avatar} alt="">{:else}{(p.name || "?")[0]}{/if}
-            </span>
-            <span class="orbital-neighbor-name">{p.name}</span>
-          </button>
-        {/each}
+      <!-- Левая дуга орбиты: Уют · Соседи · Таймеры -->
+      <div class="orbital-arc left">
+        <button type="button" class="orbital-sat-btn arc-end" class:on={leftPanel === "ambient"} onclick={() => toggleLeft("ambient")} aria-pressed={leftPanel === "ambient"}>
+          {@html icon("flame")}<span>Уют</span>
+          {#if ambActive}<span class="sdot ok"></span>{/if}
+        </button>
+
+        <div class="orbital-arc-mid">
+          {#each leftNeighbors as p (p.id)}
+            <button
+              type="button"
+              class="orbital-neighbor"
+              disabled={Boolean(busy)}
+              title={`Переключиться на «${p.name}»`}
+              onclick={() => switchProfile(p)}
+            >
+              <span class={"av c" + (p.color || 1)} class:av-img={Boolean(p.avatar)}>
+                {#if p.avatar}<img src={p.avatar} alt="">{:else}{(p.name || "?")[0]}{/if}
+              </span>
+              <span class="orbital-neighbor-name">{p.name}</span>
+            </button>
+          {/each}
+        </div>
+
+        <button type="button" class="orbital-sat-btn arc-end" class:on={leftPanel === "tools"} onclick={() => toggleLeft("tools")} aria-pressed={leftPanel === "tools"}>
+          {@html icon("clock")}<span>Таймеры</span>
+          {#if activeTimers.length || nonAmbientLive.length}<span class="sdot"></span>{/if}
+        </button>
       </div>
 
       <AvatarOrb3D
         profile={activeProfile}
         orbState={orbState}
-        size={isMobile ? 148 : 196}
+        size={isMobile ? 188 : 276}
         title={isTalking ? "Остановить разговор" : "Нажмите, чтобы поговорить"}
         onclick={toggleTalk}
       />
 
-      <div class="orbital-side right">
-        {#each rightNeighbors as p (p.id)}
-          <button
-            type="button"
-            class="orbital-neighbor"
-            disabled={Boolean(busy)}
-            title={`Переключиться на «${p.name}»`}
-            onclick={() => switchProfile(p)}
-          >
-            <span class={"av c" + (p.color || 1)} class:av-img={Boolean(p.avatar)}>
-              {#if p.avatar}<img src={p.avatar} alt="">{:else}{(p.name || "?")[0]}{/if}
-            </span>
-            <span class="orbital-neighbor-name">{p.name}</span>
-          </button>
-        {/each}
-        {#if rightNeighbors.length < leftNeighbors.length || neighborProfiles.length < 2}
-          <a class="orbital-neighbor add" href={profilePath("new")} title="Новый ассистент">
-            <span class="orbital-neighbor-plus">{@html icon("plus")}</span>
-            <span class="orbital-neighbor-name">Новый</span>
-          </a>
-        {/if}
+      <!-- Правая дуга орбиты: Диалог · Соседи · Сценарии -->
+      <div class="orbital-arc right">
+        <button type="button" class="orbital-sat-btn arc-end" class:on={rightPanel === "chat"} onclick={() => toggleRight("chat")} aria-pressed={rightPanel === "chat"}>
+          {@html icon("send")}<span>Диалог</span>
+        </button>
+
+        <div class="orbital-arc-mid">
+          {#each rightNeighbors as p (p.id)}
+            <button
+              type="button"
+              class="orbital-neighbor"
+              disabled={Boolean(busy)}
+              title={`Переключиться на «${p.name}»`}
+              onclick={() => switchProfile(p)}
+            >
+              <span class={"av c" + (p.color || 1)} class:av-img={Boolean(p.avatar)}>
+                {#if p.avatar}<img src={p.avatar} alt="">{:else}{(p.name || "?")[0]}{/if}
+              </span>
+              <span class="orbital-neighbor-name">{p.name}</span>
+            </button>
+          {/each}
+          {#if rightNeighbors.length < leftNeighbors.length || neighborProfiles.length < 2}
+            <a class="orbital-neighbor add" href={profilePath("new")} title="Новый ассистент">
+              <span class="orbital-neighbor-plus">{@html icon("plus")}</span>
+              <span class="orbital-neighbor-name">Новый</span>
+            </a>
+          {/if}
+        </div>
+
+        <button type="button" class="orbital-sat-btn arc-end" class:on={rightPanel === "scenes"} onclick={() => toggleRight("scenes")} aria-pressed={rightPanel === "scenes"}>
+          {@html icon("sparkles")}<span>Сценарии</span>
+          {#if focusRunning}<span class="sdot ok"></span>{/if}
+        </button>
       </div>
     </div>
 
@@ -338,21 +363,15 @@
       {/if}
       <h1>{activeProfile?.name || "Jarvis"}</h1>
       <p class="orbital-sub">{greeting} · {dateText}</p>
-      <div class="orbital-primary-acts">
-        <button type="button" class="btn primary hearth-cta" disabled={busy === "talk"} onclick={toggleTalk}>
-          {@html icon(isTalking ? "stop" : "mic", isTalking ? "solid" : "")}
-          <span>{isTalking ? "Остановить" : "Поговорить"}</span>
+      {#if anyActive}
+        <button type="button" class="btn sm hearth-pill-btn danger-soft" disabled={busy === "stopall"} onclick={stopAll}>
+          {@html icon("stop", "solid")}
+          <span>Стоп всё</span>
         </button>
-        {#if anyActive}
-          <button type="button" class="btn hearth-pill-btn danger-soft" disabled={busy === "stopall"} onclick={stopAll}>
-            {@html icon("stop", "solid")}
-            <span>Стоп всё</span>
-          </button>
-        {/if}
-      </div>
+      {/if}
     </div>
 
-    <!-- Мобильный переключатель ассистентов -->
+    <!-- Мобильный переключатель ассистентов и спутников -->
     {#if neighborProfiles.length}
       <div class="orbital-mobile-roster">
         {#each neighborProfiles as p (p.id)}
@@ -366,36 +385,36 @@
       </div>
     {/if}
 
-    <!-- Орбитальные спутники вокруг центра -->
-    <div class="orbital-satellites" role="tablist" aria-label="Панели вокруг ассистента">
+    <div class="orbital-mobile-sats" role="tablist" aria-label="Панели вокруг ассистента">
       <button type="button" role="tab" aria-selected={leftPanel === "ambient"} class="orbital-sat-btn" class:on={leftPanel === "ambient"} onclick={() => toggleLeft("ambient")}>
         {@html icon("flame")}<span>Уют</span>
         {#if ambActive}<span class="sdot ok"></span>{/if}
       </button>
       <button type="button" role="tab" aria-selected={leftPanel === "tools"} class="orbital-sat-btn" class:on={leftPanel === "tools"} onclick={() => toggleLeft("tools")}>
-        {@html icon("clock")}<span>Таймеры и дом</span>
-        {#if activeTimers.length || nonAmbientLive.length}<span class="sdot"></span>{/if}
+        {@html icon("clock")}<span>Таймеры</span>
       </button>
       <button type="button" role="tab" aria-selected={rightPanel === "chat"} class="orbital-sat-btn" class:on={rightPanel === "chat"} onclick={() => toggleRight("chat")}>
         {@html icon("send")}<span>Диалог</span>
       </button>
       <button type="button" role="tab" aria-selected={rightPanel === "scenes"} class="orbital-sat-btn" class:on={rightPanel === "scenes"} onclick={() => toggleRight("scenes")}>
         {@html icon("sparkles")}<span>Сценарии</span>
-        {#if focusRunning}<span class="sdot ok"></span>{/if}
       </button>
-      <a class="orbital-sat-btn" href={profilePath(activeProfile?.id || "new")}>
-        {@html icon("sliders")}<span>Характер</span>
-      </a>
     </div>
 
-    <!-- Компактная строка быстрого сообщения прямо под центром -->
+    <!-- Единая чистая строка команды под героем (Характер · Ввод · Голос · Отправить) -->
     <form class="orbital-quick-form glass-island" onsubmit={sendQuick}>
+      <a class="ib orb-cap-ib" href={profilePath(activeProfile?.id || "new")} title="Характер и голос" aria-label="Характер и голос">
+        {@html icon("sliders")}
+      </a>
       <input
         type="text"
         bind:value={quickDraft}
         placeholder={`Написать ${activeProfile?.name || "ассистенту"}…`}
         aria-label="Быстрое сообщение"
       />
+      <button type="button" class="ib orb-cap-ib" class:live={isTalking} disabled={busy === "talk"} onclick={toggleTalk} title={isTalking ? "Остановить" : "Голосовой режим"} aria-label={isTalking ? "Остановить" : "Голосовой режим"}>
+        {@html icon(isTalking ? "stop" : "mic", isTalking ? "solid" : "")}
+      </button>
       <button type="submit" class="btn primary sm" disabled={!quickDraft.trim() || busy === "say"} aria-label="Отправить">
         {@html icon("send")}
       </button>
