@@ -90,12 +90,10 @@
 
   let clockText = $derived(timeFmt.format(now));
   let dateText = $derived(dateFmt.format(now));
-  let greeting = $derived.by(() => {
-    const h = now.getHours();
-    if (h >= 5 && h < 12) return "Доброе утро";
-    if (h >= 12 && h < 18) return "Добрый день";
-    if (h >= 18 && h < 23) return "Добрый вечер";
-    return "Доброй ночи";
+  let arcTagline = $derived.by(() => {
+    const raw = (activeProfile?.tagline || "").trim();
+    if (!raw) return "";
+    return raw.length > 44 ? raw.slice(0, 43).trimEnd() + "…" : raw;
   });
 
   onMount(() => {
@@ -368,6 +366,8 @@
       {/if}
       <span class="sep">·</span>
       <span class="tabular">{clockText}</span>
+      <span class="sep meta-date">·</span>
+      <span class="meta-date">{dateText}</span>
     </span>
     <HomeStrip {activeProfile} {sys} />
   </div>
@@ -419,6 +419,18 @@
       </div>
 
       <div class="orbital-orb-stage">
+        {#if arcTagline}
+          {#key activeProfile?.id || "default"}
+            <svg class="orbital-astrolabe-svg" class:dimmed={showComicBubble} viewBox="0 0 320 320" aria-hidden="true">
+              <defs>
+                <path id="orbital-tagline-arc" d="M 22,160 A 138,138 0 1,1 298,160" />
+              </defs>
+              <text class="orbital-astrolabe-text">
+                <textPath href="#orbital-tagline-arc" startOffset="50%" text-anchor="middle">{arcTagline.toUpperCase()}</textPath>
+              </text>
+            </svg>
+          {/key}
+        {/if}
         {#key activeProfile?.id || "default"}
           <AvatarOrb3D
             profile={activeProfile}
@@ -499,11 +511,7 @@
 
     {#key activeProfile?.id || "default"}
       <div class="orbital-identity swap-fade">
-      {#if activeProfile?.tagline}
-        <span class="orbital-kicker">{activeProfile.tagline}</span>
-      {/if}
       <h1>{activeProfile?.name || "Jarvis"}</h1>
-      <p class="orbital-sub">{greeting} · {dateText}</p>
       {#if anyActive}
         <button type="button" class="btn sm hearth-pill-btn danger-soft" disabled={busy === "stopall"} onclick={stopAll}>
           {@html icon("stop", "solid")}

@@ -3938,3 +3938,71 @@ body.hearth-lit {
     transition: none !important;
   }
 }
+
+/* ==========================================================================
+   Variant 1: «Астролябия» — Curved SVG Role Engraving along Orbital Arc
+   ========================================================================== */
+.orbital-astrolabe-svg {
+  position: absolute;
+  inset: -34px;
+  width: calc(100% + 68px);
+  height: calc(100% + 68px);
+  pointer-events: none;
+  overflow: visible;
+  z-index: 3;
+  transition: opacity 240ms ease;
+  animation: astrolabe-in 340ms var(--ease-spring) backwards;
+}
+.orbital-astrolabe-svg.dimmed {
+  opacity: 0.16;
+}
+.orbital-astrolabe-text {
+  font-size: 11px;
+  font-weight: 620;
+  letter-spacing: 0.22em;
+  fill: rgba(var(--tint-rgb) / 0.86);
+}
+[data-theme="light"] .orbital-astrolabe-text {
+  fill: rgba(122, 74, 42, 0.84);
+}
+@keyframes astrolabe-in {
+  from { opacity: 0; transform: scale(0.95); }
+  to   { opacity: 1; transform: scale(1); }
+}
+
+.comic-bubble {
+  bottom: calc(100% + 28px);
+}
+.orbital-hero {
+  gap: 16px;
+}
+.orbital-identity h1 {
+  font-size: clamp(30px, 3.4vw, 38px);
+  margin: 4px 0 0;
+}
+.orbital-prompt-trigger,
+.orbital-quick-form {
+  margin-top: 10px;
+}
+
+@media (max-width: 860px) {
+  .orbital-astrolabe-svg {
+    inset: -24px;
+    width: calc(100% + 48px);
+    height: calc(100% + 48px);
+  }
+  .orbital-astrolabe-text {
+    font-size: 10.5px;
+    letter-spacing: 0.18em;
+  }
+  .meta-date {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orbital-astrolabe-svg {
+    animation: none !important;
+    transition: none !important;
+  }
+}
