@@ -287,16 +287,35 @@ mod tests {
         let gem = serde_json::json!({
             "models": [
                 {"name": "models/embedding-001", "supportedGenerationMethods": ["embedContent"]},
+                {"name": "models/gemma-3-27b-it", "displayName": "Gemma 3 27B", "supportedGenerationMethods": ["generateContent"]},
                 {"name": "models/gemini-2.0-flash", "displayName": "Gemini 2.0 Flash", "supportedGenerationMethods": ["generateContent"]},
                 {"name": "models/gemini-3.8-flash", "displayName": "Gemini 3.8 Flash", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-4-flash", "displayName": "Gemini 4 Flash", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-3.5-transcribe", "displayName": "Gemini 3.5 Transcribe", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-3.1-pro-preview-customtools", "displayName": "Gemini 3.1 Pro Preview Custom Tools", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-3.1-pro-preview", "displayName": "Gemini 3.1 Pro Preview", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-3.1-flash-lite-preview", "displayName": "Gemini 3.1 Flash Lite Preview", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-3.1-flash-lite", "displayName": "Gemini 3.1 Flash Lite", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-2.5-computer-use-preview", "displayName": "Gemini 2.5 Computer Use Preview", "supportedGenerationMethods": ["generateContent"]},
                 {"name": "models/gemini-2.5-flash-001", "displayName": "Gemini 2.5 Flash 001", "supportedGenerationMethods": ["generateContent"]},
                 {"name": "models/gemini-2.5-flash", "displayName": "Gemini 2.5 Flash", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-4-live", "displayName": "Gemini 4 Live", "supportedGenerationMethods": ["bidiGenerateContent", "generateContent"]},
                 {"name": "models/gemini-2.5-flash-native-audio-preview", "supportedGenerationMethods": ["bidiGenerateContent", "generateContent"]}
             ]
         });
         let gem_list = parse_gemini_models(&gem);
         let gem_ids: Vec<&str> = gem_list.iter().map(|v| v["id"].as_str().unwrap()).collect();
-        assert_eq!(gem_ids, vec!["gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.5-flash-001", "gemini-2.0-flash"]);
+        assert_eq!(
+            gem_ids,
+            vec![
+                "gemini-4-flash",
+                "gemini-3.8-flash",
+                "gemini-3.1-flash-lite",
+                "gemini-3.1-pro-preview",
+                "gemini-2.5-flash",
+                "gemini-2.0-flash",
+            ]
+        );
 
         let grok = serde_json::json!({
             "data": [
@@ -366,7 +385,9 @@ fn parse_openai_models(val: &Value) -> Vec<Value> {
 }
 
 fn gemini_rank(id: &str) -> (u8, u8, String) {
-    let tier = if id.starts_with("gemini-3") {
+    let tier = if id.starts_with("gemini-4") {
+        5
+    } else if id.starts_with("gemini-3") {
         4
     } else if id.starts_with("gemini-2.5") {
         3
@@ -377,9 +398,34 @@ fn gemini_rank(id: &str) -> (u8, u8, String) {
     } else {
         0
     };
-    let is_dated = id.rsplit('-').next().is_some_and(|tail| tail.len() >= 3 && tail.chars().all(|c| c.is_ascii_digit()));
-    let stable = u8::from(!is_dated);
-    (tier, stable, id.to_string())
+    let is_dated = is_dated_gemini_id(id);
+    let is_preview = id.contains("-preview");
+    let stability = if is_dated {
+        0
+    } else if is_preview {
+        1
+    } else {
+        2
+    };
+    (tier, stability, id.to_string())
+}
+
+fn strip_dated_suffix(id: &str) -> Option<&str> {
+    let (head, tail) = id.rsplit_once('-')?;
+    if tail.len() >= 3 && tail.chars().all(|c| c.is_ascii_digit()) {
+        if let Some((head2, tail2)) = head.rsplit_once('-')
+            && tail2.len() == 2
+            && tail2.chars().all(|c| c.is_ascii_digit())
+        {
+            return Some(head2);
+        }
+        return Some(head);
+    }
+    None
+}
+
+fn is_dated_gemini_id(id: &str) -> bool {
+    strip_dated_suffix(id).is_some()
 }
 
 fn parse_gemini_models(val: &Value) -> Vec<Value> {
@@ -395,12 +441,17 @@ fn parse_gemini_models(val: &Value) -> Vec<Value> {
                     let raw = m["name"].as_str()?.trim();
                     let id = raw.strip_prefix("models/").unwrap_or(raw).trim();
                     let low = id.to_ascii_lowercase();
+                    if id.is_empty() || !low.starts_with("gemini-") {
+                        return None;
+                    }
                     let excluded = [
                         "embedding", "aqa", "imagen", "veo", "tts", "native-audio", "live", "image", "robotics",
+                        "transcribe", "translate", "customtools", "computer-use", "deep-research", "vision", "-exp",
+                        "experimental", "audio", "dialog", "tuning", "-latest",
                     ]
                     .iter()
                     .any(|bad| low.contains(bad));
-                    if id.is_empty() || excluded {
+                    if excluded {
                         return None;
                     }
                     let name = m["displayName"]
@@ -414,6 +465,20 @@ fn parse_gemini_models(val: &Value) -> Vec<Value> {
                 .collect()
         })
         .unwrap_or_default();
+    let ids: std::collections::HashSet<String> = items.iter().map(|(id, _)| id.clone()).collect();
+    items.retain(|(id, _)| {
+        if let Some(base) = id.strip_suffix("-preview")
+            && ids.contains(base)
+        {
+            return false;
+        }
+        if let Some(base) = strip_dated_suffix(id)
+            && ids.contains(base)
+        {
+            return false;
+        }
+        true
+    });
     items.sort_by(|a, b| gemini_rank(&b.0).cmp(&gemini_rank(&a.0)));
     items.dedup_by(|a, b| a.0 == b.0);
     items.into_iter().map(|(id, name)| json!({"id": id, "name": name})).collect()
