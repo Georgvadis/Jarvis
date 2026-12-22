@@ -339,7 +339,7 @@
     <main id="view" class="view stage-surface thin-scroll" use:observePills bind:this={view}>{@render children?.()}</main>
 
     {#if active}
-      <SpeakerDock {orb} {liveItems} />
+      <SpeakerDock {orb} {liveItems} autoHide={page === "home"} />
     {/if}
   </div>
 

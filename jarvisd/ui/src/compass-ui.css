@@ -3649,3 +3649,155 @@ body.hearth-lit {
 @media (prefers-reduced-motion: reduce) {
   .comic-bubble { animation: none !important; }
 }
+
+/* ==========================================================================
+   Mechanic 1: Proximity Radial Bloom + Collapsible Prompt + Auto-Hide Dock
+   ========================================================================== */
+@media (min-width: 861px) {
+  .orbital-focal .orbital-arc {
+    transition: opacity 240ms ease, transform 340ms var(--ease-spring);
+    will-change: transform, opacity;
+  }
+  .orbital-focal:not(.bloomed) .orbital-arc {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .orbital-focal:not(.bloomed) .orbital-arc.left {
+    transform: translate3d(28px, 0, 0) scale(0.86);
+  }
+  .orbital-focal:not(.bloomed) .orbital-arc.right {
+    transform: translate3d(-28px, 0, 0) scale(0.86);
+  }
+  .orbital-focal.bloomed .orbital-arc {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  .orbital-home {
+    min-height: calc(100dvh - 96px);
+    max-height: calc(100dvh - 96px);
+  }
+}
+
+.orbital-prompt-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 12px 0 14px;
+  border-radius: 9999px;
+  border: 1px solid var(--glass-border);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--fg-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  opacity: 0.72;
+  cursor: pointer;
+  transition: opacity 180ms ease, border-color 180ms ease, color 180ms ease, background 180ms ease, transform 180ms var(--ease-spring);
+}
+[data-theme="light"] .orbital-prompt-trigger {
+  background: rgba(15, 23, 42, 0.04);
+}
+.orbital-prompt-trigger:hover {
+  opacity: 1;
+  border-color: var(--border-strong, var(--line-strong));
+  color: var(--fg-primary);
+  background: rgba(255, 255, 255, 0.06);
+}
+[data-theme="light"] .orbital-prompt-trigger:hover {
+  background: rgba(15, 23, 42, 0.07);
+}
+.orbital-prompt-trigger:active {
+  transform: scale(0.975);
+}
+.orbital-prompt-trigger .ic {
+  width: 13px;
+  height: 13px;
+}
+.orbital-prompt-trigger kbd {
+  padding: 2px 6px;
+  border-radius: 6px;
+  font: 600 11px/1 var(--mono);
+  border: 1px solid var(--glass-border);
+  opacity: 0.75;
+}
+
+@keyframes prompt-expand {
+  from { opacity: 0; transform: translate3d(0, 6px, 0) scale(0.96); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+.orbital-quick-form {
+  animation: prompt-expand 220ms var(--ease-spring) both;
+}
+
+.dock-wrap.autohide {
+  position: fixed;
+  left: 50%;
+  right: auto;
+  bottom: 0;
+  transform: translateX(-50%);
+  width: min(672px, calc(100vw - 16px));
+  z-index: 38;
+  padding: 12px 16px;
+  pointer-events: auto;
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  box-sizing: border-box;
+}
+.dock-wrap.autohide:not(.revealed) {
+  height: 36px;
+}
+.dock-wrap.autohide.revealed {
+  height: auto;
+}
+.dock-wrap.autohide .dock {
+  width: 100%;
+  max-width: 640px;
+  min-height: 50px;
+  padding: 7px 12px;
+  border-radius: 16px;
+  transition: transform 320ms var(--ease-spring), opacity 220ms ease;
+  will-change: transform, opacity;
+}
+.dock-wrap.autohide:not(.revealed) .dock {
+  transform: translate3d(0, calc(100% + 22px), 0);
+  opacity: 0;
+  pointer-events: none;
+}
+.dock-wrap.autohide.revealed .dock {
+  transform: translate3d(0, 0, 0);
+  opacity: 1;
+  pointer-events: auto;
+}
+.dock-peek-handle {
+  position: fixed;
+  left: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
+  pointer-events: none;
+  transition: opacity 200ms ease;
+}
+.dock-peek-handle span {
+  display: block;
+  width: 42px;
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--fg-muted);
+  opacity: 0.28;
+}
+.dock-wrap.autohide.revealed .dock-peek-handle {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orbital-focal .orbital-arc,
+  .orbital-prompt-trigger,
+  .orbital-quick-form,
+  .dock-wrap.autohide .dock,
+  .dock-peek-handle {
+    transition: none !important;
+    animation: none !important;
+  }
+}

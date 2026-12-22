@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import AvatarOrb3D from "#components/AvatarOrb3D/AvatarOrb3D.svelte";
   import { api, icon, toast } from "#helpers/core.js";
   import { profilePath } from "#helpers/paths.js";
@@ -43,6 +43,14 @@
   let switchDir = $state("");
   let lastAnswer = $state({ key: "", text: "" });
   let dismissedBubbleKey = $state("");
+  let orbitBloomed = $state(false);
+  let bloomTimer = null;
+  let lastWheelAt = 0;
+  let promptOpen = $state(false);
+  let quickInputEl = $state();
+
+  let isBloomActive = $derived(orbitBloomed || Boolean(leftPanel || rightPanel) || isMobile);
+  let isPromptExpanded = $derived(promptOpen || quickDraft.trim().length > 0);
 
   let showComicBubble = $derived(
     rightPanel !== "chat"
@@ -100,6 +108,7 @@
     return () => {
       offPoll();
       clearInterval(clockTimer);
+      if (bloomTimer) clearTimeout(bloomTimer);
       mq.removeEventListener("change", onMq);
     };
   });
@@ -115,10 +124,71 @@
     chat?.refresh();
   }
 
+  function openBloom() {
+    if (bloomTimer) {
+      clearTimeout(bloomTimer);
+      bloomTimer = null;
+    }
+    orbitBloomed = true;
+  }
+
+  function closeBloomSoon() {
+    if (bloomTimer) clearTimeout(bloomTimer);
+    bloomTimer = setTimeout(() => {
+      orbitBloomed = false;
+      bloomTimer = null;
+    }, 240);
+  }
+
+  function cycleProfile(delta) {
+    if (profiles.length < 2 || busy) return;
+    const idx = profiles.findIndex((p) => p.id === activeProfile?.id);
+    const next = profiles[(idx + delta + profiles.length) % profiles.length];
+    void switchProfile(next, delta > 0 ? "right" : "left");
+  }
+
+  function handleOrbitWheel(event) {
+    if (isMobile || profiles.length < 2) return;
+    const mag = Math.abs(event.deltaY) + Math.abs(event.deltaX);
+    if (mag < 12) return;
+    event.preventDefault();
+    const nowTs = Date.now();
+    if (nowTs - lastWheelAt < 420 || busy) return;
+    lastWheelAt = nowTs;
+    const delta = (Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX) > 0 ? 1 : -1;
+    cycleProfile(delta);
+  }
+
+  async function openPrompt() {
+    promptOpen = true;
+    await tick();
+    quickInputEl?.focus();
+  }
+
   function handleKeydown(event) {
-    if (event.key === "Escape" && (leftPanel || rightPanel)) {
+    const tag = event.target?.tagName;
+    const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || event.target?.isContentEditable;
+    if (event.key === "Escape") {
+      if (promptOpen && !quickDraft.trim()) {
+        promptOpen = false;
+        event.target?.blur?.();
+        return;
+      }
       if (rightPanel) rightPanel = null;
-      else leftPanel = null;
+      else if (leftPanel) leftPanel = null;
+      return;
+    }
+    if (!typing && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      if (event.key === "/") {
+        event.preventDefault();
+        void openPrompt();
+      } else if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        cycleProfile(-1);
+      } else if (event.key === "ArrowRight") {
+        event.preventDefault();
+        cycleProfile(1);
+      }
     }
   }
 
@@ -140,6 +210,7 @@
     busy = "say";
     try {
       quickDraft = "";
+      promptOpen = false;
       rightPanel = "chat";
       if (isMobile) leftPanel = null;
       await api("POST", "/api/say", { text, speak: true });
@@ -303,7 +374,17 @@
 
   <!-- Постоянно центрированный большой ассистент с радиальной орбитой -->
   <section class="orbital-hero" aria-label="Активный ассистент">
-    <div class="orbital-focal">
+    <div
+      class="orbital-focal"
+      class:bloomed={isBloomActive}
+      role="region"
+      aria-label="Орбита управления ассистентом"
+      onpointerenter={openBloom}
+      onpointerleave={closeBloomSoon}
+      onfocusin={openBloom}
+      onfocusout={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) closeBloomSoon(); }}
+      onwheel={handleOrbitWheel}
+    >
       <!-- Левая дуга орбиты: Уют · Соседи · Таймеры -->
       <div class="orbital-arc left">
         <button type="button" class="orbital-sat-btn arc-end" class:on={leftPanel === "ambient"} onclick={() => toggleLeft("ambient")} aria-pressed={leftPanel === "ambient"}>
@@ -462,24 +543,37 @@
       </button>
     </div>
 
-    <!-- Единая чистая строка команды под героем (Характер · Ввод · Голос · Отправить) -->
-    <form class="orbital-quick-form glass-island" onsubmit={sendQuick}>
-      <a class="ib orb-cap-ib" href={profilePath(activeProfile?.id || "new")} title="Характер и голос" aria-label="Характер и голос">
-        {@html icon("sliders")}
-      </a>
-      <input
-        type="text"
-        bind:value={quickDraft}
-        placeholder={`Написать ${activeProfile?.name || "ассистенту"}…`}
-        aria-label="Быстрое сообщение"
-      />
-      <button type="button" class="ib orb-cap-ib" class:live={isTalking} disabled={busy === "talk"} onclick={toggleTalk} title={isTalking ? "Остановить" : "Голосовой режим"} aria-label={isTalking ? "Остановить" : "Голосовой режим"}>
-        {@html icon(isTalking ? "stop" : "mic", isTalking ? "solid" : "")}
-      </button>
-      <button type="submit" class="btn primary sm" disabled={!quickDraft.trim() || busy === "say"} aria-label="Отправить">
+    <!-- Сворачиваемая строка команды: покой -> тихая кнопка, по клику или «/» -> полная капсула -->
+    {#if isPromptExpanded}
+      <form
+        class="orbital-quick-form glass-island"
+        onsubmit={sendQuick}
+        onfocusout={(e) => { if (!e.currentTarget.contains(e.relatedTarget) && !quickDraft.trim()) promptOpen = false; }}
+      >
+        <a class="ib orb-cap-ib" href={profilePath(activeProfile?.id || "new")} title="Характер и голос" aria-label="Характер и голос">
+          {@html icon("sliders")}
+        </a>
+        <input
+          bind:this={quickInputEl}
+          type="text"
+          bind:value={quickDraft}
+          placeholder={`Написать ${activeProfile?.name || "ассистенту"}…`}
+          aria-label="Быстрое сообщение"
+        />
+        <button type="button" class="ib orb-cap-ib" class:live={isTalking} disabled={busy === "talk"} onclick={toggleTalk} title={isTalking ? "Остановить" : "Голосовой режим"} aria-label={isTalking ? "Остановить" : "Голосовой режим"}>
+          {@html icon(isTalking ? "stop" : "mic", isTalking ? "solid" : "")}
+        </button>
+        <button type="submit" class="btn primary sm" disabled={!quickDraft.trim() || busy === "say"} aria-label="Отправить">
+          {@html icon("send")}
+        </button>
+      </form>
+    {:else}
+      <button type="button" class="orbital-prompt-trigger" onclick={openPrompt} aria-label="Написать ассистенту">
         {@html icon("send")}
+        <span>Написать {activeProfile?.name || "ассистенту"}</span>
+        <kbd>/</kbd>
       </button>
-    </form>
+    {/if}
   </section>
 
   <!-- Левое плавающее стеклянное крыло: Уют / Таймеры и дом -->

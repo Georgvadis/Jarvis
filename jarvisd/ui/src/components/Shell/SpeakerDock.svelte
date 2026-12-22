@@ -4,7 +4,7 @@
   import { activity, refreshActivity, runActivityNext, stopActivityItem } from "#state/activity.js";
   import { artOf, musicAct, musicData, mountVolume, setArt, setVolume, subscribeMusic } from "#state/player.js";
 
-  let { orb, liveItems = [] } = $props();
+  let { orb, liveItems = [], autoHide = false } = $props();
 
   let state = $state.raw(null);
   let cover = $state();
@@ -13,6 +13,19 @@
   let lastNonZero = 35;
   let pending = $state("");
   let talkBusy = $state(false);
+  let hovered = $state(false);
+  let focused = $state(false);
+  let leaveTimer = null;
+
+  function onDockEnter() {
+    if (leaveTimer) { clearTimeout(leaveTimer); leaveTimer = null; }
+    hovered = true;
+  }
+
+  function onDockLeave() {
+    if (leaveTimer) clearTimeout(leaveTimer);
+    leaveTimer = setTimeout(() => { hovered = false; leaveTimer = null; }, 220);
+  }
 
   let track = $derived(state?.track || {});
   let active = $derived(!!(state?.playing || state?.paused));
@@ -24,6 +37,7 @@
   let djActive = $derived(Boolean($activity.dj?.active));
   let topActivity = $derived(!active && liveItems.length ? liveItems[0] : null);
   let progressPct = $derived(active && state?.dur > 0 ? Math.min(100, Math.max(0, ((state.pos || 0) / state.dur) * 100)) : 0);
+  let revealed = $derived(!autoHide || active || Boolean(topActivity) || isTalking || hovered || focused);
 
   onMount(() => {
     const offMusic = subscribeMusic((snap) => { state = snap; });
@@ -37,6 +51,7 @@
     return () => {
       offMusic();
       offVol();
+      if (leaveTimer) clearTimeout(leaveTimer);
     };
   });
 
@@ -82,7 +97,20 @@
   }
 </script>
 
-<div class="dock-wrap">
+<div
+  class="dock-wrap"
+  class:autohide={autoHide}
+  class:revealed={revealed}
+  role="region"
+  aria-label="Нижняя панель колонки"
+  onpointerenter={onDockEnter}
+  onpointerleave={onDockLeave}
+  onfocusin={() => { focused = true; }}
+  onfocusout={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) focused = false; }}
+>
+{#if autoHide}
+  <div class="dock-peek-handle" aria-hidden="true"><span></span></div>
+{/if}
 <footer class="dock glass-island" class:talking={isTalking} aria-label="Панель колонки">
   {#if active && progressPct > 0}
     <div class="dock-progress" aria-hidden="true">
