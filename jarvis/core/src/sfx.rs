@@ -215,6 +215,7 @@ pub fn generate_sfx(name: &str) -> Option<Vec<i16>> {
         "magic" | "магия" | "искра" => "magic",
         "coin" | "монета" => "coin",
         "alert" | "сигнал" => "alert",
+        "think" | "думаю" => "think",
         _ => return None,
     };
 
@@ -222,6 +223,7 @@ pub fn generate_sfx(name: &str) -> Option<Vec<i16>> {
         "chime" => tone_seq(rate, &[(523.25, 0.0, 0.14), (659.25, 0.06, 0.16), (783.99, 0.12, 0.20)], 3800.0),
         "coin" => tone_seq(rate, &[(987.77, 0.0, 0.07), (1318.51, 0.07, 0.18)], 3600.0),
         "alert" => tone_seq(rate, &[(784.0, 0.0, 0.09), (988.0, 0.11, 0.14)], 3400.0),
+        "think" => tone_seq(rate, &[(392.0, 0.0, 0.09), (523.25, 0.08, 0.13)], 1400.0),
         "fanfare" => tone_seq(
             rate,
             &[(523.25, 0.0, 0.11), (659.25, 0.10, 0.11), (783.99, 0.20, 0.11), (1046.5, 0.30, 0.30)],
@@ -394,7 +396,7 @@ mod tests {
 
     #[test]
     fn synthesizes_all_sfx_non_empty() {
-        for name in ["chime", "bell", "fanfare", "buzz", "tick", "thunder", "door", "sigh", "clap", "magic", "coin", "alert"] {
+        for name in ["chime", "bell", "fanfare", "buzz", "tick", "thunder", "door", "sigh", "clap", "magic", "coin", "alert", "think"] {
             let pcm = generate_sfx(name).unwrap_or_else(|| panic!("missing {name}"));
             assert!(pcm.len() >= 1000, "{name} too short");
             assert!(pcm.iter().any(|&v| v.abs() > 50), "{name} silent");

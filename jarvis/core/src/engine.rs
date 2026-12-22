@@ -1139,7 +1139,7 @@ impl Engine {
             }) else {
                 return;
             };
-            if p_lvl < 55.0 {
+            if p_lvl < 80.0 {
                 if border_prob >= 0.72 {
                     log::info!("2-stage wake: отклонил тихий всплеск (oww={border_prob:.2}, peak={p_lvl:.0})");
                 }

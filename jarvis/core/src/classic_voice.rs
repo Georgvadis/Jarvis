@@ -726,7 +726,20 @@ impl Classic {
                 let started = speech_started.clone();
                 let cmd_f = command.to_string();
                 Some(tokio::spawn(async move {
-                    tokio::time::sleep(Duration::from_millis(2600)).await;
+                    tokio::time::sleep(Duration::from_millis(1400)).await;
+                    if me_f.generation.load(Ordering::SeqCst) != generation
+                        || ctx_f.has_spoken_turn.load(Ordering::SeqCst)
+                        || started.load(Ordering::SeqCst)
+                    {
+                        return;
+                    }
+                    if !is_night
+                        && !is_whisper
+                        && let Some(chime) = crate::sfx::generate_sfx("think")
+                    {
+                        let _ = me_f.send_pcm_samples_ctx(Some(&ctx_f), &chime, generation).await;
+                    }
+                    tokio::time::sleep(Duration::from_millis(3100)).await;
                     if me_f.generation.load(Ordering::SeqCst) != generation
                         || ctx_f.has_spoken_turn.load(Ordering::SeqCst)
                         || started.swap(true, Ordering::SeqCst)
@@ -812,6 +825,45 @@ impl Classic {
                         stream_task.abort();
                         if e != "tool_call" {
                             log::debug!("Gemini stream: {e}, перехожу на стандартный путь");
+                        }
+                        None
+                    }
+                }
+            } else if llm_provider == "ollama" && !crate::humanize::needs_wait_filler(text) {
+                let (delta_tx, delta_rx) = mpsc::unbounded_channel::<String>();
+                let me_s = self.clone();
+                let ctx_s = context.clone();
+                let stream_task = tokio::spawn(async move {
+                    me_s.speak_stream_deltas(&ctx_s, delta_rx, generation, is_whisper).await
+                });
+                let model_override = if !context.profile.effective_llm_model().is_empty() {
+                    context.profile.effective_llm_model()
+                } else {
+                    context.settings.local_llm_model.as_str()
+                };
+                match crate::llm::ask_local_ollama_stream(
+                    &context.host,
+                    &context.settings,
+                    model_override,
+                    &sys_prompt,
+                    &history,
+                    text,
+                    &defs,
+                    delta_tx,
+                )
+                .await
+                {
+                    Ok(r) => {
+                        let spoken = stream_task.await.ok().and_then(|res| res.ok()).unwrap_or(0);
+                        if spoken > 0 && r.final_streamed {
+                            already_spoken = true;
+                        }
+                        Some(r)
+                    }
+                    Err(e) => {
+                        stream_task.abort();
+                        if e != "tool_call" {
+                            log::debug!("Basalt stream: {e}, перехожу на стандартный путь");
                         }
                         None
                     }

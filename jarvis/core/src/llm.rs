@@ -967,6 +967,90 @@ pub async fn try_fast_local_reply(
     })
 }
 
+pub async fn ask_local_ollama_stream(
+    host: &Host,
+    s: &Settings,
+    model_override: &str,
+    instructions: &str,
+    history: &[Turn],
+    text: &str,
+    defs: &[Value],
+    delta_tx: tokio::sync::mpsc::UnboundedSender<String>,
+) -> Result<AskReply, String> {
+    use futures_util::StreamExt;
+    let srv = crate::tools::local_voice_url(host);
+    let schemas = local_ollama_schemas(defs);
+    let mut messages = Vec::with_capacity(history.len() + 2);
+    messages.push(json!({"role": "system", "content": instructions}));
+    for turn in history {
+        messages.push(json!({"role": turn.role, "content": turn.content}));
+    }
+    messages.push(json!({"role": "user", "content": text}));
+    let model = model_override.trim();
+    let temp = adaptive_temperature(text, &s.active_profile().reply_style);
+    let mut payload = json!({
+        "messages": messages,
+        "tools": schemas,
+        "temperature": temp,
+    });
+    if !model.is_empty() {
+        payload["model"] = json!(model);
+    }
+    let resp = crate::net::direct()
+        .post(format!("{srv}/llm/chat/stream"))
+        .json(&payload)
+        .timeout(Duration::from_secs(75))
+        .send()
+        .await
+        .map_err(|e| format!("Basalt stream: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("Basalt stream HTTP {}", resp.status().as_u16()));
+    }
+    let mut stream = resp.bytes_stream();
+    let mut buf = String::new();
+    let mut full = String::new();
+    let mut sent_any = false;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| format!("Basalt stream read: {e}"))?;
+        buf.push_str(&String::from_utf8_lossy(&chunk));
+        while let Some(pos) = buf.find('\n') {
+            let line = buf[..pos].trim().to_string();
+            buf.drain(..=pos);
+            let Some(data) = line.strip_prefix("data:").map(str::trim) else {
+                continue;
+            };
+            if data.is_empty() || data == "[DONE]" {
+                continue;
+            }
+            let Ok(val) = serde_json::from_str::<Value>(data) else {
+                continue;
+            };
+            if val.get("tool_call").and_then(Value::as_bool) == Some(true) {
+                return Err("tool_call".into());
+            }
+            if let Some(err) = val.get("error").and_then(Value::as_str) {
+                return Err(err.to_string());
+            }
+            if let Some(delta) = val.get("delta").and_then(Value::as_str)
+                && !delta.is_empty()
+            {
+                full.push_str(delta);
+                if delta_tx.send(delta.to_string()).is_ok() {
+                    sent_any = true;
+                }
+            }
+        }
+    }
+    if full.trim().is_empty() {
+        return Err("Basalt stream: пустой ответ".into());
+    }
+    Ok(AskReply {
+        text: full,
+        close_dialog: false,
+        final_streamed: sent_any,
+    })
+}
+
 pub async fn ask_local_ollama(
     host: &Host,
     _s: &Settings,
