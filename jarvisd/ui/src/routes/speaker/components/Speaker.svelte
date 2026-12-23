@@ -670,354 +670,388 @@
 <SystemNav current="speaker" />
 
 <section class="deck-chassis" aria-label="Колонка">
-  <div class="deck-head">
-    <div class="deck-brand">
-      <span class={["deck-led", "acc", `ring-${ringPreset}`]} aria-hidden="true"></span>
-      <span class="deck-engrave deck-engrave-strong">Jarvis · Station Lite 2 Deck</span>
-    </div>
-    <div class="deck-engrave">
-      {settings.city || "MSK"} {nowClock || "—:—"} · {state.speaker?.mic ? "MIC LIVE" : "MIC OFF"} · «{word}»
-    </div>
-  </div>
-
-  <!-- Live Oscilloscope Module -->
-  <div class="deck-mod-box deck-scope-box">
-    <div class="deck-scope-head">
-      <span class="deck-engrave">Oscilloscope · Input +{settings.mic_gain_db ?? 0} dB</span>
-      <span class={["deck-engrave", "deck-accent-txt", `ring-${ringPreset}`]}>
-        VAD {vadThreshold} · PEAK {micPeak}
-      </span>
-    </div>
-    <canvas bind:this={scopeCanvas} class="deck-scope-cv" width="760" height="84" aria-label="Живая волна микрофона"></canvas>
-  </div>
-
-  <!-- 6 Mechanical Smoked-Acrylic Keycaps -->
-  <div class="deck-keycaps" role="group" aria-label="Быстрые переключатели">
-    <button
-      type="button"
-      class="deck-keycap"
-      class:on={settings.whisper_mode !== false}
-      aria-pressed={settings.whisper_mode !== false}
-      disabled={pending.has("whisper_mode")}
-      onclick={() => saveToggle("whisper_mode", settings.whisper_mode === false, "Авто-режим «Шёпот» включён", "Авто-режим «Шёпот» выключен")}
-    >
-      <span class={["deck-led", settings.whisper_mode !== false ? `acc ring-${ringPreset}` : "off"]} aria-hidden="true"></span>
-      <b>Шёпот</b>
-    </button>
-
-    <button
-      type="button"
-      class="deck-keycap"
-      class:on={settings.expressive_mode !== false}
-      aria-pressed={settings.expressive_mode !== false}
-      disabled={pending.has("expressive_mode")}
-      onclick={() => saveToggle("expressive_mode", settings.expressive_mode === false, "Эмоции и эффекты включены", "Эмоции и эффекты выключены")}
-    >
-      <span class={["deck-led", settings.expressive_mode !== false ? `acc ring-${ringPreset}` : "off"]} aria-hidden="true"></span>
-      <b>Эмоции</b>
-    </button>
-
-    <button
-      type="button"
-      class="deck-keycap"
-      class:on={settings.thinking_sound !== false}
-      aria-pressed={settings.thinking_sound !== false}
-      disabled={pending.has("thinking_sound")}
-      onclick={() => saveToggle("thinking_sound", settings.thinking_sound === false, "Звук отклика включён", "Звук отклика выключен")}
-    >
-      <span class={["deck-led", settings.thinking_sound !== false ? `acc ring-${ringPreset}` : "off"]} aria-hidden="true"></span>
-      <b>Отклик</b>
-    </button>
-
-    <button
-      type="button"
-      class="deck-keycap"
-      class:on={yandexOn}
-      aria-pressed={yandexOn}
-      disabled={pending.has("yandexmusic")}
-      onclick={() => saveService("yandexmusic", "Яндекс Музыка", !yandexOn)}
-    >
-      <span class={["deck-led", yandexOn ? `acc ring-${ringPreset}` : "off"]} aria-hidden="true"></span>
-      <b>Я.Музыка</b>
-    </button>
-
-    <button
-      type="button"
-      class="deck-keycap"
-      class:on={!!settings.own_clock}
-      aria-pressed={!!settings.own_clock}
-      disabled={pending.has("own_clock")}
-      onclick={() => saveToggle("own_clock", !settings.own_clock, "Свои часы на табло включены", "Свои часы на табло выключены")}
-    >
-      <span class={["deck-led", settings.own_clock ? `acc ring-${ringPreset}` : "off"]} aria-hidden="true"></span>
-      <b>Часы</b>
-    </button>
-
-    <button
-      type="button"
-      class="deck-keycap"
-      class:on={!!night.enabled}
-      aria-pressed={!!night.enabled}
-      disabled={pending.has("night.enabled")}
-      onclick={() => void saveNight("enabled", !night.enabled)}
-    >
-      <span class={["deck-led", night.enabled ? `acc ring-${ringPreset}` : "off"]} aria-hidden="true"></span>
-      <b>Ночь</b>
-    </button>
-  </div>
-
-  <!-- Engraved Module Tabs + LED Swatches -->
-  <div class="deck-mod-bar">
-    <div class="deck-mod-tabs" role="tablist" aria-label="Модули колонки">
-      <button type="button" role="tab" aria-selected={tab === "voice"} class="deck-mod-tab" class:on={tab === "voice"} onclick={() => switchTab("voice")}>Акустика</button>
-      <button type="button" role="tab" aria-selected={tab === "general"} class="deck-mod-tab" class:on={tab === "general"} onclick={() => switchTab("general")}>Среда</button>
-      <button type="button" role="tab" aria-selected={tab === "light"} class="deck-mod-tab" class:on={tab === "light"} onclick={() => switchTab("light")}>Цикл 24ч</button>
-      <button type="button" role="tab" aria-selected={tab === "integrations"} class="deck-mod-tab" class:on={tab === "integrations"} onclick={() => switchTab("integrations")}>Разъёмы</button>
-    </div>
-
-    <div class="station-swatches" role="group" aria-label="Цвет кольца">
-      {#each RING_PRESETS as preset (preset.id)}
-        <button
-          type="button"
-          class={["station-swatch", "deck-swatch", `swatch-${preset.id}`, { on: ringPreset === preset.id }]}
-          aria-label={preset.label}
-          aria-pressed={ringPreset === preset.id}
-          title={preset.label}
-          onclick={() => selectRing(preset)}
-        ></button>
-      {/each}
-    </div>
-  </div>
-
-  <!-- Module Body -->
-  {#if tab === "voice"}
-    <div class="deck-mod-box deck-stack">
-      <div class="deck-sub-bar">
-        <div class="deck-preset-group" role="group" aria-label="Пресеты комнаты">
-          <span class="deck-engrave">Комната</span>
-          <button type="button" class="deck-preset-btn" class:on={vadThreshold <= 280} disabled={pending.has("room_preset")} onclick={() => applyRoomPreset(7, 240)}>Тихо</button>
-          <button type="button" class="deck-preset-btn" class:on={vadThreshold > 280 && vadThreshold <= 550} disabled={pending.has("room_preset")} onclick={() => applyRoomPreset(6, 380)}>Норма</button>
-          <button type="button" class="deck-preset-btn" class:on={vadThreshold > 550} disabled={pending.has("room_preset")} onclick={() => applyRoomPreset(4, 850)}>Шум / ТВ</button>
+  <div class="deck-split">
+    <!-- Permanent Left Hardware Rail -->
+    <aside class="deck-rail">
+      <div class="deck-rail-top">
+        <div class="deck-rail-head">
+          <div class="deck-brand">
+            <span class={["deck-led", state.speaker?.mic ? "ok" : "off"]} aria-hidden="true"></span>
+            <span class="deck-engrave deck-engrave-strong">LITE 2</span>
+            <span class="deck-engrave">{nowClock || "—:—"}</span>
+          </div>
+          <span class="deck-ver-badge">{state.speaker?.version || settings.city || "MSK"}</span>
         </div>
 
-        <div class="deck-wake-row">
-          {#if settings.wake_training}
-            <select id="s-wake-profile" class="deck-wake-sel" aria-label="Слово активации" value={selected} disabled={!profiles || pending.has("wake_profile")} onchange={changeProfile}>
-              {#each profiles || [] as profile (profile.id)}
-                <option value={profile.id}>{modelLabel(profile)}</option>
-              {:else}
-                <option value={selected}>{word}</option>
-              {/each}
-            </select>
-            <a class="canvas-text-link" href="/training">Обучить →</a>
-          {/if}
-          {@render switchOnly("wake_enabled", !!settings.wake_enabled,
-            (value) => saveToggle("wake_enabled", value, "Джарвис снова слушает", "Джарвис больше не откликается на слово"),
-            `Откликаться на «${word}»`)}
-        </div>
-      </div>
-
-      {#if profileError}<p class="err" role="alert">{profileError}</p>{/if}
-
-      <div class="deck-sliders-2">
-        {#each ranges as range (range.key)}
-          {@const value = rangesInEdit[range.key] ?? settings[range.key] ?? range.min}
-          <div class="f">
-            <span class="lbl">
-              <span id={"label-" + range.key}>{range.label}</span>
-              {@html tip(range.hint)}
-              <b class="val" aria-hidden="true">{range.format(value)}</b>
+        <!-- Live Oscilloscope Module -->
+        <div class="deck-mod-box deck-scope-box">
+          <div class="deck-scope-head">
+            <span class="deck-engrave">{state.speaker?.mic ? "MIC · LIVE" : "MIC · OFF"}</span>
+            <span class={["deck-engrave", "deck-accent-txt", `ring-${ringPreset}`]}>
+              {micPeak} / {vadThreshold}
             </span>
-            <div use:mountRange={range} role="slider" aria-labelledby={"label-" + range.key}
-              aria-valuemin={range.min} aria-valuemax={range.max} aria-valuenow={value}
-              aria-disabled={pending.has(range.key)}></div>
-            <div class={styles.scale}><span>{range.low}</span><span>{range.high}</span></div>
           </div>
-        {/each}
+          <canvas bind:this={scopeCanvas} class="deck-scope-cv" width="480" height="68" aria-label="Живая волна микрофона"></canvas>
+        </div>
+
+        <!-- 2x3 Mechanical Smoked-Acrylic Keycaps -->
+        <div class="deck-rail-group">
+          <span class="deck-engrave">Пульт режимов</span>
+          <div class="deck-keycaps" role="group" aria-label="Быстрые переключатели">
+            <button
+              type="button"
+              class="deck-keycap"
+              class:on={settings.whisper_mode !== false}
+              aria-pressed={settings.whisper_mode !== false}
+              disabled={pending.has("whisper_mode")}
+              onclick={() => saveToggle("whisper_mode", settings.whisper_mode === false, "Авто-режим «Шёпот» включён", "Авто-режим «Шёпот» выключен")}
+            >
+              <span class={["deck-led", settings.whisper_mode !== false ? `acc ring-${ringPreset}` : "off"]} aria-hidden="true"></span>
+              <b>Шёпот</b>
+            </button>
+
+            <button
+              type="button"
+              class="deck-keycap"
+              class:on={settings.expressive_mode !== false}
+              aria-pressed={settings.expressive_mode !== false}
+              disabled={pending.has("expressive_mode")}
+              onclick={() => saveToggle("expressive_mode", settings.expressive_mode === false, "Эмоции и эффекты включены", "Эмоции и эффекты выключены")}
+            >
+              <span class={["deck-led", settings.expressive_mode !== false ? `acc ring-${ringPreset}` : "off"]} aria-hidden="true"></span>
+              <b>Эмоции</b>
+            </button>
+
+            <button
+              type="button"
+              class="deck-keycap"
+              class:on={settings.thinking_sound !== false}
+              aria-pressed={settings.thinking_sound !== false}
+              disabled={pending.has("thinking_sound")}
+              onclick={() => saveToggle("thinking_sound", settings.thinking_sound === false, "Звук отклика включён", "Звук отклика выключен")}
+            >
+              <span class={["deck-led", settings.thinking_sound !== false ? `acc ring-${ringPreset}` : "off"]} aria-hidden="true"></span>
+              <b>Отклик</b>
+            </button>
+
+            <button
+              type="button"
+              class="deck-keycap"
+              class:on={yandexOn}
+              aria-pressed={yandexOn}
+              disabled={pending.has("yandexmusic")}
+              onclick={() => saveService("yandexmusic", "Яндекс Музыка", !yandexOn)}
+            >
+              <span class={["deck-led", yandexOn ? `acc ring-${ringPreset}` : "off"]} aria-hidden="true"></span>
+              <b>Я.Музыка</b>
+            </button>
+
+            <button
+              type="button"
+              class="deck-keycap"
+              class:on={!!settings.own_clock}
+              aria-pressed={!!settings.own_clock}
+              disabled={pending.has("own_clock")}
+              onclick={() => saveToggle("own_clock", !settings.own_clock, "Свои часы на табло включены", "Свои часы на табло выключены")}
+            >
+              <span class={["deck-led", settings.own_clock ? `acc ring-${ringPreset}` : "off"]} aria-hidden="true"></span>
+              <b>Часы</b>
+            </button>
+
+            <button
+              type="button"
+              class="deck-keycap"
+              class:on={!!night.enabled}
+              aria-pressed={!!night.enabled}
+              disabled={pending.has("night.enabled")}
+              onclick={() => void saveNight("enabled", !night.enabled)}
+            >
+              <span class={["deck-led", night.enabled ? `acc ring-${ringPreset}` : "off"]} aria-hidden="true"></span>
+              <b>Ночь</b>
+            </button>
+          </div>
+        </div>
       </div>
 
-      {#if !state.speaker.wake_model}
-        <p class="note">Модель слова ещё не установлена — пока Джарвиса можно позвать кнопкой «Поговорить».</p>
-      {/if}
-
-      <div class="deck-sub-panel">
-        <div class="deck-sub-row">
-          <span class="deck-engrave">Звук отклика</span>
-          <div class="seg" role="group" aria-label="Звуковая тема отклика">
-            {#each soundThemes as [id, label] (id)}
-              {@const currentTheme = settings.sound_theme || "scifi"}
-              <button type="button" class:on={currentTheme === id} aria-pressed={currentTheme === id}
-                disabled={pending.has("sound_theme")}
-                onclick={() => {
-                  void save("sound_theme", () => ({ sound_theme: id }), `Звук: ${label}`);
-                  void api("POST", "/api/sound-preview", { theme: id }, { signal }).catch(() => {});
-                }}>{id === "scifi" ? "Sci-Fi" : id === "minimal" ? "Мин." : label}</button>
-            {/each}
-          </div>
+      <!-- LED Swatches Recessed Footer -->
+      <div class="deck-rail-led">
+        <span class="deck-engrave">Кольцо LED</span>
+        <div class="station-swatches" role="group" aria-label="Цвет кольца">
+          {#each RING_PRESETS as preset (preset.id)}
+            <button
+              type="button"
+              class={["station-swatch", "deck-swatch", `swatch-${preset.id}`, { on: ringPreset === preset.id }]}
+              aria-label={preset.label}
+              aria-pressed={ringPreset === preset.id}
+              title={preset.label}
+              onclick={() => selectRing(preset)}
+            ></button>
+          {/each}
         </div>
+      </div>
+    </aside>
 
-        <div class="deck-sub-toggles">
-          {@render toggle("Перебивать ответ", "wake_interrupt", settings.wake_interrupt !== false,
-            (value) => saveToggle("wake_interrupt", value, "Слово активации перебивает ответ", "Слово активации не перебивает ответ"))}
-          {@render toggle("Проверка имени (STT)", "wake_check", settings.wake_check !== false,
-            (value) => saveToggle("wake_check", value, "Проверка имени перед ответом включена", "Проверка имени отключена"))}
-          {@render toggle("Ошибки Алисой", "voice_error_alice", settings.voice_error_alice !== false,
-            (value) => saveToggle("voice_error_alice", value, "Алиса сообщит, если голосовой ИИ не ответит", "Голосовые уведомления об ошибках выключены"))}
-          {@render toggle("Быстрый отклик", "wake_reply_enabled", settings.wake_reply_enabled !== false,
-            (value) => void toggleWakeReply(value))}
+    <!-- Right Symmetrical Parameter Deck -->
+    <div class="deck-main">
+      <div class="deck-main-head">
+        <div class="deck-mod-tabs" role="tablist" aria-label="Модули колонки">
+          <button type="button" role="tab" aria-selected={tab === "voice"} class="deck-mod-tab" class:on={tab === "voice"} onclick={() => switchTab("voice")}>Акустика</button>
+          <button type="button" role="tab" aria-selected={tab === "general"} class="deck-mod-tab" class:on={tab === "general"} onclick={() => switchTab("general")}>Среда</button>
+          <button type="button" role="tab" aria-selected={tab === "light"} class="deck-mod-tab" class:on={tab === "light"} onclick={() => switchTab("light")}>Цикл 24ч</button>
+          <button type="button" role="tab" aria-selected={tab === "integrations"} class="deck-mod-tab" class:on={tab === "integrations"} onclick={() => switchTab("integrations")}>Разъёмы</button>
         </div>
+        <span class="deck-engrave">+{settings.mic_gain_db ?? 0} дБ · «{word}»</span>
+      </div>
 
-        {#if wakeReplies && (settings.wake_reply_enabled !== false || wakeReplies.ready > 0 || wakeReplies.running)}
-          {@const missingCount = Math.max(0, (wakeReplies.total || 12) - (wakeReplies.ready || 0))}
-          {@const voiceLbl = cleanVoiceLabel(wakeReplies.voice)}
-          <div class="wr-box">
-            <div class="wr-head">
-              <span>
-                {#if wakeReplies.running}
-                  Генерирую отклики: <b>{wakeReplies.done} из {wakeReplies.total}</b> · {voiceLbl}
-                {:else}
-                  В кеше: <b>{wakeReplies.ready} из {wakeReplies.total}</b> фраз · {voiceLbl}
-                {/if}
-              </span>
-            </div>
-            {#if wakeReplies.error}<p class="err" role="alert">{wakeReplies.error}</p>{/if}
-            {#if !wakeReplies.can_generate && wakeReplies.missing}
-              <p class="note">{wakeReplies.missing}</p>
-            {:else if wakeReplies.running}
-              <div class="row">
-                <button type="button" class="btn sm ghost" disabled={wakeBusy} onclick={cancelWakeGenerate}>{@html icon("stop", "solid")}Остановить</button>
-              </div>
-            {:else if showWakeConfirm && missingCount > 0}
-              <div class="wr-warn">
-                <p>Будет сгенерировано <b>{missingCount}</b> коротких фраз голосом «{voiceLbl}» через <b>{wakeReplies.engine_name}</b>.</p>
-                <div class="row">
-                  <button type="button" class="btn sm primary" disabled={wakeBusy} onclick={startWakeGenerate}>{@html icon("sparkles")}Сгенерировать</button>
-                  <button type="button" class="btn sm ghost" disabled={wakeBusy} onclick={() => { showWakeConfirm = false; }}>{@html icon("x")}Не сейчас</button>
-                </div>
-              </div>
-            {:else}
-              <div class="row">
-                {#if missingCount > 0}
-                  <button type="button" class="btn sm" disabled={wakeBusy} onclick={() => { showWakeConfirm = true; }}>
-                    {@html icon("sparkles")}{wakeReplies.ready > 0 ? `Догенерировать (${missingCount})` : `Сгенерировать (${missingCount})`}
-                  </button>
-                {/if}
-                {#if wakeReplies.ready > 0}
-                  {#if confirmWakeClear}
-                    <div class="inline-confirm" role="alert">
-                      <span>Очистить кеш?</span>
-                      <button type="button" class="btn sm danger" disabled={wakeBusy} onclick={clearWakeCache}>{@html icon("check")}Очистить</button>
-                      <button type="button" class="btn sm ghost" disabled={wakeBusy} onclick={() => { confirmWakeClear = false; }}>{@html icon("x")}Отмена</button>
-                    </div>
+      <!-- Module Body -->
+      {#if tab === "voice"}
+        {@const heroRange = ranges[0]}
+        {@const heroValue = rangesInEdit[heroRange.key] ?? settings[heroRange.key] ?? heroRange.min}
+        <div class="deck-stack">
+          <!-- Clean Activation Strip -->
+          <div class="deck-act-bar">
+            <div class="deck-wake-row">
+              <span class="deck-engrave">Активация</span>
+              {#if settings.wake_training}
+                <select id="s-wake-profile" class="deck-wake-sel" aria-label="Слово активации" value={selected} disabled={!profiles || pending.has("wake_profile")} onchange={changeProfile}>
+                  {#each profiles || [] as profile (profile.id)}
+                    <option value={profile.id}>{modelLabel(profile)}</option>
                   {:else}
-                    <button type="button" class="btn sm ghost danger" disabled={wakeBusy} onclick={() => { confirmWakeClear = true; }}>{@html icon("trash")}Очистить</button>
-                  {/if}
+                    <option value={selected}>{word}</option>
+                  {/each}
+                </select>
+                <a class="canvas-text-link" href="/training">Обучить →</a>
+              {/if}
+            </div>
+            {@render toggle("Слушать", "wake_enabled", !!settings.wake_enabled,
+              (value) => saveToggle("wake_enabled", value, "Джарвис снова слушает", "Джарвис больше не откликается на слово"))}
+          </div>
+
+          {#if profileError}<p class="err" role="alert">{profileError}</p>{/if}
+
+          <!-- Hero Full-Width Sensitivity Slider + Room Presets -->
+          <div class="deck-fader deck-hero-slider">
+            <div class="deck-hero-head">
+              <span class="lbl">
+                <span id={"label-" + heroRange.key}>{heroRange.label}</span>
+                {@html tip(heroRange.hint)}
+              </span>
+              <div class="deck-hero-controls">
+                <div class="deck-preset-group" role="group" aria-label="Пресеты комнаты">
+                  <button type="button" class="deck-preset-btn" class:on={vadThreshold <= 280} disabled={pending.has("room_preset")} onclick={() => applyRoomPreset(7, 240)}>Тихо</button>
+                  <button type="button" class="deck-preset-btn" class:on={vadThreshold > 280 && vadThreshold <= 550} disabled={pending.has("room_preset")} onclick={() => applyRoomPreset(6, 380)}>Норма</button>
+                  <button type="button" class="deck-preset-btn" class:on={vadThreshold > 550} disabled={pending.has("room_preset")} onclick={() => applyRoomPreset(4, 850)}>Шум</button>
+                </div>
+                <b class="val" aria-hidden="true">{heroRange.format(heroValue)} / 10</b>
+              </div>
+            </div>
+            <div use:mountRange={heroRange} role="slider" aria-labelledby={"label-" + heroRange.key}
+              aria-valuemin={heroRange.min} aria-valuemax={heroRange.max} aria-valuenow={heroValue}
+              aria-disabled={pending.has(heroRange.key)}></div>
+            <div class={styles.scale}><span>{heroRange.low}</span><span>{heroRange.high}</span></div>
+          </div>
+
+          <!-- Symmetrical 2x2 Grid (0 orphan holes) -->
+          <div class="deck-sliders-2">
+            {#each ranges.slice(1) as range (range.key)}
+              {@const value = rangesInEdit[range.key] ?? settings[range.key] ?? range.min}
+              <div class="deck-fader f">
+                <span class="lbl">
+                  <span id={"label-" + range.key}>{range.label}</span>
+                  {@html tip(range.hint)}
+                  <b class="val" aria-hidden="true">{range.format(value)}</b>
+                </span>
+                <div use:mountRange={range} role="slider" aria-labelledby={"label-" + range.key}
+                  aria-valuemin={range.min} aria-valuemax={range.max} aria-valuenow={value}
+                  aria-disabled={pending.has(range.key)}></div>
+                <div class={styles.scale}><span>{range.low}</span><span>{range.high}</span></div>
+              </div>
+            {/each}
+          </div>
+
+          {#if !state.speaker.wake_model}
+            <p class="note">Модель слова ещё не установлена — пока Джарвиса можно позвать кнопкой «Поговорить».</p>
+          {/if}
+
+          <div class="deck-mod-box deck-stack">
+            <div class="deck-sub-row">
+              <span class="deck-engrave">Звук отклика</span>
+              <div class="seg" role="group" aria-label="Звуковая тема отклика">
+                {#each soundThemes as [id, label] (id)}
+                  {@const currentTheme = settings.sound_theme || "scifi"}
+                  <button type="button" class:on={currentTheme === id} aria-pressed={currentTheme === id}
+                    disabled={pending.has("sound_theme")}
+                    onclick={() => {
+                      void save("sound_theme", () => ({ sound_theme: id }), `Звук: ${label}`);
+                      void api("POST", "/api/sound-preview", { theme: id }, { signal }).catch(() => {});
+                    }}>{id === "scifi" ? "Sci-Fi" : id === "minimal" ? "Мин." : label}</button>
+                {/each}
+              </div>
+            </div>
+
+            <div class="deck-sub-toggles">
+              {@render toggle("Перебивать ответ", "wake_interrupt", settings.wake_interrupt !== false,
+                (value) => saveToggle("wake_interrupt", value, "Слово активации перебивает ответ", "Слово активации не перебивает ответ"))}
+              {@render toggle("Проверка имени (STT)", "wake_check", settings.wake_check !== false,
+                (value) => saveToggle("wake_check", value, "Проверка имени перед ответом включена", "Проверка имени отключена"))}
+              {@render toggle("Ошибки Алисой", "voice_error_alice", settings.voice_error_alice !== false,
+                (value) => saveToggle("voice_error_alice", value, "Алиса сообщит, если голосовой ИИ не ответит", "Голосовые уведомления об ошибках выключены"))}
+              {@render toggle("Быстрый отклик", "wake_reply_enabled", settings.wake_reply_enabled !== false,
+                (value) => void toggleWakeReply(value))}
+            </div>
+
+            {#if wakeReplies && (settings.wake_reply_enabled !== false || wakeReplies.ready > 0 || wakeReplies.running)}
+              {@const missingCount = Math.max(0, (wakeReplies.total || 12) - (wakeReplies.ready || 0))}
+              {@const voiceLbl = cleanVoiceLabel(wakeReplies.voice)}
+              <div class="wr-box">
+                <div class="wr-head">
+                  <span>
+                    {#if wakeReplies.running}
+                      Генерирую отклики: <b>{wakeReplies.done} из {wakeReplies.total}</b> · {voiceLbl}
+                    {:else}
+                      В кеше: <b>{wakeReplies.ready} из {wakeReplies.total}</b> фраз · {voiceLbl}
+                    {/if}
+                  </span>
+                </div>
+                {#if wakeReplies.error}<p class="err" role="alert">{wakeReplies.error}</p>{/if}
+                {#if !wakeReplies.can_generate && wakeReplies.missing}
+                  <p class="note">{wakeReplies.missing}</p>
+                {:else if wakeReplies.running}
+                  <div class="row">
+                    <button type="button" class="btn sm ghost" disabled={wakeBusy} onclick={cancelWakeGenerate}>{@html icon("stop", "solid")}Остановить</button>
+                  </div>
+                {:else if showWakeConfirm && missingCount > 0}
+                  <div class="wr-warn">
+                    <p>Будет сгенерировано <b>{missingCount}</b> коротких фраз голосом «{voiceLbl}» через <b>{wakeReplies.engine_name}</b>.</p>
+                    <div class="row">
+                      <button type="button" class="btn sm primary" disabled={wakeBusy} onclick={startWakeGenerate}>{@html icon("sparkles")}Сгенерировать</button>
+                      <button type="button" class="btn sm ghost" disabled={wakeBusy} onclick={() => { showWakeConfirm = false; }}>{@html icon("x")}Не сейчас</button>
+                    </div>
+                  </div>
+                {:else}
+                  <div class="row">
+                    {#if missingCount > 0}
+                      <button type="button" class="btn sm" disabled={wakeBusy} onclick={() => { showWakeConfirm = true; }}>
+                        {@html icon("sparkles")}{wakeReplies.ready > 0 ? `Догенерировать (${missingCount})` : `Сгенерировать (${missingCount})`}
+                      </button>
+                    {/if}
+                    {#if wakeReplies.ready > 0}
+                      {#if confirmWakeClear}
+                        <div class="inline-confirm" role="alert">
+                          <span>Очистить кеш?</span>
+                          <button type="button" class="btn sm danger" disabled={wakeBusy} onclick={clearWakeCache}>{@html icon("check")}Очистить</button>
+                          <button type="button" class="btn sm ghost" disabled={wakeBusy} onclick={() => { confirmWakeClear = false; }}>{@html icon("x")}Отмена</button>
+                        </div>
+                      {:else}
+                        <button type="button" class="btn sm ghost danger" disabled={wakeBusy} onclick={() => { confirmWakeClear = true; }}>{@html icon("trash")}Очистить</button>
+                      {/if}
+                    {/if}
+                  </div>
                 {/if}
               </div>
             {/if}
           </div>
-        {/if}
-      </div>
-    </div>
-  {:else if tab === "general"}
-    <div class="deck-mod-box deck-stack">
-      <div class="deck-env-3">
-        <div class="f">
-          <label for="s-city" class="deck-engrave">Город</label>
-          <input id="s-city" type="text" autocomplete="off" value={settings.city || ""} disabled={pending.has("city")}
-            placeholder="Например, Москва" onchange={(event) => saveText(event, "city")}>
         </div>
-        <div class="f">
-          <label for="s-tz" class="deck-engrave">Часовой пояс</label>
-          <select id="s-tz" value={timezone} disabled={pending.has("timezone")} onchange={saveTimezone}>
-            {#if !timezones.some(([id]) => id === timezone)}
-              <option value={timezone}>{timezone}</option>
-            {/if}
-            {#each timezones as [id, label] (id)}<option value={id}>{label}</option>{/each}
-          </select>
-        </div>
-        <div class="f">
-          <span class="deck-engrave">Язык общения</span>
-          <div class="seg" role="group" aria-label="Язык общения">
-            {#each languages as [id, label] (id)}
-              <button type="button" class:on={language === id} aria-pressed={language === id}
-                disabled={pending.has("language")} onclick={() => saveLanguage(id, label)}>{id ? label : "Авто"}</button>
-            {/each}
+      {:else if tab === "general"}
+        <div class="deck-mod-box deck-stack">
+          <div class="deck-env-2">
+            <div class="f">
+              <label for="s-city" class="deck-engrave">Город</label>
+              <input id="s-city" type="text" autocomplete="off" value={settings.city || ""} disabled={pending.has("city")}
+                placeholder="Например, Москва" onchange={(event) => saveText(event, "city")}>
+            </div>
+            <div class="f">
+              <label for="s-tz" class="deck-engrave">Часовой пояс</label>
+              <select id="s-tz" value={timezone} disabled={pending.has("timezone")} onchange={saveTimezone}>
+                {#if !timezones.some(([id]) => id === timezone)}
+                  <option value={timezone}>{timezone}</option>
+                {/if}
+                {#each timezones as [id, label] (id)}<option value={id}>{label}</option>{/each}
+              </select>
+            </div>
+          </div>
+
+          <div class="deck-sub-panel deck-sub-row">
+            <span class="deck-engrave">Язык общения</span>
+            <div class="seg" role="group" aria-label="Язык общения">
+              {#each languages as [id, label] (id)}
+                <button type="button" class:on={language === id} aria-pressed={language === id}
+                  disabled={pending.has("language")} onclick={() => saveLanguage(id, label)}>{id ? label : "Авто"}</button>
+              {/each}
+            </div>
+          </div>
+
+          <div class="deck-sub-panel deck-sub-row">
+            {@render toggle("Отключить микрофон Алисы", "mute_alice_mic", !!settings.mute_alice_mic,
+              (value) => saveToggle("mute_alice_mic", value, "Алиса больше не перехватывает голос", "Микрофон Алисы снова включён"),
+              "Алиса не реагирует на голос и быстрые команды; Яндекс Музыка работает как раньше.")}
+            <div class="row">
+              <a class="btn sm ghost" href="/connections">{@html icon("puzzle")} Сервисы и ИИ</a>
+              {#if settings.wake_training}
+                <a class="btn sm ghost" href="/training">{@html icon("mic")} Обучение</a>
+              {/if}
+              <a class="btn sm ghost" href="/security">{@html icon("shield")} Бэкап</a>
+            </div>
           </div>
         </div>
-      </div>
+      {:else if tab === "light"}
+        <div class="deck-mod-box deck-stack">
+          <div class="deck-circadian-wrap">
+            <div class="deck-circadian-head">
+              <span class="deck-engrave">00</span>
+              <span class="deck-engrave">06</span>
+              <span class="deck-engrave">12</span>
+              <span class="deck-engrave">18</span>
+              <span class="deck-engrave">24 · Ночь {night.from}–{night.to}</span>
+            </div>
+            <div class="deck-circadian-track" aria-hidden="true">
+              <div class={["deck-circadian-fill", `ring-${ringPreset}`]}></div>
+              <div class={["deck-circadian-fill-end", `ring-${ringPreset}`]}></div>
+            </div>
+          </div>
 
-      <div class="deck-sub-panel deck-sub-row">
-        {@render toggle("Отключить микрофон Алисы", "mute_alice_mic", !!settings.mute_alice_mic,
-          (value) => saveToggle("mute_alice_mic", value, "Алиса больше не перехватывает голос", "Микрофон Алисы снова включён"),
-          "Алиса не реагирует на голос и быстрые команды; Яндекс Музыка работает как раньше.")}
-        <div class="row">
-          <a class="btn sm ghost" href="/connections">{@html icon("puzzle")} Сервисы и ИИ</a>
-          {#if settings.wake_training}
-            <a class="btn sm ghost" href="/training">{@html icon("mic")} Обучение</a>
-          {/if}
-          <a class="btn sm ghost" href="/security">{@html icon("shield")} Бэкап</a>
+          <NightMode {night} now={settings.night_now} leds={state.speaker.leds} {pending} save={saveNight} embedded={true} />
+
+          <details class="canvas-disc">
+            <summary>
+              <span class="canvas-disc-title"><span class="canvas-disc-chev" aria-hidden="true">▸</span>Свой цвет, яркость и эффект</span>
+              <span class="station-acc-status">Подсветка</span>
+            </summary>
+            <div class="canvas-disc-body studio-stack"><Lighting /></div>
+          </details>
         </div>
-      </div>
-    </div>
-  {:else if tab === "light"}
-    <div class="deck-mod-box deck-stack">
-      <div class="deck-circadian-wrap">
-        <div class="deck-circadian-head">
-          <span class="deck-engrave">00</span>
-          <span class="deck-engrave">06</span>
-          <span class="deck-engrave">12</span>
-          <span class="deck-engrave">18</span>
-          <span class="deck-engrave">24 · Ночь {night.from}–{night.to}</span>
-        </div>
-        <div class="deck-circadian-track" aria-hidden="true">
-          <div class={["deck-circadian-fill", `ring-${ringPreset}`]}></div>
-          <div class={["deck-circadian-fill-end", `ring-${ringPreset}`]}></div>
-        </div>
-      </div>
+      {:else if tab === "integrations"}
+        <div class="deck-stack">
+          <div class="deck-jacks" role="tablist" aria-label="Разъёмы модулей">
+            <button type="button" role="tab" aria-selected={activeJack === "pc"} class="deck-jack" class:on={!!settings.pc_agent_url} class:sel={activeJack === "pc"} onclick={() => { activeJack = "pc"; }}>
+              <span>ПК</span>
+              <span class={["deck-led", settings.pc_agent_url ? "ok" : "off"]} aria-hidden="true"></span>
+            </button>
+            <button type="button" role="tab" aria-selected={activeJack === "presence"} class="deck-jack" class:on={presenceInfo.state === "home"} class:sel={activeJack === "presence"} onclick={() => { activeJack = "presence"; }}>
+              <span>Дом Wi-Fi</span>
+              <span class={["deck-led", presenceInfo.state === "home" ? "ok" : "off"]} aria-hidden="true"></span>
+            </button>
+            <button type="button" role="tab" aria-selected={activeJack === "briefing"} class="deck-jack" class:on={true} class:sel={activeJack === "briefing"} onclick={() => { activeJack = "briefing"; }}>
+              <span>Брифинг</span>
+              <span class="deck-led ok" aria-hidden="true"></span>
+            </button>
+            <button type="button" role="tab" aria-selected={activeJack === "ollama"} class="deck-jack" class:on={ollamaInfo.online} class:sel={activeJack === "ollama"} onclick={() => { activeJack = "ollama"; }}>
+              <span>Лок. ИИ</span>
+              <span class={["deck-led", ollamaInfo.online ? "ok" : "off"]} aria-hidden="true"></span>
+            </button>
+            <button type="button" role="tab" aria-selected={activeJack === "notes"} class="deck-jack" class:on={notesInfo.available} class:sel={activeJack === "notes"} onclick={() => { activeJack = "notes"; }}>
+              <span>Notes</span>
+              <span class={["deck-led", notesInfo.available ? "ok" : "off"]} aria-hidden="true"></span>
+            </button>
+          </div>
 
-      <NightMode {night} now={settings.night_now} leds={state.speaker.leds} {pending} save={saveNight} embedded={true} />
-
-      <details class="canvas-disc">
-        <summary>
-          <span class="canvas-disc-title"><span class="canvas-disc-chev" aria-hidden="true">▸</span>Свой цвет, яркость и эффект</span>
-          <span class="station-acc-status">Подсветка</span>
-        </summary>
-        <div class="canvas-disc-body studio-stack"><Lighting /></div>
-      </details>
-    </div>
-  {:else if tab === "integrations"}
-    <div class="deck-stack">
-      <div class="deck-jacks" role="tablist" aria-label="Разъёмы модулей">
-        <button type="button" role="tab" aria-selected={activeJack === "pc"} class="deck-jack" class:on={!!settings.pc_agent_url} class:sel={activeJack === "pc"} onclick={() => { activeJack = "pc"; }}>
-          <span>ПК</span>
-          <span class={["deck-led", settings.pc_agent_url ? "ok" : "off"]} aria-hidden="true"></span>
-        </button>
-        <button type="button" role="tab" aria-selected={activeJack === "presence"} class="deck-jack" class:on={presenceInfo.state === "home"} class:sel={activeJack === "presence"} onclick={() => { activeJack = "presence"; }}>
-          <span>Дом Wi-Fi</span>
-          <span class={["deck-led", presenceInfo.state === "home" ? "ok" : "off"]} aria-hidden="true"></span>
-        </button>
-        <button type="button" role="tab" aria-selected={activeJack === "briefing"} class="deck-jack" class:on={true} class:sel={activeJack === "briefing"} onclick={() => { activeJack = "briefing"; }}>
-          <span>Брифинг</span>
-          <span class="deck-led ok" aria-hidden="true"></span>
-        </button>
-        <button type="button" role="tab" aria-selected={activeJack === "ollama"} class="deck-jack" class:on={ollamaInfo.online} class:sel={activeJack === "ollama"} onclick={() => { activeJack = "ollama"; }}>
-          <span>Лок. ИИ</span>
-          <span class={["deck-led", ollamaInfo.online ? "ok" : "off"]} aria-hidden="true"></span>
-        </button>
-        <button type="button" role="tab" aria-selected={activeJack === "notes"} class="deck-jack" class:on={notesInfo.available} class:sel={activeJack === "notes"} onclick={() => { activeJack = "notes"; }}>
-          <span>Notes</span>
-          <span class={["deck-led", notesInfo.available ? "ok" : "off"]} aria-hidden="true"></span>
-        </button>
-      </div>
-
-      <div class="deck-mod-box studio-stack">
-        {#if activeJack === "pc"}
-          {@render pcFields()}
-        {:else if activeJack === "presence"}
-          {@render presenceFields()}
-        {:else if activeJack === "briefing"}
-          {@render briefingFields()}
+          <div class="deck-mod-box studio-stack">
+            {#if activeJack === "pc"}
+              {@render pcFields()}
+            {:else if activeJack === "presence"}
+              {@render presenceFields()}
+            {:else if activeJack === "briefing"}
+              {@render briefingFields()}
         {:else if activeJack === "ollama"}
           {@render ollamaFields()}
         {:else}
@@ -1028,6 +1062,8 @@
       </div>
     </div>
   {/if}
+    </div>
+  </div>
 </section>
 
 {#snippet notifyFields()}
