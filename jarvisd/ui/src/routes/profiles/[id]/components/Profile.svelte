@@ -332,7 +332,8 @@
 {#if dirty || isNew}
   <div class="savebar savebar-pill" role="region" aria-label="Сохранение изменений">
     {#if dirty && !isNew}
-      <span class="dirty" id="dirty">Есть несохранённые изменения</span>
+      <span class="savebar-dot" aria-hidden="true"></span>
+      <span class="dirty" id="dirty">Есть изменения</span>
     {/if}
     <button class="btn sm primary" type="button" id="p-save" disabled={Boolean(working)} onclick={save}>
       {@html icon(isNew ? "plus" : "save")}{isNew ? "Создать" : "Сохранить"}

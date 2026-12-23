@@ -419,14 +419,10 @@
 </script>
 
 {#snippet options(items)}
-  <div class="voices">
+  <div class="vs-list">
     {#each items as item (item.id)}
-      <div class="voice {styles.voice}" class:on={selected === item.id} data-v={item.id}>
-        <button class="vn {styles.choice}" type="button" aria-label={"Выбрать голос " + item.name}
-          aria-pressed={selected === item.id} onclick={() => choose(item.id)}>
-          <b>{item.name}</b><small>{item.note || ""}</small>
-        </button>
-        <button class="ib {styles.action}" type="button" data-play={item.id}
+      <div class="vs-row" class:on={selected === item.id} data-v={item.id}>
+        <button class="vs-play" type="button" data-play={item.id}
           title={previewVoice === item.id ? (previewPhase === "playing" ? "Говорит на колонке" : "Готовлю образец на колонке…") : "Послушать на колонке"}
           aria-label={previewVoice === item.id ? (previewPhase === "playing" ? "Воспроизводится голос " : "Готовится голос ") + item.name : "Послушать голос " + item.name} aria-busy={previewVoice === item.id}
           disabled={previewVoice === item.id} onclick={() => preview(item.id, item.id, item.name)}>
@@ -438,39 +434,49 @@
             {@html icon("play", "solid")}
           {/if}
         </button>
-        {#if item.custom}
-          {#if confirmDeleteId === "c:" + item.id}
-            <button class="ib danger {styles.action}" type="button" title="Подтвердить удаление"
-              aria-label={"Подтвердить удаление " + item.name} disabled={savingVoice} onclick={() => deleteVoice(item.id)}>
-              {@html icon("check")}
-            </button>
-            <button class="ib {styles.action}" type="button" title="Отмена"
-              aria-label="Отменить удаление" disabled={savingVoice} onclick={() => { confirmDeleteId = ""; }}>
-              {@html icon("x")}
-            </button>
-          {:else}
-            <button class="ib {styles.action}" type="button" data-delv={item.id} title="Удалить голос"
-              aria-label={"Удалить голос " + item.name} disabled={savingVoice} onclick={() => { confirmDeleteId = "c:" + item.id; }}>
-              {@html icon("trash")}
-            </button>
+        <button class="vs-choice" type="button" aria-label={"Выбрать голос " + item.name}
+          aria-pressed={selected === item.id} onclick={() => choose(item.id)}>
+          <b>{item.name}</b>
+          {#if item.note}<small>{item.note}</small>{/if}
+        </button>
+        <div class="vs-end">
+          {#if selected === item.id}
+            <span class="sdot ok" aria-hidden="true"></span>
           {/if}
-        {:else if isLocalQwen}
-          {#if confirmDeleteId === item.id}
-            <button class="ib danger {styles.action}" type="button" title="Подтвердить удаление"
-              aria-label={"Подтвердить удаление " + item.name} disabled={qwenUploading} onclick={() => deleteQwenVoice(item.id)}>
-              {@html icon("check")}
-            </button>
-            <button class="ib {styles.action}" type="button" title="Отмена"
-              aria-label="Отменить удаление" disabled={qwenUploading} onclick={() => { confirmDeleteId = ""; }}>
-              {@html icon("x")}
-            </button>
-          {:else}
-            <button class="ib danger {styles.action}" type="button" title="Удалить голос"
-              aria-label={"Удалить голос " + item.name} disabled={qwenUploading} onclick={() => { confirmDeleteId = item.id; }}>
-              {@html icon("trash")}
-            </button>
+          {#if item.custom}
+            {#if confirmDeleteId === "c:" + item.id}
+              <button class="ib danger {styles.action}" type="button" title="Подтвердить удаление"
+                aria-label={"Подтвердить удаление " + item.name} disabled={savingVoice} onclick={() => deleteVoice(item.id)}>
+                {@html icon("check")}
+              </button>
+              <button class="ib {styles.action}" type="button" title="Отмена"
+                aria-label="Отменить удаление" disabled={savingVoice} onclick={() => { confirmDeleteId = ""; }}>
+                {@html icon("x")}
+              </button>
+            {:else}
+              <button class="ib {styles.action}" type="button" data-delv={item.id} title="Удалить голос"
+                aria-label={"Удалить голос " + item.name} disabled={savingVoice} onclick={() => { confirmDeleteId = "c:" + item.id; }}>
+                {@html icon("trash")}
+              </button>
+            {/if}
+          {:else if isLocalQwen}
+            {#if confirmDeleteId === item.id}
+              <button class="ib danger {styles.action}" type="button" title="Подтвердить удаление"
+                aria-label={"Подтвердить удаление " + item.name} disabled={qwenUploading} onclick={() => deleteQwenVoice(item.id)}>
+                {@html icon("check")}
+              </button>
+              <button class="ib {styles.action}" type="button" title="Отмена"
+                aria-label="Отменить удаление" disabled={qwenUploading} onclick={() => { confirmDeleteId = ""; }}>
+                {@html icon("x")}
+              </button>
+            {:else}
+              <button class="ib danger {styles.action}" type="button" title="Удалить голос"
+                aria-label={"Удалить голос " + item.name} disabled={qwenUploading} onclick={() => { confirmDeleteId = item.id; }}>
+                {@html icon("trash")}
+              </button>
+            {/if}
           {/if}
-        {/if}
+        </div>
       </div>
     {/each}
   </div>
@@ -512,14 +518,12 @@
       {/if}
     </div>
     {#if ready && pluginTts}
-      <div id="p-tts-voice-box" class="row">
-        <div class="f half">
-          <label for="p-tts-voice-custom">ID голоса (или оставьте пустым по умолчанию)</label>
-          <input id="p-tts-voice-custom" type="text" maxlength="128" value={draft.ttsVoice}
-            placeholder="Например, голос из плагина" autocomplete="off"
-            oninput={(event) => choose(event.currentTarget.value.trim())}>
-        </div>
-        <button class="btn" id="p-tts-voice-test" type="button" aria-busy={previewVoice === manualPreview}
+      <div id="p-tts-voice-box" class="vs-custom-id">
+        <label for="p-tts-voice-custom">ID голоса</label>
+        <input id="p-tts-voice-custom" type="text" maxlength="128" value={draft.ttsVoice}
+          placeholder="По умолчанию плагина" autocomplete="off"
+          oninput={(event) => choose(event.currentTarget.value.trim())}>
+        <button class="btn sm vs-test-btn" id="p-tts-voice-test" type="button" aria-busy={previewVoice === manualPreview}
           disabled={previewVoice === manualPreview}
           onclick={() => preview(draft.ttsVoice, manualPreview, draft.ttsVoice)}>
           {#if previewVoice === manualPreview && previewPhase === "playing"}
@@ -527,7 +531,7 @@
           {:else if previewVoice === manualPreview}
             <span class={styles.spinner} aria-hidden="true"></span>
           {/if}
-          Послушать
+          Проба
         </button>
       </div>
     {/if}
@@ -597,15 +601,23 @@
         <div><button class="btn" id="v-create" type="submit" disabled={savingVoice}>Создать голос</button></div>
       </form>
     </details>
-    <div class="f">
-      <span class="lbl">Громкость голоса {@html tip("Насколько голос Джарвиса громче или тише остального звука колонки. Голосом: «Джарвис, громче/тише».")}<b id="p-vol-v" class="val">{draft.volume}%</b></span>
-      <div id="p-vol" use:mountVolume role="slider" aria-label="Громкость голоса" aria-valuemin="10" aria-valuemax="100" aria-valuenow={draft.volume}></div>
-    </div>
-    {#if classic}
-      <div class="f">
-        <span class="lbl">Скорость речи {@html tip("Темп озвучки в классическом пайплайне (работает с любым TTS без искажения тона голоса).")}<b class="val">{(draft.ttsSpeed || 1.0).toFixed(2)}×</b></span>
-        <div id="p-speed" use:mountSpeed role="slider" aria-label="Скорость речи" aria-valuemin="80" aria-valuemax="130" aria-valuenow={Math.round((draft.ttsSpeed || 1.0) * 100)}></div>
+    <div class="vs-mix">
+      <div class="vs-mix-item">
+        <div class="vs-mix-row">
+          <span class="lbl">Громкость голоса {@html tip("Насколько голос Джарвиса громче или тише остального звука колонки. Голосом: «Джарвис, громче/тише».")}</span>
+          <b id="p-vol-v" class="vs-val">{draft.volume}%</b>
+        </div>
+        <div id="p-vol" use:mountVolume role="slider" aria-label="Громкость голоса" aria-valuemin="10" aria-valuemax="100" aria-valuenow={draft.volume}></div>
       </div>
-    {/if}
+      {#if classic}
+        <div class="vs-mix-item">
+          <div class="vs-mix-row">
+            <span class="lbl">Скорость речи {@html tip("Темп озвучки в классическом пайплайне (работает с любым TTS без искажения тона голоса).")}</span>
+            <b class="vs-val">{(draft.ttsSpeed || 1.0).toFixed(2)}×</b>
+          </div>
+          <div id="p-speed" use:mountSpeed role="slider" aria-label="Скорость речи" aria-valuemin="80" aria-valuemax="130" aria-valuenow={Math.round((draft.ttsSpeed || 1.0) * 100)}></div>
+        </div>
+      {/if}
+    </div>
   </div>
 </section>

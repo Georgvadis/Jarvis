@@ -193,11 +193,15 @@
   <h2>{@html icon("cpu")} Мозг и пайплайн</h2>
   <div class="studio-stack">
     {#if engines.length}
-      <div class="choice" id="p-engine" role="group" aria-label="Голосовой режим">
+      <div class="br-engines" id="p-engine" role="group" aria-label="Голосовой режим">
         {#each engines as { id, name, description } (id)}
-          <button class="opt" class:on={profile.engine === id} data-engine={id} type="button"
+          <button class="br-engine" class:on={profile.engine === id} data-engine={id} type="button"
             aria-pressed={profile.engine === id} onclick={() => profile.engine !== id && onedit({ engine: id })}>
-            <b>{name}</b><small>{description}</small>
+            <div class="br-engine-top">
+              <b>{name}</b>
+              <span class="br-dot" class:on={profile.engine === id} aria-hidden="true"></span>
+            </div>
+            <small>{description}</small>
           </button>
         {/each}
       </div>
@@ -206,78 +210,114 @@
     {/if}
 
     {#if engineReady && classic}
-      <div class="eng stack">
-        <div class="grid g2">
-          <div class="f">
-            <label for="p-stt-engine">1. Распознавание речи (STT)</label>
-            <select id="p-stt-engine" value={profile.stt_engine} onchange={(e) => onedit({ stt_engine: e.currentTarget.value })}>
-              {@render options(providers.stt)}
-            </select>
+      <div class="br-chain">
+        <div class="br-stage">
+          <div class="br-stage-head">
+            <span class="br-badge">01</span>
+            <span class="br-stage-title">Слух · STT</span>
           </div>
-          {@render stageModel("stt", "Модель STT", sttKind, models.stt[sttKind])}
-        </div>
-        <div class="grid g2">
-          <div class="f">
-            <label for="p-llm-engine">2. Текстовая модель (LLM)</label>
-            <select id="p-llm-engine" value={profile.llm_engine} onchange={(e) => {
-              const next = e.currentTarget.value;
-              customInputOpen = false;
-              onedit({ llm_engine: next });
-            }}>
-              {@render options(providers.llm)}
-            </select>
-          </div>
-          <div class="f" id="p-llm-model-box">
-            <label for="p-llm-model-select">
-              Модель
-              {#if llmKey === "" && resolvedProvider}
-                <small class="muted">({providerLabels[resolvedProvider] || resolvedProvider})</small>
-              {/if}
-            </label>
-            <div class="row" style="gap: 6px; align-items: center;">
-              {#if selectOptions.length > 0 && !customInputOpen}
-                <select id="p-llm-model-select" style="flex: 1; min-width: 0;" value={currentLlmModel} onchange={(e) => {
-                  const val = e.currentTarget.value;
-                  if (val === "__custom__") {
-                    customInputOpen = true;
-                    return;
-                  }
-                  llmModelsByProvider = { ...llmModelsByProvider, [llmKey]: val };
-                  if (effectiveProvider === "chatgpt" || effectiveProvider === "openai") {
-                    changeBackend(val);
-                  } else {
-                    onchange();
-                  }
-                }}>
-                  {#each selectOptions as item (item.id)}
-                    <option value={item.id}>{item.name && item.name !== item.id ? `${item.name} (${item.id})` : item.id}</option>
-                  {/each}
-                  <option value="__custom__">Другая модель…</option>
-                </select>
-              {:else}
-                <input id="p-llm-model-custom" style="flex: 1; min-width: 0;" type="text" maxlength="160"
-                  value={currentLlmModel}
-                  oninput={(e) => {
-                    llmModelsByProvider = { ...llmModelsByProvider, [llmKey]: e.currentTarget.value };
-                    onchange();
-                  }}
-                  placeholder={llmPlaceholders[effectiveProvider] || "deepseek/deepseek-chat-v3-0324"} autocomplete="off">
-                {#if selectOptions.length > 0}
-                  <button type="button" class="ib" aria-label="Список моделей" onclick={() => { customInputOpen = false; }}>
-                    {@html icon("list")}
-                  </button>
-                {/if}
-              {/if}
-              <button type="button" class="ib" aria-label="Обновить список моделей" disabled={modelsLoading}
-                onclick={() => void loadProviderModels(llmKey, true)}>
-                {@html icon("refresh")}
-              </button>
+          <div class="br-stage-grid">
+            <div class="f">
+              <label for="p-stt-engine">Движок</label>
+              <select id="p-stt-engine" value={profile.stt_engine} onchange={(e) => onedit({ stt_engine: e.currentTarget.value })}>
+                {@render options(providers.stt)}
+              </select>
             </div>
-            {#if modelsLoading}
-              <small>Загружаю список моделей…</small>
-            {:else if modelsError}
-              <small class="err">{modelsError}</small>
-            {/if}
+            {@render stageModel("stt", "Модель", sttKind, models.stt[sttKind])}
+          </div>
+        </div>
+
+        <div class="br-stage">
+          <div class="br-stage-head">
+            <span class="br-badge">02</span>
+            <span class="br-stage-title">Мысль · LLM</span>
+          </div>
+          <div class="br-stage-grid">
+            <div class="f">
+              <label for="p-llm-engine">Провайдер</label>
+              <select id="p-llm-engine" value={profile.llm_engine} onchange={(e) => {
+                const next = e.currentTarget.value;
+                customInputOpen = false;
+                onedit({ llm_engine: next });
+              }}>
+                {@render options(providers.llm)}
+              </select>
+            </div>
+            <div class="f" id="p-llm-model-box">
+              <label for="p-llm-model-select">
+                Модель
+                {#if llmKey === "" && resolvedProvider}
+                  <small class="muted">({providerLabels[resolvedProvider] || resolvedProvider})</small>
+                {/if}
+              </label>
+              <div class="row" style="gap: 6px; align-items: center;">
+                {#if selectOptions.length > 0 && !customInputOpen}
+                  <select id="p-llm-model-select" style="flex: 1; min-width: 0;" value={currentLlmModel} onchange={(e) => {
+                    const val = e.currentTarget.value;
+                    if (val === "__custom__") {
+                      customInputOpen = true;
+                      return;
+                    }
+                    llmModelsByProvider = { ...llmModelsByProvider, [llmKey]: val };
+                    if (effectiveProvider === "chatgpt" || effectiveProvider === "openai") {
+                      changeBackend(val);
+                    } else {
+                      onchange();
+                    }
+                  }}>
+                    {#each selectOptions as item (item.id)}
+                      <option value={item.id}>{item.name && item.name !== item.id ? `${item.name} (${item.id})` : item.id}</option>
+                    {/each}
+                    <option value="__custom__">Другая модель…</option>
+                  </select>
+                {:else}
+                  <input id="p-llm-model-custom" style="flex: 1; min-width: 0;" type="text" maxlength="160"
+                    value={currentLlmModel}
+                    oninput={(e) => {
+                      llmModelsByProvider = { ...llmModelsByProvider, [llmKey]: e.currentTarget.value };
+                      onchange();
+                    }}
+                    placeholder={llmPlaceholders[effectiveProvider] || "deepseek/deepseek-chat-v3-0324"} autocomplete="off">
+                  {#if selectOptions.length > 0}
+                    <button type="button" class="ib" aria-label="Список моделей" onclick={() => { customInputOpen = false; }}>
+                      {@html icon("list")}
+                    </button>
+                  {/if}
+                {/if}
+                <button type="button" class="ib" aria-label="Обновить список моделей" disabled={modelsLoading}
+                  onclick={() => void loadProviderModels(llmKey, true)}>
+                  {@html icon("refresh")}
+                </button>
+              </div>
+              {#if modelsLoading}
+                <small>Загружаю список моделей…</small>
+              {:else if modelsError}
+                <small class="err">{modelsError}</small>
+              {/if}
+            </div>
+          </div>
+        </div>
+
+        <div class="br-stage">
+          <div class="br-stage-head">
+            <span class="br-badge">03</span>
+            <span class="br-stage-title">Речь · TTS</span>
+          </div>
+          <div class="br-stage-grid">
+            <div class="f">
+              <label for="p-tts-engine">Озвучка</label>
+              <select id="p-tts-engine" value={profile.tts_engine} onchange={(e) => onedit({ tts_engine: e.currentTarget.value })}>
+                {@render options(providers.tts)}
+              </select>
+            </div>
+            {@render stageModel("tts", "Модель", ttsKind, models.tts[ttsKind])}
+          </div>
+          <div class="br-fallback-row">
+            <label for="p-tts-fallback">Резервный TTS {@html tip("Если основной провайдер не ответит, озвучка автоматически переключится на резервный.")}</label>
+            <select id="p-tts-fallback" value={profile.tts_fallback_engine || ""} onchange={(e) => onedit({ tts_fallback_engine: e.currentTarget.value })}>
+              <option value="">Выключен</option>
+              {@render options(providers.tts)}
+            </select>
           </div>
         </div>
       </div>
@@ -359,41 +399,21 @@
         <small>Используется в переписке и при ответе голосовому плагину.</small>
       </div>
     {/if}
-    {#if engineReady && classic}
-      <div class="eng stack">
-        <div class="grid g2">
-          <div class="f">
-            <label for="p-tts-engine">3. Озвучка (TTS)</label>
-            <select id="p-tts-engine" value={profile.tts_engine} onchange={(e) => onedit({ tts_engine: e.currentTarget.value })}>
-              {@render options(providers.tts)}
-            </select>
-          </div>
-          {@render stageModel("tts", "Модель озвучки", ttsKind, models.tts[ttsKind])}
-        </div>
-        <div class="f half">
-          <label for="p-tts-fallback">Резервный TTS {@html tip("Если основной провайдер не ответит, озвучка автоматически переключится на резервный.")}</label>
-          <select id="p-tts-fallback" value={profile.tts_fallback_engine || ""} onchange={(e) => onedit({ tts_fallback_engine: e.currentTarget.value })}>
-            <option value="">Выключен</option>
-            {@render options(providers.tts)}
-          </select>
-        </div>
-      </div>
-    {/if}
     {#if engineReady && ttsProvider === "elevenlabs"}
       <div id="p-el-voices-bar">
         <p class="note">Голос выбирается ниже из вашего аккаунта ElevenLabs.</p>
         <button class="btn" id="p-el-refresh" type="button" onclick={onrefreshvoices}>Обновить голоса ElevenLabs</button>
       </div>
     {/if}
-    <div class="stack">
-      <label class="sw">
+    <div class="br-footer">
+      <label class="sw br-web-sw">
         <input type="checkbox" id="p-web" checked={profile.web_search} onchange={(e) => onedit({ web_search: e.currentTarget.checked })}>
         <span class="tr"></span>Поиск в интернете {@html tip("Для погоды, новостей, курсов и всего свежего. Без него Джарвис знает только то, чему его научили.")}
       </label>
-    </div>
-    <div class="f narrow">
-      <label for="p-idle">Конец разговора, с {@html tip("Если вы оба молчите столько секунд, разговор закрывается и колонка снова ждёт «Джарвис». Пока разговор открыт, звать по имени не нужно.")}</label>
-      <input type="number" id="p-idle" min="2" max="60" step="1" bind:value={idle} oninput={onchange}>
+      <div class="br-idle">
+        <label for="p-idle">Тишина, с {@html tip("Если вы оба молчите столько секунд, разговор закрывается и колонка снова ждёт «Джарвис». Пока разговор открыт, звать по имени не нужно.")}</label>
+        <input type="number" id="p-idle" min="2" max="60" step="1" bind:value={idle} oninput={onchange}>
+      </div>
     </div>
   </div>
 </section>
