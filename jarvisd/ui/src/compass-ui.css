@@ -14714,3 +14714,404 @@ body.hearth-lit {
   background: rgba(15, 23, 42, 0.04);
   border-color: rgba(15, 23, 42, 0.08);
 }
+
+/* =========================================================================
+   «Дека-Синтезатор» — /speaker (OP-1 × Braun × Nothing OS Faceplate)
+   Dot-matrix hardware chassis, live Canvas2D oscilloscope, 6 mechanical
+   smoked-acrylic keycaps, 4 engraved modules & jack patch bay.
+   ========================================================================= */
+
+.stage-surface.view > .deck-chassis,
+.deck-chassis {
+  max-width: 880px !important;
+  width: 100%;
+  margin: 18px auto 28px;
+  padding: 22px;
+  border-radius: 24px;
+  background-color: #15120f;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.042) 1px, transparent 1px);
+  background-size: 16px 16px;
+  border: 1px solid var(--glass-border);
+  box-shadow: 0 24px 64px -32px rgba(0, 0, 0, 0.72);
+  display: grid;
+  gap: 16px;
+}
+:root[data-theme="light"] .deck-chassis {
+  background-color: #fbf8f3;
+  background-image: radial-gradient(rgba(28, 25, 21, 0.065) 1px, transparent 1px);
+  border-color: rgba(15, 23, 42, 0.11);
+  box-shadow: 0 20px 52px -30px rgba(42, 30, 18, 0.22);
+}
+
+.deck-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.deck-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.deck-engrave {
+  font-family: var(--mono, ui-monospace, SFMono-Regular, monospace);
+  font-size: 10.5px;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+.deck-engrave-strong {
+  color: var(--fg-primary);
+  font-weight: 600;
+}
+
+.deck-accent-txt.ring-amber { color: #d89b65; }
+.deck-accent-txt.ring-sky { color: #7db4e8; }
+.deck-accent-txt.ring-pine { color: #7cc493; }
+.deck-accent-txt.ring-lavender { color: #b59ee6; }
+
+.deck-led {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  flex: none;
+  background: var(--fg-muted);
+}
+.deck-led.off {
+  background: rgba(128, 128, 128, 0.42);
+  box-shadow: none;
+}
+.deck-led.ok {
+  background: var(--ok, #6ec88a);
+  box-shadow: 0 0 8px rgba(110, 200, 138, 0.55);
+}
+.deck-led.acc.ring-amber { background: #d89b65; box-shadow: 0 0 9px rgba(216, 155, 101, 0.52); }
+.deck-led.acc.ring-sky { background: #7db4e8; box-shadow: 0 0 9px rgba(125, 180, 232, 0.52); }
+.deck-led.acc.ring-pine { background: #7cc493; box-shadow: 0 0 9px rgba(124, 196, 147, 0.52); }
+.deck-led.acc.ring-lavender { background: #b59ee6; box-shadow: 0 0 9px rgba(181, 158, 230, 0.52); }
+
+.deck-mod-box {
+  background: rgba(12, 10, 8, 0.72);
+  border: 1px solid var(--glass-sep);
+  border-radius: 16px;
+  padding: 16px 18px;
+  min-width: 0;
+}
+:root[data-theme="light"] .deck-mod-box {
+  background: rgba(244, 239, 230, 0.78);
+  border-color: rgba(15, 23, 42, 0.09);
+}
+
+.deck-scope-box {
+  padding: 12px 14px 8px;
+}
+.deck-scope-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.deck-scope-cv {
+  display: block;
+  width: 100%;
+  height: 84px;
+}
+
+.deck-keycaps {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+}
+.deck-keycap {
+  height: 68px;
+  padding: 11px 12px;
+  border-radius: 13px;
+  border: 1px solid var(--glass-border);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.015));
+  color: var(--fg-secondary);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-start;
+  text-align: left;
+  transition: transform 110ms cubic-bezier(0.22, 1, 0.36, 1), border-color 150ms ease, background 150ms ease, color 150ms ease;
+}
+.deck-keycap:active:not(:disabled) {
+  transform: scale(0.95) translateY(1.5px);
+}
+.deck-keycap.on {
+  background: linear-gradient(180deg, rgba(var(--tint-rgb) / 0.22), rgba(var(--tint-rgb) / 0.07));
+  border-color: rgba(var(--tint-rgb) / 0.44);
+  color: var(--fg-primary);
+}
+.deck-keycap:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.deck-keycap b {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.15;
+}
+:root[data-theme="light"] .deck-keycap {
+  background: linear-gradient(180deg, #ffffff, #f2ece2);
+  border-color: rgba(15, 23, 42, 0.11);
+}
+:root[data-theme="light"] .deck-keycap.on {
+  background: linear-gradient(180deg, rgba(var(--tint-rgb) / 0.18), rgba(var(--tint-rgb) / 0.07));
+  border-color: rgba(var(--tint-rgb) / 0.46);
+  color: var(--fg-primary);
+}
+
+.deck-mod-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--glass-sep);
+}
+.deck-mod-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--track-bg, var(--glass-inset));
+  border: 1px solid var(--glass-sep);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.deck-mod-tabs::-webkit-scrollbar { display: none; }
+.deck-mod-tab {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg-muted);
+  font-family: var(--mono, ui-monospace, SFMono-Regular, monospace);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.deck-mod-tab:hover { color: var(--fg-secondary); }
+.deck-mod-tab.on {
+  background: var(--thumb-bg, var(--bg-elevated));
+  border-color: var(--glass-border);
+  color: var(--fg-primary);
+}
+
+.deck-stack {
+  display: grid;
+  gap: 16px;
+}
+
+.deck-sub-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--glass-sep);
+}
+.deck-preset-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.deck-preset-btn {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--glass-sep);
+  background: var(--bg-elevated);
+  color: var(--fg-secondary);
+  font-size: 12px;
+  font-weight: 540;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+}
+.deck-preset-btn.on {
+  background: rgba(var(--tint-rgb) / 0.16);
+  border-color: rgba(var(--tint-rgb) / 0.44);
+  color: var(--fg-primary);
+}
+.deck-wake-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.deck-wake-sel {
+  width: auto !important;
+  min-width: 118px;
+}
+
+.deck-sliders-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 24px;
+}
+
+.deck-sub-panel {
+  padding-top: 14px;
+  border-top: 1px solid var(--glass-sep);
+  display: grid;
+  gap: 12px;
+}
+.deck-sub-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.deck-sub-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 22px;
+}
+
+.deck-env-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  align-items: end;
+}
+
+.deck-circadian-wrap {
+  display: grid;
+  gap: 6px;
+}
+.deck-circadian-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.deck-circadian-track {
+  position: relative;
+  height: 22px;
+  border-radius: 9999px;
+  background: rgba(128, 128, 128, 0.12);
+  border: 1px solid var(--glass-sep);
+  overflow: hidden;
+}
+.deck-circadian-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 33%;
+  background: linear-gradient(90deg, rgba(var(--tint-rgb) / 0.38), rgba(var(--tint-rgb) / 0.16));
+}
+.deck-circadian-fill-end {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 95%;
+  width: 5%;
+  background: rgba(var(--tint-rgb) / 0.32);
+}
+
+.deck-jacks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.deck-jack {
+  flex: 1 1 112px;
+  height: 44px;
+  padding: 0 13px;
+  border-radius: 12px;
+  border: 1px solid var(--glass-border);
+  background: rgba(12, 10, 8, 0.72);
+  color: var(--fg-secondary);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 560;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+}
+.deck-jack.on {
+  border-color: rgba(110, 200, 138, 0.36);
+  color: var(--fg-primary);
+}
+.deck-jack.sel {
+  border-color: rgba(var(--tint-rgb) / 0.62);
+  background: rgba(var(--tint-rgb) / 0.14);
+  color: var(--fg-primary);
+}
+:root[data-theme="light"] .deck-jack {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.11);
+}
+
+.deck-chassis input:-webkit-autofill,
+.deck-chassis input:-webkit-autofill:hover,
+.deck-chassis input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--fg-primary) !important;
+  -webkit-box-shadow: 0 0 0 100px var(--field-bg, #171411) inset !important;
+  box-shadow: 0 0 0 100px var(--field-bg, #171411) inset !important;
+  transition: background-color 9999s ease-in-out 0s;
+}
+:root[data-theme="light"] .deck-chassis input:-webkit-autofill,
+:root[data-theme="light"] .deck-chassis input:-webkit-autofill:hover,
+:root[data-theme="light"] .deck-chassis input:-webkit-autofill:focus {
+  -webkit-box-shadow: 0 0 0 100px #ffffff inset !important;
+  box-shadow: 0 0 0 100px #ffffff inset !important;
+}
+
+@media (max-width: 720px) {
+  .deck-sliders-2,
+  .deck-env-3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 640px) {
+  .deck-chassis {
+    padding: 14px;
+    border-radius: 18px;
+    margin-top: 12px;
+  }
+  .deck-keycaps {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .deck-keycap {
+    height: 60px;
+  }
+  .deck-mod-tab,
+  .deck-preset-btn,
+  .deck-jack {
+    min-height: 36px;
+  }
+  .deck-swatch {
+    width: 36px !important;
+    height: 36px !important;
+  }
+  .deck-chassis .seg button,
+  .deck-chassis .wr-box .btn {
+    min-height: 36px;
+  }
+  .deck-scope-head .deck-engrave {
+    font-size: 9.5px;
+    letter-spacing: 0.08em;
+    white-space: nowrap;
+  }
+}
