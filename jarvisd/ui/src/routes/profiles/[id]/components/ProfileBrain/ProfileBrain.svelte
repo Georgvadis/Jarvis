@@ -4,8 +4,9 @@
   import { S } from "#state/panelState.js";
   import { isChatGptSubscription, supportsReasoningEffort } from "../profileDraft.js";
   import { brainOptions, modelKind, sttModelKind } from "./options.js";
+  import { aliasModel, shortEngine, shortProvider } from "./aliases.js";
 
-  const effortLabels = { none: "не думать", low: "немного", medium: "средне", high: "долго" };
+  const effortLabels = { none: "Выкл", low: "Низк.", medium: "Сред.", high: "Выс." };
   const llmPlaceholders = {
     gemini: "gemini-3.6-flash",
     grok: "grok-4.7",
@@ -36,7 +37,28 @@
   let modelsError = $state("");
   let customInputOpen = $state(false);
   let modelsNonce = $state(0);
+  let openSat = $state("llm");
+  let lastLiveEngine = $state(untrack(() => profile.engine !== "classic" ? profile.engine : (engines.find((e) => e.id !== "classic")?.id || "")));
+  let hasClassic = $derived(engines.some((e) => e.id === "classic"));
+  let liveEngines = $derived(engines.filter((e) => e.id !== "classic"));
   let effectiveProvider = $derived(classic ? (resolvedProvider || llmKey || "chatgpt") : profile.engine);
+
+  $effect(() => {
+    if (profile.engine && profile.engine !== "classic") {
+      lastLiveEngine = profile.engine;
+    }
+  });
+
+  function stepIdle(delta) {
+    const next = Math.max(2, Math.min(60, Number(idle || 15) + delta));
+    if (next === Number(idle)) return;
+    idle = next;
+    onchange();
+  }
+
+  function findLabel(list, id) {
+    return list?.find(([k]) => k === id)?.[1] || "";
+  }
   let openAiModel = $derived(
     profile.engine === "openai" || profile.engine === "chatgpt" || (classic && supportsReasoningEffort(effectiveProvider))
   );
@@ -189,148 +211,265 @@
   </div>
 {/snippet}
 
-<section class="card bento-card">
-  <h2>{@html icon("cpu")} Мозг и пайплайн</h2>
-  <div class="studio-stack">
-    {#if engines.length}
-      <div class="br-engines" id="p-engine" role="group" aria-label="Голосовой режим">
-        {#each engines as { id, name, description } (id)}
-          <button class="br-engine" class:on={profile.engine === id} data-engine={id} type="button"
-            aria-pressed={profile.engine === id} onclick={() => profile.engine !== id && onedit({ engine: id })}>
-            <div class="br-engine-top">
-              <b>{name}</b>
-              <span class="br-dot" class:on={profile.engine === id} aria-hidden="true"></span>
-            </div>
-            <small>{description}</small>
+<section class="ot-root" aria-label="Интеллект ассистента">
+  {#if engines.length}
+    <div class="ot-bar">
+      {#if hasClassic && liveEngines.length}
+        <div class="ot-mode-pills" id="p-engine" role="group" aria-label="Голосовой режим">
+          <button type="button" class="ot-mode-btn" class:on={classic} data-engine="classic" aria-pressed={classic}
+            onclick={() => !classic && onedit({ engine: "classic" })}>
+            {@html icon("layers")}<span>Пайплайн</span>
           </button>
-        {/each}
-      </div>
-    {:else}
-      <p class="note" id="p-no-engine">Установите и включите голосовой плагин в <a href="/connections/plugins">«Подключениях»</a>.</p>
-    {/if}
-
-    {#if engineReady && classic}
-      <div class="br-chain">
-        <div class="br-stage">
-          <div class="br-stage-head">
-            <span class="br-badge">01</span>
-            <span class="br-stage-title">Слух · STT</span>
-          </div>
-          <div class="br-stage-grid">
-            <div class="f">
-              <label for="p-stt-engine">Движок</label>
-              <select id="p-stt-engine" value={profile.stt_engine} onchange={(e) => onedit({ stt_engine: e.currentTarget.value })}>
-                {@render options(providers.stt)}
-              </select>
-            </div>
-            {@render stageModel("stt", "Модель", sttKind, models.stt[sttKind])}
-          </div>
+          <button type="button" class="ot-mode-btn" class:on={!classic} data-engine={lastLiveEngine} aria-pressed={!classic}
+            onclick={() => classic && lastLiveEngine && onedit({ engine: lastLiveEngine })}>
+            {@html icon("bolt")}<span>Живой</span>
+          </button>
         </div>
+      {:else}
+        <div id="p-engine"></div>
+      {/if}
 
-        <div class="br-stage">
-          <div class="br-stage-head">
-            <span class="br-badge">02</span>
-            <span class="br-stage-title">Мысль · LLM</span>
-          </div>
-          <div class="br-stage-grid">
-            <div class="f">
-              <label for="p-llm-engine">Провайдер</label>
-              <select id="p-llm-engine" value={profile.llm_engine} onchange={(e) => {
-                const next = e.currentTarget.value;
-                customInputOpen = false;
-                onedit({ llm_engine: next });
-              }}>
-                {@render options(providers.llm)}
-              </select>
+      <div class="ot-bar-icons">
+        <button type="button" id="p-web" class="ot-icon-pill" class:on={profile.web_search}
+          title={profile.web_search ? "Поиск в интернете включён" : "Поиск в интернете выключен"}
+          aria-label="Поиск в интернете" aria-pressed={profile.web_search}
+          onclick={() => onedit({ web_search: !profile.web_search })}>
+          {@html icon("globe")}
+          {#if profile.web_search}<span class="ot-live-dot" aria-hidden="true"></span>{/if}
+        </button>
+
+        <div class="ot-stepper" title="Тишина до закрытия разговора">
+          <span class="ot-step-ic" aria-hidden="true">{@html icon("clock")}</span>
+          <button type="button" aria-label="Меньше времени тишины" onclick={() => stepIdle(-5)}>−</button>
+          <span class="ot-step-val">{idle || 15}с</span>
+          <input id="p-idle" type="number" min="2" max="60" step="1" class="sr-only" bind:value={idle} oninput={onchange} aria-label="Конец разговора, с">
+          <button type="button" aria-label="Больше времени тишины" onclick={() => stepIdle(5)}>+</button>
+        </div>
+      </div>
+    </div>
+  {:else}
+    <p class="note" id="p-no-engine">Установите и включите голосовой плагин в <a href="/connections/plugins">«Подключениях»</a>.</p>
+  {/if}
+
+  {#if engineReady && classic}
+    <div class="ot-chain">
+      <!-- 01 · STT -->
+      <div class="ot-sat" class:open={openSat === "stt"} class:dim={openSat && openSat !== "stt"}>
+        <button type="button" class="ot-sat-head" aria-expanded={openSat === "stt"}
+          onclick={() => { openSat = openSat === "stt" ? "" : "stt"; }}>
+          <span class="ot-icon-orb" aria-hidden="true">{@html icon("mic")}</span>
+          <span class="ot-sat-meta">
+            <span class="ot-sat-kicker">01 · Слух</span>
+            <b title={draft.stt[sttKind] || "По умолчанию"}>{aliasModel(draft.stt[sttKind], findLabel(models.stt[sttKind], draft.stt[sttKind]))}</b>
+          </span>
+          <span class="ot-sat-tag">{shortProvider(profile.stt_engine, findLabel(providers.stt, profile.stt_engine))}</span>
+          <span class="ot-sat-chev" aria-hidden="true">{@html icon("chevronDown")}</span>
+        </button>
+
+        {#if openSat === "stt"}
+          <div class="ot-ribbon">
+            <div class="ot-pills" role="group" aria-label="Провайдер STT">
+              {#each providers.stt as [id, label] (id)}
+                <button type="button" class="ot-pill" class:on={profile.stt_engine === id} title={label}
+                  onclick={() => onedit({ stt_engine: id })}>
+                  {shortProvider(id, label)}
+                </button>
+              {/each}
             </div>
-            <div class="f" id="p-llm-model-box">
-              <label for="p-llm-model-select">
-                Модель
-                {#if llmKey === "" && resolvedProvider}
-                  <small class="muted">({providerLabels[resolvedProvider] || resolvedProvider})</small>
+            {#if sttKind === "custom"}
+              <input id="p-stt-model-custom" type="text" maxlength="160" bind:value={draft.stt.custom} oninput={onchange}
+                placeholder="Модель STT (по умолчанию)" autocomplete="off">
+            {:else}
+              <div class="ot-models" id="p-stt-engine">
+                {#each models.stt[sttKind] || [] as [id, label] (id)}
+                  <button type="button" class="ot-model-btn" class:on={draft.stt[sttKind] === id} title={label}
+                    onclick={() => { draft.stt[sttKind] = id; onchange(); }}>
+                    <span>{aliasModel(id, label)}</span>
+                    {#if draft.stt[sttKind] === id}<span class="ot-ok-dot" aria-hidden="true"></span>{/if}
+                  </button>
+                {/each}
+              </div>
+            {/if}
+          </div>
+        {/if}
+      </div>
+
+      <div class="ot-wire" aria-hidden="true"></div>
+
+      <!-- 02 · LLM -->
+      <div class="ot-sat" class:open={openSat === "llm"} class:dim={openSat && openSat !== "llm"}>
+        <button type="button" class="ot-sat-head" aria-expanded={openSat === "llm"}
+          onclick={() => { openSat = openSat === "llm" ? "" : "llm"; }}>
+          <span class="ot-icon-orb" aria-hidden="true">{@html icon("brain")}</span>
+          <span class="ot-sat-meta">
+            <span class="ot-sat-kicker">02 · Мысль</span>
+            <b title={currentLlmModel || "Авто"}>{aliasModel(currentLlmModel, selectOptions.find((m) => m.id === currentLlmModel)?.name)}</b>
+          </span>
+          <span class="ot-sat-tag">{shortProvider(llmKey || resolvedProvider, findLabel(providers.llm, llmKey))}</span>
+          <span class="ot-sat-chev" aria-hidden="true">{@html icon("chevronDown")}</span>
+        </button>
+
+        {#if openSat === "llm"}
+          <div class="ot-ribbon" id="p-llm-model-box">
+            <div class="ot-ribbon-top">
+              <div class="ot-pills" role="group" aria-label="Провайдер LLM">
+                {#each providers.llm as [id, label] (id)}
+                  <button type="button" class="ot-pill" class:on={profile.llm_engine === id} title={label}
+                    onclick={() => { customInputOpen = false; onedit({ llm_engine: id }); }}>
+                    {shortProvider(id, label)}
+                  </button>
+                {/each}
+              </div>
+              <div class="ot-ribbon-actions">
+                {#if selectOptions.length > 0}
+                  <button type="button" class="ot-mini-ic" title={customInputOpen ? "Список моделей" : "Ввести ID вручную"}
+                    aria-label={customInputOpen ? "Список моделей" : "Ввести ID вручную"}
+                    onclick={() => { customInputOpen = !customInputOpen; }}>
+                    {@html icon(customInputOpen ? "list" : "edit")}
+                  </button>
                 {/if}
-              </label>
-              <div class="row" style="gap: 6px; align-items: center;">
-                {#if selectOptions.length > 0 && !customInputOpen}
-                  <select id="p-llm-model-select" style="flex: 1; min-width: 0;" value={currentLlmModel} onchange={(e) => {
-                    const val = e.currentTarget.value;
-                    if (val === "__custom__") {
-                      customInputOpen = true;
-                      return;
-                    }
-                    llmModelsByProvider = { ...llmModelsByProvider, [llmKey]: val };
-                    if (effectiveProvider === "chatgpt" || effectiveProvider === "openai") {
-                      changeBackend(val);
-                    } else {
-                      onchange();
-                    }
-                  }}>
-                    {#each selectOptions as item (item.id)}
-                      <option value={item.id}>{item.name && item.name !== item.id ? `${item.name} (${item.id})` : item.id}</option>
-                    {/each}
-                    <option value="__custom__">Другая модель…</option>
-                  </select>
-                {:else}
-                  <input id="p-llm-model-custom" style="flex: 1; min-width: 0;" type="text" maxlength="160"
-                    value={currentLlmModel}
-                    oninput={(e) => {
-                      llmModelsByProvider = { ...llmModelsByProvider, [llmKey]: e.currentTarget.value };
-                      onchange();
-                    }}
-                    placeholder={llmPlaceholders[effectiveProvider] || "deepseek/deepseek-chat-v3-0324"} autocomplete="off">
-                  {#if selectOptions.length > 0}
-                    <button type="button" class="ib" aria-label="Список моделей" onclick={() => { customInputOpen = false; }}>
-                      {@html icon("list")}
-                    </button>
-                  {/if}
-                {/if}
-                <button type="button" class="ib" aria-label="Обновить список моделей" disabled={modelsLoading}
+                <button type="button" class="ot-mini-ic" title="Обновить список моделей"
+                  aria-label="Обновить список моделей" disabled={modelsLoading}
                   onclick={() => void loadProviderModels(llmKey, true)}>
                   {@html icon("refresh")}
                 </button>
               </div>
-              {#if modelsLoading}
-                <small>Загружаю список моделей…</small>
-              {:else if modelsError}
-                <small class="err">{modelsError}</small>
-              {/if}
             </div>
-          </div>
-        </div>
 
-        <div class="br-stage">
-          <div class="br-stage-head">
-            <span class="br-badge">03</span>
-            <span class="br-stage-title">Речь · TTS</span>
+            {#if selectOptions.length > 0 && !customInputOpen}
+              <div class="ot-models" id="p-llm-engine">
+                {#each selectOptions as item (item.id)}
+                  <button type="button" class="ot-model-btn" class:on={currentLlmModel === item.id}
+                    title={item.name && item.name !== item.id ? `${item.name} (${item.id})` : item.id}
+                    onclick={() => {
+                      llmModelsByProvider = { ...llmModelsByProvider, [llmKey]: item.id };
+                      if (effectiveProvider === "chatgpt" || effectiveProvider === "openai") {
+                        changeBackend(item.id);
+                      } else {
+                        onchange();
+                      }
+                    }}>
+                    <span>{aliasModel(item.id, item.name)}</span>
+                    {#if currentLlmModel === item.id}<span class="ot-ok-dot" aria-hidden="true"></span>{/if}
+                  </button>
+                {/each}
+              </div>
+            {:else}
+              <input id="p-llm-model-custom" type="text" maxlength="160"
+                value={currentLlmModel}
+                oninput={(e) => {
+                  llmModelsByProvider = { ...llmModelsByProvider, [llmKey]: e.currentTarget.value };
+                  onchange();
+                }}
+                placeholder={llmPlaceholders[effectiveProvider] || "model-id"} autocomplete="off">
+            {/if}
+
+            {#if modelsLoading}
+              <small class="ot-status">Обновляю…</small>
+            {:else if modelsError}
+              <small class="err">{modelsError}</small>
+            {/if}
+
+            {#if openAiModel}
+              <div class="ot-sub-controls" id="p-openai-model-box">
+                <div class="ot-pills" id="p-effort" role="group" aria-label="Глубина размышлений">
+                  {#each efforts as option (option)}
+                    <button type="button" class="ot-pill" data-v={option} class:on={option === effort} aria-pressed={option === effort}
+                      onclick={() => { if (effort !== option) { effort = option; onchange(); } }}>
+                      {effortLabels[option] || option}
+                    </button>
+                  {/each}
+                </div>
+                <button type="button" id="p-priority" class="ot-icon-pill" class:on={profile.priority}
+                  title="Приоритетная быстрая очередь OpenAI" aria-label="Приоритет OpenAI" aria-pressed={profile.priority}
+                  onclick={() => onedit({ priority: !profile.priority })}>
+                  {@html icon("bolt")}
+                </button>
+              </div>
+            {/if}
           </div>
-          <div class="br-stage-grid">
-            <div class="f">
-              <label for="p-tts-engine">Озвучка</label>
-              <select id="p-tts-engine" value={profile.tts_engine} onchange={(e) => onedit({ tts_engine: e.currentTarget.value })}>
-                {@render options(providers.tts)}
-              </select>
-            </div>
-            {@render stageModel("tts", "Модель", ttsKind, models.tts[ttsKind])}
-          </div>
-          <div class="br-fallback-row">
-            <label for="p-tts-fallback">Резервный TTS {@html tip("Если основной провайдер не ответит, озвучка автоматически переключится на резервный.")}</label>
-            <select id="p-tts-fallback" value={profile.tts_fallback_engine || ""} onchange={(e) => onedit({ tts_fallback_engine: e.currentTarget.value })}>
-              <option value="">Выключен</option>
-              {@render options(providers.tts)}
-            </select>
-          </div>
-        </div>
+        {/if}
       </div>
-    {:else if engineReady && profile.engine === "eleven_realtime"}
-      <div class="eng"><div class="f half">
-        <label for="p-eleven-rtmodel">Разговорная модель</label>
-        <select id="p-eleven-rtmodel" bind:value={draft.realtime} onchange={onchange}>
-          {@render options(models.realtime)}
-        </select>
-      </div></div>
-    {:else if engineReady && profile.engine === "gemini"}
-      <div class="eng"><div class="f">
-        <span class="lbl">Модели Gemini {@html tip("Отметьте одну или несколько моделей. Джарвис начнёт с первой отмеченной; если на ней кончится лимит на всех ключах, сам перейдёт на следующую отмеченную. Неотмеченные модели не используются.")}</span>
+
+      <div class="ot-wire" aria-hidden="true"></div>
+
+      <!-- 03 · TTS -->
+      <div class="ot-sat" class:open={openSat === "tts"} class:dim={openSat && openSat !== "tts"}>
+        <button type="button" class="ot-sat-head" aria-expanded={openSat === "tts"}
+          onclick={() => { openSat = openSat === "tts" ? "" : "tts"; }}>
+          <span class="ot-icon-orb" aria-hidden="true">{@html icon("voice")}</span>
+          <span class="ot-sat-meta">
+            <span class="ot-sat-kicker">03 · Речь</span>
+            <b title={draft.tts[ttsKind] || "По умолчанию"}>{aliasModel(draft.tts[ttsKind], findLabel(models.tts[ttsKind], draft.tts[ttsKind]))}</b>
+          </span>
+          <span class="ot-sat-tag">{shortProvider(profile.tts_engine, findLabel(providers.tts, profile.tts_engine))}</span>
+          <span class="ot-sat-chev" aria-hidden="true">{@html icon("chevronDown")}</span>
+        </button>
+
+        {#if openSat === "tts"}
+          <div class="ot-ribbon">
+            <div class="ot-pills" role="group" aria-label="Провайдер TTS">
+              {#each providers.tts as [id, label] (id)}
+                <button type="button" class="ot-pill" class:on={profile.tts_engine === id} title={label}
+                  onclick={() => onedit({ tts_engine: id })}>
+                  {shortProvider(id, label)}
+                </button>
+              {/each}
+            </div>
+            {#if ttsKind === "custom"}
+              <input id="p-tts-model-custom" type="text" maxlength="160" bind:value={draft.tts.custom} oninput={onchange}
+                placeholder="Модель TTS (по умолчанию)" autocomplete="off">
+            {:else}
+              <div class="ot-models" id="p-tts-engine">
+                {#each models.tts[ttsKind] || [] as [id, label] (id)}
+                  <button type="button" class="ot-model-btn" class:on={draft.tts[ttsKind] === id} title={label}
+                    onclick={() => { draft.tts[ttsKind] = id; onchange(); }}>
+                    <span>{aliasModel(id, label)}</span>
+                    {#if draft.tts[ttsKind] === id}<span class="ot-ok-dot" aria-hidden="true"></span>{/if}
+                  </button>
+                {/each}
+              </div>
+            {/if}
+
+            <div class="ot-fallback">
+              <span class="ot-fb-ic" title="Резервный TTS" aria-hidden="true">{@html icon("shield")}</span>
+              <div class="ot-pills" role="group" aria-label="Резервный TTS">
+                <button type="button" class="ot-pill" class:on={!profile.tts_fallback_engine}
+                  onclick={() => onedit({ tts_fallback_engine: "" })}>Выкл</button>
+                {#each providers.tts as [id, label] (id)}
+                  <button type="button" class="ot-pill" class:on={profile.tts_fallback_engine === id} title={label}
+                    onclick={() => onedit({ tts_fallback_engine: id })}>
+                    {shortProvider(id, label)}
+                  </button>
+                {/each}
+              </div>
+            </div>
+          </div>
+        {/if}
+      </div>
+    </div>
+  {:else if engineReady && !classic}
+    <div class="ot-live">
+      <div class="ot-pills" role="group" aria-label="Живой движок">
+        {#each liveEngines as { id, name, description } (id)}
+          <button type="button" class="ot-pill" class:on={profile.engine === id} data-engine={id} title={description}
+            aria-pressed={profile.engine === id} onclick={() => profile.engine !== id && onedit({ engine: id })}>
+            {shortEngine(id, name)}
+          </button>
+        {/each}
+      </div>
+
+      {#if profile.engine === "eleven_realtime"}
+        <div class="ot-models">
+          {#each models.realtime as [id, label] (id)}
+            <button type="button" class="ot-model-btn" class:on={draft.realtime === id} title={label}
+              onclick={() => { draft.realtime = id; onchange(); }}>
+              <span>{aliasModel(id, label)}</span>
+              {#if draft.realtime === id}<span class="ot-ok-dot" aria-hidden="true"></span>{/if}
+            </button>
+          {/each}
+        </div>
+      {:else if profile.engine === "gemini"}
         <div class="gm-list" id="p-gmodels" role="group" aria-label="Модели Gemini">
           {#each models.geminiInfo as item (item.id)}
             {@const idx = (draft.geminiModels || []).indexOf(item.id)}
@@ -338,7 +477,7 @@
             {@const sole = checked && (draft.geminiModels || []).length <= 1}
             {@const poolInfo = geminiPoolById[item.id]}
             {@const stCls = !poolInfo || !poolInfo.total_keys ? "" : poolInfo.free_keys === poolInfo.total_keys ? "ok" : poolInfo.free_keys > 0 ? "warn" : "bad"}
-            <label class={["sw hu gm-item", { on: checked }]}>
+            <label class={["sw hu gm-item", { on: checked }]} title={item.note || item.id}>
               <input type="checkbox" {checked} disabled={sole}
                 onchange={(event) => {
                   const input = event.currentTarget;
@@ -349,71 +488,63 @@
               <span class="tr"></span>
               <span class="hu-t">
                 <b>
-                  {item.name}
-                  {#if idx === 0}<span class="gm-tag primary">основная</span>
-                  {:else if idx > 0}<span class="gm-tag">резерв #{idx}</span>{/if}
+                  {aliasModel(item.id, item.name)}
+                  {#if idx === 0}<span class="gm-tag primary">1</span>
+                  {:else if idx > 0}<span class="gm-tag">#{idx + 1}</span>{/if}
                   {#if poolInfo && poolInfo.total_keys > 0}
                     <span class={["gm-st", stCls]}>{poolInfo.label}</span>
                   {/if}
                 </b>
-                {#if item.note}<small>{item.note}</small>{/if}
               </span>
             </label>
           {/each}
         </div>
-      </div></div>
-    {/if}
+      {/if}
 
-    {#if engineReady && openAiModel}
-      <div id="p-openai-model-box">
-        {#if showLiveBackendPicker}
-          <div class="f half">
-            <label for="p-model">Текстовая модель {@html tip("Чем умнее модель, тем дольше она думает. Для голосового помощника обычно хватает самой быстрой.")}</label>
-            <select id="p-model" value={draft.backend} onchange={(e) => changeBackend(e.currentTarget.value)}>
-              {@render options(models.backend)}
-            </select>
-          </div>
-        {/if}
-        <div class="f">
-          <span class="lbl">Сколько думать {@html tip("Доступные уровни зависят от выбранной текстовой модели: не все модели поддерживают «не думать». Немного — быстрее, средне и долго — для сложных вопросов.")}</span>
-          <div class="seg" id="p-effort" role="group" aria-label="Сколько думать">
+      {#if openAiModel}
+        <div class="ot-sub-controls" id="p-openai-model-box">
+          {#if showLiveBackendPicker}
+            <div class="ot-models">
+              {#each models.backend as [id, label] (id)}
+                <button type="button" class="ot-model-btn" class:on={draft.backend === id} title={label}
+                  onclick={() => changeBackend(id)}>
+                  <span>{aliasModel(id, label)}</span>
+                  {#if draft.backend === id}<span class="ot-ok-dot" aria-hidden="true"></span>{/if}
+                </button>
+              {/each}
+            </div>
+          {/if}
+          <div class="ot-pills" id="p-effort" role="group" aria-label="Глубина размышлений">
             {#each efforts as option (option)}
-              <button type="button" data-v={option} class:on={option === effort} aria-pressed={option === effort}
-                onclick={() => { if (effort !== option) { effort = option; onchange(); } }}>{effortLabels[option] || option}</button>
+              <button type="button" class="ot-pill" data-v={option} class:on={option === effort} aria-pressed={option === effort}
+                onclick={() => { if (effort !== option) { effort = option; onchange(); } }}>
+                {effortLabels[option] || option}
+              </button>
             {/each}
           </div>
         </div>
-        <label class="sw">
-          <input type="checkbox" id="p-priority" checked={profile.priority} onchange={(e) => onedit({ priority: e.currentTarget.checked })}>
-          <span class="tr"></span>Приоритет {@html tip("Запросы обрабатываются в быстрой очереди OpenAI: ответ быстрее, но стоит дороже.")}
-        </label>
-      </div>
-    {/if}
-    {#if engineReady && !classic && providers.text.length}
-      <div class="f">
-        <label for="p-llm-plugin">Текстовая модель из плагина</label>
-        <select id="p-llm-plugin" value={profile.llm_plugin || ""} onchange={(e) => onedit({ llm_plugin: e.currentTarget.value })}>
-          <option value="">По настройкам ассистента</option>
-          {@render options(providers.text)}
-        </select>
-        <small>Используется в переписке и при ответе голосовому плагину.</small>
-      </div>
-    {/if}
-    {#if engineReady && ttsProvider === "elevenlabs"}
-      <div id="p-el-voices-bar">
-        <p class="note">Голос выбирается ниже из вашего аккаунта ElevenLabs.</p>
-        <button class="btn" id="p-el-refresh" type="button" onclick={onrefreshvoices}>Обновить голоса ElevenLabs</button>
-      </div>
-    {/if}
-    <div class="br-footer">
-      <label class="sw br-web-sw">
-        <input type="checkbox" id="p-web" checked={profile.web_search} onchange={(e) => onedit({ web_search: e.currentTarget.checked })}>
-        <span class="tr"></span>Поиск в интернете {@html tip("Для погоды, новостей, курсов и всего свежего. Без него Джарвис знает только то, чему его научили.")}
-      </label>
-      <div class="br-idle">
-        <label for="p-idle">Тишина, с {@html tip("Если вы оба молчите столько секунд, разговор закрывается и колонка снова ждёт «Джарвис». Пока разговор открыт, звать по имени не нужно.")}</label>
-        <input type="number" id="p-idle" min="2" max="60" step="1" bind:value={idle} oninput={onchange}>
-      </div>
+      {/if}
+
+      {#if providers.text.length}
+        <div class="ot-fallback">
+          <span class="ot-fb-ic" title="Текстовая модель из плагина" aria-hidden="true">{@html icon("brain")}</span>
+          <div class="ot-pills">
+            <button type="button" class="ot-pill" class:on={!profile.llm_plugin} onclick={() => onedit({ llm_plugin: "" })}>Авто</button>
+            {#each providers.text as [id, label] (id)}
+              <button type="button" class="ot-pill" class:on={profile.llm_plugin === id} title={label}
+                onclick={() => onedit({ llm_plugin: id })}>{shortProvider(id, label)}</button>
+            {/each}
+          </div>
+        </div>
+      {/if}
     </div>
-  </div>
+  {/if}
+
+  {#if engineReady && ttsProvider === "elevenlabs"}
+    <div class="ot-el-bar" id="p-el-voices-bar">
+      <button class="ot-pill" id="p-el-refresh" type="button" onclick={onrefreshvoices}>
+        {@html icon("refresh")} ElevenLabs
+      </button>
+    </div>
+  {/if}
 </section>

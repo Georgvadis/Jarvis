@@ -55,6 +55,13 @@
     voice: "Голос",
     lighting: "Подсветка",
   };
+  const NODE_ICONS = {
+    persona: "sparkles",
+    brain: "cpu",
+    voice: "voice",
+    lighting: "sun",
+  };
+  const NODE_ORDER = ["persona", "brain", "voice", "lighting"];
 
   onMount(() => () => controller.abort());
 
@@ -199,29 +206,56 @@
     </svg>
 
     <div class="forge-orb-core">
-      <div class="forge-sphere-wrap">
-        {#if arcTagline}
-          <svg class="forge-astrolabe-svg" viewBox="0 0 232 232" aria-hidden="true">
-            <defs>
-              <path id="forge-tagline-arc" d="M 18,116 A 98,98 0 1,1 214,116" />
-            </defs>
-            <text class="forge-astrolabe-text">
-              <textPath href="#forge-tagline-arc" startOffset="50%" text-anchor="middle">{arcTagline.toUpperCase()}</textPath>
-            </text>
-          </svg>
-        {/if}
-        <span id="pav" class="persona-orb-stage" class:active={active}>
-          <span class="persona-orb-ring" aria-hidden="true"></span>
-          <span class={"persona-orb-sphere c" + (profile.color || 1)}>
-            {#if profile.avatar}
-              <img class="persona-cover-img" src={profile.avatar} alt={profile.name || savedName} />
-            {:else}
-              <span class="persona-monogram" aria-hidden="true">{initialLetter}</span>
-            {/if}
-            <span class="orb3d-glass-dome" aria-hidden="true"></span>
+      {#if !isNew && openNode}
+        <button type="button" class="forge-sphere-wrap forge-sphere-btn" title="Ко всем аспектам"
+          aria-label="Вернуться ко всем аспектам" onclick={() => { openNode = ""; }}>
+          {#if arcTagline}
+            <svg class="forge-astrolabe-svg" viewBox="0 0 232 232" aria-hidden="true">
+              <defs>
+                <path id="forge-tagline-arc" d="M 18,116 A 98,98 0 1,1 214,116" />
+              </defs>
+              <text class="forge-astrolabe-text">
+                <textPath href="#forge-tagline-arc" startOffset="50%" text-anchor="middle">{arcTagline.toUpperCase()}</textPath>
+              </text>
+            </svg>
+          {/if}
+          <span id="pav" class="persona-orb-stage" class:active={active}>
+            <span class="persona-orb-ring" aria-hidden="true"></span>
+            <span class={"persona-orb-sphere c" + (profile.color || 1)}>
+              {#if profile.avatar}
+                <img class="persona-cover-img" src={profile.avatar} alt={profile.name || savedName} />
+              {:else}
+                <span class="persona-monogram" aria-hidden="true">{initialLetter}</span>
+              {/if}
+              <span class="orb3d-glass-dome" aria-hidden="true"></span>
+            </span>
           </span>
-        </span>
-      </div>
+        </button>
+      {:else}
+        <div class="forge-sphere-wrap">
+          {#if arcTagline}
+            <svg class="forge-astrolabe-svg" viewBox="0 0 232 232" aria-hidden="true">
+              <defs>
+                <path id="forge-tagline-arc" d="M 18,116 A 98,98 0 1,1 214,116" />
+              </defs>
+              <text class="forge-astrolabe-text">
+                <textPath href="#forge-tagline-arc" startOffset="50%" text-anchor="middle">{arcTagline.toUpperCase()}</textPath>
+              </text>
+            </svg>
+          {/if}
+          <span id="pav" class="persona-orb-stage" class:active={active}>
+            <span class="persona-orb-ring" aria-hidden="true"></span>
+            <span class={"persona-orb-sphere c" + (profile.color || 1)}>
+              {#if profile.avatar}
+                <img class="persona-cover-img" src={profile.avatar} alt={profile.name || savedName} />
+              {:else}
+                <span class="persona-monogram" aria-hidden="true">{initialLetter}</span>
+              {/if}
+              <span class="orb3d-glass-dome" aria-hidden="true"></span>
+            </span>
+          </span>
+        </div>
+      {/if}
 
       <div class="forge-identity">
         <h1>{profile.name || (isNew ? "Новый ассистент" : savedName)}</h1>
@@ -238,6 +272,23 @@
           <span class="forge-hint">Нажми на любой узел вокруг сферы</span>
         {/if}
       </div>
+
+      {#if openNode}
+        <div class="forge-orbit-dock" role="navigation" aria-label="Переключение аспектов">
+          {#if !isNew}
+            <button type="button" class="forge-dock-btn" title="Все аспекты" aria-label="Все аспекты" onclick={() => { openNode = ""; }}>
+              {@html icon("left")}
+            </button>
+          {/if}
+          {#each NODE_ORDER as nodeKey (nodeKey)}
+            <button type="button" class="forge-dock-btn" class:on={openNode === nodeKey}
+              title={NODE_TITLES[nodeKey]} aria-label={NODE_TITLES[nodeKey]} aria-pressed={openNode === nodeKey}
+              onclick={() => { openNode = nodeKey; }}>
+              {@html icon(NODE_ICONS[nodeKey])}
+            </button>
+          {/each}
+        </div>
+      {/if}
 
       {#if !isNew && !active}
         <div class="forge-actions">
@@ -290,9 +341,12 @@
 
   <aside class="forge-wing glass-over-media" class:open={Boolean(openNode)} class:left={wingSide === "left"} class:right={wingSide === "right"} aria-hidden={!openNode} aria-label={NODE_TITLES[openNode] || "Редактор"}>
     <header class="forge-wing-head">
-      <h2>{NODE_TITLES[openNode] || "Настройка"}</h2>
+      <div class="forge-wing-title">
+        <span class="forge-wing-ic">{@html icon(NODE_ICONS[openNode] || "cpu")}</span>
+        <h2>{NODE_TITLES[openNode] || "Настройка"}</h2>
+      </div>
       {#if !isNew}
-        <button type="button" class="ib" aria-label="Свернуть панель" onclick={() => { openNode = ""; }}>
+        <button type="button" class="ib" aria-label="Свернуть панель" title="Ко всем аспектам" onclick={() => { openNode = ""; }}>
           {@html icon("x")}
         </button>
       {/if}

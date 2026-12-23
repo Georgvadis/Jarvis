@@ -6027,8 +6027,579 @@ body.hearth-lit {
   .vs-play,
   .br-engine,
   .led-tabs-thumb,
-  .led-orb {
+  .led-orb,
+  .ot-wire::after,
+  .ot-sat,
+  .ot-pill,
+  .ot-model-btn,
+  .forge-dock-btn {
     transition: none !important;
     animation: none !important;
   }
+}
+
+/* ==========================================================================
+   Cardless Orbital Telescope («Орбитальный телескоп» — Profile + Brain)
+   ========================================================================== */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.forge-sphere-btn {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  transition: transform 220ms var(--ease-spring);
+}
+.forge-sphere-btn:hover {
+  transform: scale(1.04);
+}
+.forge-wing-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.forge-wing-ic {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  background: rgba(var(--tint-rgb) / 0.14);
+  border: 1px solid rgba(var(--tint-rgb) / 0.30);
+  color: var(--fg-primary);
+  flex: none;
+}
+.forge-wing-ic .ic {
+  width: 15px;
+  height: 15px;
+}
+
+.forge-orbit-dock {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px;
+  margin-top: 6px;
+  border-radius: 9999px;
+  background: var(--glass-inset);
+  border: 1px solid var(--glass-border);
+}
+.forge-dock-btn {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 9999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg-secondary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 160ms ease, color 160ms ease, border-color 160ms ease, transform 150ms var(--ease-spring);
+}
+.forge-dock-btn:hover {
+  color: var(--fg-primary);
+  background: rgba(255, 248, 240, 0.06);
+}
+[data-theme="light"] .forge-dock-btn:hover {
+  background: rgba(28, 25, 23, 0.06);
+}
+.forge-dock-btn.on {
+  color: var(--fg-primary);
+  background: rgba(var(--tint-rgb) / 0.22);
+  border-color: rgba(var(--tint-rgb) / 0.48);
+  box-shadow: 0 0 14px -4px rgba(var(--tint-rgb) / 0.55);
+}
+.forge-dock-btn .ic {
+  width: 16px;
+  height: 16px;
+}
+
+/* Desktop cardless 2-column open canvas when editing an aspect */
+@media (min-width: 961px) {
+  .forge-layout.editing {
+    display: grid;
+    grid-template-columns: 280px minmax(0, 1fr);
+    gap: 44px;
+    max-width: 1060px;
+    margin-inline: auto;
+    align-items: start;
+    padding: 18px 12px 96px;
+  }
+  .forge-layout.editing .forge-stage {
+    position: sticky;
+    top: 32px;
+    min-height: 0;
+    max-width: none;
+    margin: 0;
+    transform: none !important;
+    z-index: 2;
+  }
+  .forge-layout.editing .forge-rays,
+  .forge-layout.editing .forge-nodes-list,
+  .forge-layout.editing .forge-backdrop {
+    display: none !important;
+  }
+  .forge-layout.editing .forge-wing {
+    position: static !important;
+    top: auto !important;
+    bottom: auto !important;
+    left: auto !important;
+    right: auto !important;
+    width: 100% !important;
+    max-width: 680px;
+    z-index: 2;
+    background: transparent !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    transform: none !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  .forge-layout.editing .forge-wing-head {
+    padding-bottom: 12px;
+    margin-bottom: 18px;
+    border-bottom: 1px solid var(--glass-sep);
+  }
+  .forge-layout.editing .forge-wing-head h2 {
+    font-size: 20px;
+    font-weight: 720;
+    letter-spacing: -0.02em;
+  }
+  .forge-layout.editing .forge-wing-body {
+    overflow: visible !important;
+    padding: 0 !important;
+  }
+}
+
+/* Orbital Telescope Brain Controls */
+.ot-root {
+  display: grid;
+  gap: 20px;
+}
+.ot-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ot-mode-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 9999px;
+  background: var(--glass-inset);
+  border: 1px solid var(--glass-border);
+}
+.ot-mode-btn {
+  height: 30px;
+  padding: 0 13px;
+  border-radius: 9999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: background 160ms ease, color 160ms ease, border-color 160ms ease;
+}
+.ot-mode-btn .ic {
+  width: 14px;
+  height: 14px;
+}
+.ot-mode-btn:hover {
+  color: var(--fg-primary);
+}
+.ot-mode-btn.on {
+  background: rgba(var(--tint-rgb) / 0.22);
+  border-color: rgba(var(--tint-rgb) / 0.48);
+  color: var(--fg-primary);
+}
+
+.ot-bar-icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.ot-icon-pill {
+  position: relative;
+  height: 34px;
+  min-width: 34px;
+  padding: 0 10px;
+  border-radius: 9999px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-inset);
+  color: var(--fg-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: all 160ms ease;
+}
+.ot-icon-pill .ic {
+  width: 15px;
+  height: 15px;
+}
+.ot-icon-pill:hover {
+  color: var(--fg-primary);
+  border-color: rgba(var(--tint-rgb) / 0.42);
+}
+.ot-icon-pill.on {
+  color: var(--fg-primary);
+  border-color: rgba(82, 209, 147, 0.50);
+  background: rgba(82, 209, 147, 0.14);
+}
+.ot-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: #52d193;
+  box-shadow: 0 0 8px #52d193;
+}
+
+.ot-stepper {
+  height: 34px;
+  padding: 0 4px 0 10px;
+  border-radius: 9999px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-inset);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--fg-secondary);
+}
+.ot-step-ic {
+  display: inline-grid;
+  place-items: center;
+  color: var(--fg-muted);
+}
+.ot-step-ic .ic {
+  width: 14px;
+  height: 14px;
+}
+.ot-step-val {
+  min-width: 30px;
+  text-align: center;
+  font-size: 12.5px;
+  font-weight: 680;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-primary);
+}
+.ot-stepper button {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 9999px;
+  border: 0;
+  background: transparent;
+  color: var(--fg-secondary);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+.ot-stepper button:hover {
+  color: var(--fg-primary);
+  background: rgba(255, 248, 240, 0.08);
+}
+[data-theme="light"] .ot-stepper button:hover {
+  background: rgba(28, 25, 23, 0.08);
+}
+
+/* Frameless orbital satellites chain */
+.ot-chain {
+  display: flex;
+  flex-direction: column;
+}
+.ot-wire {
+  height: 22px;
+  width: 2px;
+  margin-left: 19px;
+  background: rgba(var(--tint-rgb) / 0.22);
+  position: relative;
+  overflow: hidden;
+}
+.ot-wire::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 10px;
+  background: linear-gradient(180deg, transparent, rgb(var(--tint-rgb)), transparent);
+  animation: otPulse 1.8s linear infinite;
+}
+@keyframes otPulse {
+  0% { transform: translateY(-10px); opacity: 0; }
+  20% { opacity: 1; }
+  85% { opacity: 1; }
+  100% { transform: translateY(22px); opacity: 0; }
+}
+
+.ot-sat {
+  transition: opacity 200ms ease;
+}
+.ot-sat.dim {
+  opacity: 0.54;
+}
+.ot-sat.dim:hover {
+  opacity: 0.9;
+}
+.ot-sat-head {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 6px 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  text-align: left;
+  cursor: pointer;
+  color: var(--fg-primary);
+}
+.ot-icon-orb {
+  width: 40px;
+  height: 40px;
+  border-radius: 9999px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-inset);
+  color: var(--fg-secondary);
+  transition: all 200ms var(--ease-spring);
+}
+.ot-icon-orb .ic {
+  width: 17px;
+  height: 17px;
+}
+.ot-sat.open .ot-icon-orb {
+  border-color: rgba(var(--tint-rgb) / 0.62);
+  background: rgba(var(--tint-rgb) / 0.18);
+  color: var(--fg-primary);
+  box-shadow: 0 0 20px -4px rgba(var(--tint-rgb) / 0.55);
+}
+.ot-sat-meta {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+.ot-sat-kicker {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+.ot-sat-meta b {
+  font-size: 16.5px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--fg-primary);
+  line-height: 1.25;
+}
+.ot-sat-tag {
+  flex: none;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 9999px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-inset);
+  color: var(--fg-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+}
+.ot-sat-chev {
+  flex: none;
+  color: var(--fg-muted);
+  display: inline-grid;
+  place-items: center;
+  transition: transform 200ms var(--ease-spring), color 160ms ease;
+}
+.ot-sat-chev .ic {
+  width: 15px;
+  height: 15px;
+}
+.ot-sat.open .ot-sat-chev {
+  transform: rotate(180deg);
+  color: var(--fg-primary);
+}
+
+.ot-ribbon {
+  margin: 8px 0 6px 19px;
+  padding: 6px 0 8px 28px;
+  border-left: 1px solid rgba(var(--tint-rgb) / 0.42);
+  display: grid;
+  gap: 12px;
+}
+.ot-ribbon-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ot-ribbon-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.ot-mini-ic {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 9999px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-inset);
+  color: var(--fg-secondary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.ot-mini-ic .ic {
+  width: 13px;
+  height: 13px;
+}
+.ot-mini-ic:hover:not(:disabled) {
+  color: var(--fg-primary);
+  border-color: rgba(var(--tint-rgb) / 0.45);
+}
+
+.ot-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ot-pill {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 9999px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-inset);
+  color: var(--fg-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 150ms ease, background 150ms ease, color 150ms ease, transform 140ms var(--ease-spring);
+}
+.ot-pill .ic {
+  width: 13px;
+  height: 13px;
+}
+.ot-pill:hover {
+  color: var(--fg-primary);
+  border-color: rgba(var(--tint-rgb) / 0.42);
+}
+.ot-pill.on {
+  color: var(--fg-primary);
+  border-color: rgba(var(--tint-rgb) / 0.56);
+  background: rgba(var(--tint-rgb) / 0.20);
+}
+
+.ot-models {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ot-model-btn {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: rgba(255, 248, 240, 0.03);
+  color: var(--fg-secondary);
+  font-size: 13px;
+  font-weight: 560;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: all 150ms ease;
+}
+[data-theme="light"] .ot-model-btn {
+  background: rgba(28, 25, 23, 0.038);
+}
+.ot-model-btn:hover {
+  color: var(--fg-primary);
+  border-color: var(--glass-border);
+}
+.ot-model-btn.on {
+  color: var(--fg-primary);
+  font-weight: 680;
+  border-color: rgba(var(--tint-rgb) / 0.48);
+  background: rgba(var(--tint-rgb) / 0.14);
+}
+.ot-ok-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: #52d193;
+  box-shadow: 0 0 8px #52d193;
+  flex: none;
+}
+
+.ot-fallback {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--glass-sep);
+}
+.ot-fb-ic {
+  color: var(--fg-muted);
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+.ot-fb-ic .ic {
+  width: 14px;
+  height: 14px;
+}
+.ot-sub-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--glass-sep);
+}
+.ot-live {
+  display: grid;
+  gap: 14px;
+}
+.ot-status {
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.ot-el-bar {
+  display: flex;
 }
