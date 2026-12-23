@@ -131,7 +131,7 @@
       {/if}
       {#if visited.ambient}
         <div class="ov-pane" hidden={tab !== "ambient"}>
-          <HomeAmbient />
+          <HomeAmbient embedded={true} />
         </div>
       {/if}
     </div>

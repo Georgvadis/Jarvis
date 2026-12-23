@@ -26,10 +26,42 @@
   let amb = $derived($activity.ambient || {});
   let active = $derived(amb.active || "");
   let sleepS = $derived(Number(amb.sleep_s || 0));
+  let activeSleep = $derived(sleepS > 0 ? Math.round(sleepS / 60) : 0);
   let presets = $derived(amb.presets?.length ? amb.presets : fallbackPresets);
-  let fireplaceItem = $derived(presets.find((p) => p.id === "fireplace") || null);
-  let otherPresets = $derived(presets.filter((p) => p.id !== "fireplace"));
+  let elements = $derived(
+    presets
+      .filter((p) => p.kind !== "radio")
+      .sort((a, b) => (a.id === "fireplace" ? -1 : b.id === "fireplace" ? 1 : 0)),
+  );
+  let radios = $derived(presets.filter((p) => p.kind === "radio"));
+  let activeObj = $derived(presets.find((p) => p.id === active) || null);
   let displayVol = $derived(draggingVol ? localVol : (typeof amb.volume === "number" ? amb.volume : localVol));
+
+  const RADIO_DOTS = ["#d18cff", "#d99b70", "#7cc4f6", "#9ee0a8", "#f07a8f"];
+
+  function elementRgb(id) {
+    if (id === "fireplace") return "229 154 98";
+    if (id === "rain") return "124 196 246";
+    if (id === "ocean") return "111 212 192";
+    if (id === "white") return "201 195 188";
+    if (id === "lofi") return "209 140 255";
+    if (id === "jazz") return "217 155 112";
+    if (id === "chill") return "124 196 246";
+    return "217 155 112";
+  }
+
+  function elementDesc(item) {
+    if (item.kind === "radio") return "Прямой радиопоток";
+    if (item.id === "fireplace") return "Уютный треск дров";
+    if (item.id === "rain") return "Шум капель за окном";
+    if (item.id === "ocean") return "Мягкий прибой волн";
+    if (item.id === "white") return "Ровный фон для сна";
+    return "Фоновая атмосфера";
+  }
+
+  function radioDot(idx) {
+    return RADIO_DOTS[idx % RADIO_DOTS.length];
+  }
 
   function presetIcon(item) {
     if (item.kind === "radio") return "radio";
@@ -147,76 +179,94 @@
 </script>
 
 {#snippet body()}
-  {#if showAdd}
-    <form class="mode-drawer amb-add" onsubmit={addStation}>
-      <input type="text" maxlength="40" placeholder="Название станции" bind:value={newName} disabled={busy}>
-      <div class="mode-row">
-        <input type="text" maxlength="300" placeholder="https://stream.example.com/radio.mp3" bind:value={newUrl} disabled={busy}>
-        <button type="submit" class="btn sm primary" disabled={busy}>{@html icon("plus")}</button>
-      </div>
-    </form>
-  {/if}
-  {#if fireplaceItem}
-    <button
-      type="button"
-      class="hearth-hero"
-      class:on={active === "fireplace"}
-      disabled={busy}
-      onclick={() => toggle("fireplace")}
+  <div class="atmo-stage">
+    <div
+      class="atmo-win"
+      class:active={Boolean(active)}
+      style={`--atmo-rgb:${elementRgb(active || "fireplace")}`}
     >
-      <span class="hearth-icon">{@html icon("flame")}</span>
-      <span class="hearth-meta">
-        <b>{fireplaceItem.name}</b>
-        <small>{active === "fireplace" ? "Горит · тёплый треск" : "Уютный треск дров"}</small>
-      </span>
-      <span class="hearth-pill">{active === "fireplace" ? "Горит" : "Зажечь"}</span>
-    </button>
-  {/if}
-  <div class="amb-grid">
-    {#each otherPresets as item (item.id)}
-      <div class="amb-wrap">
-        <button type="button" class="amb-btn" class:on={active === item.id} class:has-del={item.custom} disabled={busy} onclick={() => toggle(item.id)}>
-          {@html icon(presetIcon(item))}
-          <span>{item.name}</span>
-        </button>
-        {#if item.custom}
-          <button type="button" class="amb-del" disabled={busy} onclick={() => removeStation(item.id)} aria-label={"Удалить " + item.name} title="Удалить станцию">
-            {@html icon("x")}
+      <div class="atmo-top">
+        <div class="atmo-title-wrap">
+          <div class="atmo-title">{activeObj ? activeObj.name : "Тишина"}</div>
+          <div class="atmo-desc">{activeObj ? elementDesc(activeObj) : "Выберите стихию или радио ниже"}</div>
+        </div>
+        {#if active}
+          <button type="button" class="atmo-stop" disabled={busy} onclick={() => toggle(active)}>
+            {@html icon("stop", "solid")}
+            <span>Стоп</span>
           </button>
         {/if}
       </div>
-    {/each}
-  </div>
-  <div class="amb-vol">
-    <span class="lbl">
-      Громкость
-      <span class="amb-head-actions">
-        <button class="btn sm ghost" type="button" onclick={() => { showAdd = !showAdd; }} title="Добавить радиопоток">
-          {@html icon(showAdd ? "x" : "plus")} Радио
-        </button>
-        {#if active}
-          <button class="btn sm ghost" type="button" disabled={busy} onclick={() => toggle(active)}>
-            {@html icon("stop", "solid")} Стоп
+
+      <div class="atmo-dock" role="group" aria-label="Стихии">
+        {#each elements as item (item.id)}
+          <button
+            type="button"
+            class="atmo-dock-btn"
+            class:on={active === item.id}
+            disabled={busy}
+            onclick={() => toggle(item.id)}
+          >
+            {@html icon(presetIcon(item))}
+            <span>{item.name}</span>
           </button>
-        {/if}
-        <b class="val">{displayVol}%</b>
-      </span>
-    </span>
-    <div use:mountVol role="slider" aria-label="Громкость фона и радио" aria-valuemin="5" aria-valuemax="100" aria-valuenow={displayVol}></div>
-  </div>
-  {#if active}
-    <div class="amb-sleep">
-      <span class="amb-sleep-lbl">{@html icon("moon")} {sleepS > 0 ? `Сон: ${formatSleep(sleepS)}` : "Таймер сна"}</span>
-      <div class="amb-sleep-btns">
-        {#each [15, 30, 60] as m (m)}
-          <button type="button" class="btn sm ghost" disabled={busy} onclick={() => setSleep(m)}>{m}м</button>
         {/each}
-        {#if sleepS > 0}
-          <button type="button" class="btn sm ghost" disabled={busy} onclick={() => setSleep(0)} aria-label="Отменить таймер">{@html icon("x")}</button>
-        {/if}
       </div>
     </div>
-  {/if}
+
+    <div class="atmo-radios" aria-label="Радиостанции">
+      {#each radios as item, idx (item.id)}
+        <div class="atmo-rchip-wrap" class:on={active === item.id}>
+          <button type="button" class="atmo-rchip" disabled={busy} onclick={() => toggle(item.id)}>
+            <span class="atmo-dot" style={`background:${radioDot(idx)}`}></span>
+            <span>{item.name}</span>
+          </button>
+          {#if item.custom}
+            <button type="button" class="atmo-rx" disabled={busy} onclick={() => removeStation(item.id)} aria-label={"Удалить " + item.name} title="Удалить станцию">
+              {@html icon("x")}
+            </button>
+          {/if}
+        </div>
+      {/each}
+      <button type="button" class="atmo-add-btn" onclick={() => { showAdd = !showAdd; }} title="Добавить радиопоток">
+        {@html icon(showAdd ? "x" : "plus")}
+        <span>{showAdd ? "Скрыть" : "Поток"}</span>
+      </button>
+    </div>
+
+    {#if showAdd}
+      <form class="atmo-add" onsubmit={addStation}>
+        <input type="text" class="dj-input" maxlength="40" placeholder="Название станции" bind:value={newName} disabled={busy}>
+        <div class="atmo-add-row">
+          <input type="text" class="dj-input" maxlength="300" placeholder="https://stream.example.com/radio.mp3" bind:value={newUrl} disabled={busy}>
+          <button type="submit" class="dj-btn-go" disabled={busy}>{@html icon("plus")}<span>Добавить</span></button>
+        </div>
+      </form>
+    {/if}
+
+    <div class="atmo-vol">
+      <div class="atmo-vol-head">
+        <span>Громкость фона и радио</span>
+        <b>{displayVol}%</b>
+      </div>
+      <div class="atmo-slider-wrap" use:mountVol role="slider" aria-label="Громкость фона и радио" aria-valuemin="5" aria-valuemax="100" aria-valuenow={displayVol}></div>
+    </div>
+
+    <div class="atmo-sleep">
+      <span class="dj-sleep-lbl">{@html icon("moon")}<span>{sleepS > 0 ? `Сон: ${formatSleep(sleepS)}` : "Таймер сна"}</span></span>
+      <div class="dj-sleep-seg" role="group" aria-label="Таймер сна">
+        {#each [0, 15, 30, 60] as m (m)}
+          <button
+            type="button"
+            class="dj-sbtn"
+            class:on={activeSleep === m && (m > 0 || sleepS === 0)}
+            disabled={busy}
+            onclick={() => setSleep(m)}
+          >{m === 0 ? "Выкл" : `${m}м`}</button>
+        {/each}
+      </div>
+    </div>
+  </div>
 {/snippet}
 
 {#if embedded}

@@ -8543,4 +8543,349 @@ body.hearth-lit {
   color: #1c1917;
 }
 
+/* ============================================================================
+   Atmosphere Window (HomeAmbient)
+   ============================================================================ */
+.atmo-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: 580px;
+}
+
+.atmo-win {
+  position: relative;
+  width: 100%;
+  min-height: 204px;
+  padding: 20px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background:
+    radial-gradient(340px 210px at 24% 18%, rgba(var(--atmo-rgb, 229 154 98) / 0.16), transparent 72%),
+    rgba(255, 255, 255, 0.03);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 20px;
+  overflow: hidden;
+  transition: background 0.35s ease, border-color 0.25s ease;
+}
+
+.atmo-win.active {
+  border-color: rgba(var(--atmo-rgb, 229 154 98) / 0.36);
+  background:
+    radial-gradient(380px 230px at 24% 16%, rgba(var(--atmo-rgb, 229 154 98) / 0.34), transparent 70%),
+    radial-gradient(280px 180px at 82% 88%, rgba(var(--atmo-rgb, 229 154 98) / 0.18), transparent 70%),
+    rgba(255, 255, 255, 0.035);
+}
+
+.atmo-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.atmo-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.atmo-title {
+  font-size: 22px;
+  font-weight: 680;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: var(--fg, #f4efe8);
+}
+
+.atmo-desc {
+  font-size: 13px;
+  color: var(--fg-secondary, rgba(244, 239, 232, 0.68));
+}
+
+.atmo-stop {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(24, 21, 18, 0.68);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  color: var(--fg, #f4efe8);
+  font-size: 12px;
+  font-weight: 580;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease;
+}
+
+.atmo-stop:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.atmo-stop .ic {
+  width: 12px;
+  height: 12px;
+}
+
+.atmo-dock {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(24, 21, 18, 0.68);
+  -webkit-backdrop-filter: blur(20px) saturate(165%);
+  backdrop-filter: blur(20px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  width: fit-content;
+  max-width: 100%;
+}
+
+.atmo-dock-btn {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: var(--fg-secondary, rgba(244, 239, 232, 0.72));
+  font-size: 12px;
+  font-weight: 550;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.atmo-dock-btn:hover:not(:disabled) {
+  color: var(--fg, #f4efe8);
+}
+
+.atmo-dock-btn.on {
+  background: rgba(var(--atmo-rgb, 217 155 112) / 0.24);
+  color: var(--fg, #f4efe8);
+}
+
+.atmo-dock-btn .ic {
+  width: 14px;
+  height: 14px;
+}
+
+.atmo-radios {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.atmo-rchip-wrap {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.045);
+  overflow: hidden;
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.atmo-rchip-wrap:hover {
+  border-color: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.atmo-rchip-wrap.on {
+  background: rgba(var(--tint-rgb) / 0.18);
+  border-color: rgba(var(--tint-rgb) / 0.46);
+}
+
+.atmo-rchip {
+  height: 34px;
+  padding: 0 13px;
+  border: 0;
+  background: transparent;
+  color: var(--fg, #f4efe8);
+  font-size: 12px;
+  font-weight: 540;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.atmo-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.atmo-rx {
+  position: static;
+  width: 28px;
+  height: 34px;
+  border: 0;
+  border-left: 1px solid rgba(255, 255, 255, 0.09);
+  background: transparent;
+  color: var(--fg-muted, rgba(244, 239, 232, 0.56));
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.atmo-rx:hover:not(:disabled) {
+  color: #f06d7d;
+  background: rgba(240, 109, 125, 0.14);
+}
+
+.atmo-rx .ic {
+  width: 12px;
+  height: 12px;
+}
+
+.atmo-add-btn {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px dashed rgba(255, 255, 255, 0.22);
+  background: transparent;
+  color: var(--fg-secondary, rgba(244, 239, 232, 0.72));
+  font-size: 12px;
+  font-weight: 540;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.atmo-add-btn:hover {
+  color: var(--fg, #f4efe8);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.atmo-add-btn .ic {
+  width: 13px;
+  height: 13px;
+}
+
+.atmo-add {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.atmo-add-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.atmo-vol {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.atmo-vol-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--fg-secondary, rgba(244, 239, 232, 0.68));
+}
+
+.atmo-vol-head b {
+  font-variant-numeric: tabular-nums;
+  color: var(--fg, #f4efe8);
+  font-weight: 600;
+}
+
+.atmo-slider-wrap {
+  width: 100%;
+  display: block;
+}
+
+.atmo-sleep {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+/* Light theme (Claude Paper) */
+:root[data-theme="light"] .atmo-win {
+  border-color: rgba(15, 23, 42, 0.11);
+  background:
+    radial-gradient(340px 210px at 24% 18%, rgba(var(--atmo-rgb, 229 154 98) / 0.18), transparent 72%),
+    rgba(15, 23, 42, 0.025);
+}
+
+:root[data-theme="light"] .atmo-win.active {
+  border-color: rgba(var(--atmo-rgb, 229 154 98) / 0.44);
+  background:
+    radial-gradient(380px 230px at 24% 16%, rgba(var(--atmo-rgb, 229 154 98) / 0.30), transparent 70%),
+    radial-gradient(280px 180px at 82% 88%, rgba(var(--atmo-rgb, 229 154 98) / 0.16), transparent 70%),
+    rgba(255, 252, 247, 0.72);
+}
+
+:root[data-theme="light"] .atmo-stop,
+:root[data-theme="light"] .atmo-dock {
+  background: rgba(255, 252, 247, 0.84);
+  border-color: rgba(15, 23, 42, 0.11);
+  color: #1c1917;
+}
+
+:root[data-theme="light"] .atmo-dock-btn {
+  color: rgba(28, 25, 23, 0.70);
+}
+
+:root[data-theme="light"] .atmo-dock-btn.on {
+  color: #1c1917;
+}
+
+:root[data-theme="light"] .atmo-rchip-wrap,
+:root[data-theme="light"] .atmo-add {
+  border-color: rgba(15, 23, 42, 0.11);
+  background: rgba(15, 23, 42, 0.04);
+}
+
+:root[data-theme="light"] .atmo-rchip {
+  color: #1c1917;
+}
+
+:root[data-theme="light"] .atmo-rx {
+  border-left-color: rgba(15, 23, 42, 0.09);
+  color: rgba(28, 25, 23, 0.56);
+}
+
+:root[data-theme="light"] .atmo-add-btn {
+  border-color: rgba(15, 23, 42, 0.20);
+  color: rgba(28, 25, 23, 0.72);
+}
+
+:root[data-theme="light"] .atmo-vol,
+:root[data-theme="light"] .atmo-sleep {
+  border-top-color: rgba(15, 23, 42, 0.10);
+}
+
+
 
