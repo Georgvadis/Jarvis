@@ -14298,3 +14298,206 @@ body.hearth-lit {
     border-radius: 16px;
   }
 }
+
+/* =========================================================================
+   «Невесомый Холст» — /speaker (Настройки · Колонка)
+   Borderless open 2-column canvas under a compact glowing ring & 4 tabs.
+   Zero cards, zero drawers, zero backdrop-filter flicker.
+   ========================================================================= */
+
+.canvas-stage {
+  width: 100%;
+  max-width: 840px;
+  margin: 0 auto;
+  padding: 14px 16px 40px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.canvas-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.canvas-ring-wrap {
+  position: relative;
+  width: 108px;
+  height: 108px;
+  display: grid;
+  place-items: center;
+}
+.canvas-ring-body {
+  width: 96px;
+  height: 96px;
+}
+.canvas-ring-core {
+  width: 54px;
+  height: 54px;
+}
+
+.canvas-tabs {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 28px;
+  border-bottom: 1px solid var(--glass-sep);
+  margin: 18px 0 22px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.canvas-tabs::-webkit-scrollbar { display: none; }
+
+.canvas-tab {
+  height: 36px;
+  padding: 0 2px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 13.5px;
+  font-weight: 540;
+  white-space: nowrap;
+  cursor: pointer;
+  margin-bottom: -1px;
+  transition: color 150ms ease, border-color 150ms ease;
+}
+.canvas-tab:hover {
+  color: var(--fg-secondary);
+}
+.canvas-tab.on {
+  color: var(--fg-primary);
+  border-bottom-color: rgb(var(--tint-rgb));
+}
+
+.canvas-body {
+  width: 100%;
+}
+
+.canvas-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 48px;
+  row-gap: 24px;
+  align-items: start;
+}
+
+.canvas-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.canvas-row-block {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--glass-sep);
+  display: grid;
+  gap: 8px;
+}
+.canvas-row-block:last-child {
+  border-bottom: 0;
+}
+.canvas-row-block label,
+.canvas-row-block > .lbl {
+  font-size: 13px;
+  color: var(--fg-secondary);
+}
+
+.canvas-toggle-row {
+  padding: 13px 0;
+  border-bottom: 1px solid var(--glass-sep);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.canvas-toggle-row:last-child {
+  border-bottom: 0;
+}
+
+.canvas-swatch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.canvas-acc-list {
+  display: flex;
+  flex-direction: column;
+}
+.canvas-acc {
+  border-bottom: 1px solid var(--glass-sep);
+}
+.canvas-acc:last-child {
+  border-bottom: 0;
+}
+.canvas-acc > summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 14px 0;
+  display: flex !important;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  user-select: none;
+}
+.canvas-acc > summary::-webkit-details-marker {
+  display: none;
+}
+.canvas-acc-body {
+  padding: 4px 0 18px;
+}
+
+.canvas-stage input:-webkit-autofill,
+.canvas-stage input:-webkit-autofill:hover,
+.canvas-stage input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--fg-primary) !important;
+  -webkit-box-shadow: 0 0 0 100px var(--field-bg, #171411) inset !important;
+  box-shadow: 0 0 0 100px var(--field-bg, #171411) inset !important;
+  transition: background-color 9999s ease-in-out 0s;
+}
+:root[data-theme="light"] .canvas-stage input:-webkit-autofill,
+:root[data-theme="light"] .canvas-stage input:-webkit-autofill:hover,
+:root[data-theme="light"] .canvas-stage input:-webkit-autofill:focus {
+  -webkit-box-shadow: 0 0 0 100px #ffffff inset !important;
+  box-shadow: 0 0 0 100px #ffffff inset !important;
+}
+
+@media (max-width: 760px) {
+  .canvas-grid-2 {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 12px;
+  }
+}
+@media (max-width: 640px) {
+  .canvas-stage {
+    padding: 8px 12px 28px;
+  }
+  .canvas-tabs {
+    justify-content: center;
+    gap: 16px;
+    margin: 14px 0 16px;
+  }
+  .canvas-tab {
+    min-height: 36px;
+    font-size: 13px;
+  }
+  .canvas-stage .seg {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    max-width: 100%;
+  }
+  .canvas-stage .seg::-webkit-scrollbar { display: none; }
+  .canvas-stage .seg button {
+    min-height: 36px;
+    white-space: nowrap;
+    flex: none;
+  }
+}

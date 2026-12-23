@@ -86,7 +86,7 @@
   const pending = new SvelteSet();
   let writes = Promise.resolve();
   let state = $state.raw(S);
-  let wing = $state("");
+  let tab = $state("general");
   let ringPreset = $state("amber");
   let nowClock = $state("");
   let profiles = $state.raw(null);
@@ -196,31 +196,17 @@
 
   $effect(() => {
     const q = page.url.searchParams.get("tab");
-    if (q && VALID_TABS.has(q)) wing = q;
-    else if (!q) wing = "";
+    if (q && VALID_TABS.has(q)) tab = q;
+    else if (!q) tab = "general";
   });
 
-  function openWing(id) {
-    wing = id;
-    void goto(id ? `/speaker?tab=${id}` : "/speaker", { replaceState: true, keepFocus: true, noScroll: true });
-  }
-
-  function portal(node) {
-    document.body.appendChild(node);
-    return {
-      destroy() {
-        node.remove();
-      },
-    };
-  }
-
-  function closeWing() {
-    if (!wing) return;
-    openWing("");
+  function switchTab(id) {
+    tab = id;
+    void goto(id === "general" ? "/speaker" : `/speaker?tab=${id}`, { replaceState: true, keepFocus: true, noScroll: true });
   }
 
   $effect(() => {
-    if (wing !== "voice") return;
+    if (tab !== "voice") return;
     let stopped = false;
     let timer;
     const pollMic = async () => {
@@ -592,142 +578,76 @@
   </label>
 {/snippet}
 
-<svelte:window onkeydown={(event) => { if (event.key === "Escape" && wing) closeWing(); }} />
-
 <SystemNav current="speaker" />
 
-<section class="station-orbit-stage" class:wing-open={!!wing} aria-label="Колонка">
-  <div class="station-ring-wrap">
-    <div class={["station-halo", `ring-${ringPreset}`]} aria-hidden="true"></div>
-    <div class="station-body">
-      <div class={["station-led", `ring-${ringPreset}`]} aria-hidden="true"></div>
-      <div class="station-core">
-        <span class="station-model">Lite 2</span>
-        <span class="station-clock">{nowClock || "—:—"}</span>
+<section class="canvas-stage" aria-label="Колонка">
+  <div class="canvas-hero">
+    <div class="canvas-ring-wrap">
+      <div class={["station-halo", `ring-${ringPreset}`]} aria-hidden="true"></div>
+      <div class="station-body canvas-ring-body">
+        <div class={["station-led", `ring-${ringPreset}`]} aria-hidden="true"></div>
+        <div class="station-core canvas-ring-core">
+          <span class="station-model">Lite 2</span>
+          <span class="station-clock">{nowClock || "—:—"}</span>
+        </div>
       </div>
     </div>
-  </div>
 
-  <h1 class="station-title">Колонка</h1>
-  <div class="station-meta">
-    <span class="station-meta-live">
-      <span class="lens-dot" class:off={!state.speaker?.mic} aria-hidden="true"></span>
-      <span>{state.speaker?.mic ? "Микрофон активен" : "Микрофон выкл."}</span>
-    </span>
-    {#if state.version}
+    <div class="station-meta">
+      <span class="station-meta-live">
+        <span class="lens-dot" class:off={!state.speaker?.mic} aria-hidden="true"></span>
+        <span>{state.speaker?.mic ? "Микрофон активен" : "Микрофон выкл."}</span>
+      </span>
+      {#if state.version}
+        <span class="station-sep" aria-hidden="true">·</span>
+        <span>v{state.version}</span>
+      {/if}
       <span class="station-sep" aria-hidden="true">·</span>
-      <span>v{state.version}</span>
-    {/if}
-    <span class="station-sep" aria-hidden="true">·</span>
-    <span>{settings.city || tzLabel}</span>
-    {#if settings.night_now}
-      <span class="chip">Ночной режим</span>
-    {/if}
-  </div>
-
-  <div class="station-nodes" role="group" aria-label="Разделы настроек колонки">
-    <button type="button" class="station-node" class:on={wing === "general"} onclick={() => openWing("general")}>
-      <span class="station-node-ic">{@html icon("globe")}</span>
-      <span class="station-node-copy">
-        <b>Локация и язык</b>
-        <small>{settings.city || tzLabel} · {langLabel} · {yandexOn ? "Я.Музыка" : "YouTube"}</small>
-      </span>
-      <span class="station-node-arrow" aria-hidden="true">→</span>
-    </button>
-
-    <button type="button" class="station-node" class:on={wing === "voice"} onclick={() => openWing("voice")}>
-      <span class="station-node-ic">{@html icon("mic")}</span>
-      <span class="station-node-copy">
-        <b>Микрофон и отклик</b>
-        <small>«{word}» · Порог {vadThreshold} · {settings.whisper_mode !== false ? "Шёпот вкл" : "Шёпот выкл"}</small>
-      </span>
-      <span class="station-node-arrow" aria-hidden="true">→</span>
-    </button>
-
-    <button type="button" class="station-node" class:on={wing === "light"} onclick={() => openWing("light")}>
-      <span class="station-node-ic">{@html icon("sun")}</span>
-      <span class="station-node-copy">
-        <b>Свет и ночь</b>
-        <small>{night.enabled ? `Ночной ${night.from}–${night.to} · ${night.bright}%` : "Ночной режим выкл"}</small>
-      </span>
-      <span class="station-node-arrow" aria-hidden="true">→</span>
-    </button>
-
-    <button type="button" class="station-node" class:on={wing === "integrations"} onclick={() => openWing("integrations")}>
-      <span class="station-node-ic">{@html icon("monitor")}</span>
-      <span class="station-node-copy">
-        <b>Интеграции</b>
-        <small>ПК · Присутствие · Брифинг · Локальный ИИ</small>
-      </span>
-      <span class="station-node-arrow" aria-hidden="true">→</span>
-    </button>
-  </div>
-
-  <div class="station-led-bar" role="group" aria-label="Цвет кольца">
-    <span class="station-led-lbl">Подсветка кольца</span>
-    <div class="station-swatches">
-      {#each RING_PRESETS as preset (preset.id)}
-        <button
-          type="button"
-          class={["station-swatch", `swatch-${preset.id}`, { on: ringPreset === preset.id }]}
-          aria-label={preset.label}
-          aria-pressed={ringPreset === preset.id}
-          title={preset.label}
-          onclick={() => selectRing(preset)}
-        ></button>
-      {/each}
+      <span>{settings.city || tzLabel}</span>
+      {#if settings.night_now}
+        <span class="chip">Ночной режим</span>
+      {/if}
     </div>
   </div>
 
-  {#if wing}
-    <button type="button" class="station-scrim" use:portal aria-label="Закрыть настройки" onclick={closeWing}></button>
-  {/if}
+  <div class="canvas-tabs" role="tablist" aria-label="Разделы настроек колонки">
+    <button type="button" role="tab" aria-selected={tab === "general"} class="canvas-tab" class:on={tab === "general"} onclick={() => switchTab("general")}>Основное</button>
+    <button type="button" role="tab" aria-selected={tab === "voice"} class="canvas-tab" class:on={tab === "voice"} onclick={() => switchTab("voice")}>Микрофон</button>
+    <button type="button" role="tab" aria-selected={tab === "light"} class="canvas-tab" class:on={tab === "light"} onclick={() => switchTab("light")}>Свет и ночь</button>
+    <button type="button" role="tab" aria-selected={tab === "integrations"} class="canvas-tab" class:on={tab === "integrations"} onclick={() => switchTab("integrations")}>Интеграции</button>
+  </div>
 
-  <aside class="station-wing" use:portal class:open={!!wing} aria-hidden={!wing} aria-label="Параметры колонки">
-    <div class="orbital-archive-head lens-wing-head">
-      <div class="lens-wing-tabs" role="tablist" aria-label="Разделы колонки">
-        <button type="button" role="tab" aria-selected={wing === "general"} class="lens-wing-tab" class:on={wing === "general"} onclick={() => openWing("general")}>Основное</button>
-        <button type="button" role="tab" aria-selected={wing === "voice"} class="lens-wing-tab" class:on={wing === "voice"} onclick={() => openWing("voice")}>Микрофон</button>
-        <button type="button" role="tab" aria-selected={wing === "light"} class="lens-wing-tab" class:on={wing === "light"} onclick={() => openWing("light")}>Свет</button>
-        <button type="button" role="tab" aria-selected={wing === "integrations"} class="lens-wing-tab" class:on={wing === "integrations"} onclick={() => openWing("integrations")}>Интеграции</button>
-      </div>
-      <button type="button" class="ib" aria-label="Закрыть" onclick={closeWing}>{@html icon("x")}</button>
-    </div>
-
-    <div class="lens-wing-body">
-      {#if wing === "general"}
-        <div class="lens-wing-stack">
-          <section class="station-wing-sec">
-            <div class="lens-wing-sec-head"><h3>{@html icon("globe")} Локация и язык</h3></div>
-            <div class="f">
-              <label for="s-city">Город {@html tip("Используется для прогноза погоды и утреннего брифинга.")}</label>
-              <input id="s-city" type="text" autocomplete="off" value={settings.city || ""} disabled={pending.has("city")}
-                placeholder="Например, Москва" onchange={(event) => saveText(event, "city")}>
+  <div class="canvas-body">
+    {#if tab === "general"}
+      <div class="canvas-grid-2">
+        <div class="canvas-col">
+          <div class="canvas-row-block">
+            <label for="s-city">Город {@html tip("Используется для прогноза погоды и утреннего брифинга.")}</label>
+            <input id="s-city" type="text" autocomplete="off" value={settings.city || ""} disabled={pending.has("city")}
+              placeholder="Например, Москва" onchange={(event) => saveText(event, "city")}>
+          </div>
+          <div class="canvas-row-block">
+            <label for="s-tz">Часовой пояс</label>
+            <select id="s-tz" value={timezone} disabled={pending.has("timezone")} onchange={saveTimezone}>
+              {#if !timezones.some(([id]) => id === timezone)}
+                <option value={timezone}>{timezone}</option>
+              {/if}
+              {#each timezones as [id, label] (id)}<option value={id}>{label}</option>{/each}
+            </select>
+          </div>
+          <div class="canvas-row-block">
+            <span class="lbl">Язык общения</span>
+            <div class="seg" role="group" aria-label="Язык общения">
+              {#each languages as [id, label] (id)}
+                <button type="button" class:on={language === id} aria-pressed={language === id}
+                  disabled={pending.has("language")} onclick={() => saveLanguage(id, label)}>{label}</button>
+              {/each}
             </div>
-            <div class="f">
-              <label for="s-tz">Часовой пояс</label>
-              <select id="s-tz" value={timezone} disabled={pending.has("timezone")} onchange={saveTimezone}>
-                {#if !timezones.some(([id]) => id === timezone)}
-                  <option value={timezone}>{timezone}</option>
-                {/if}
-                {#each timezones as [id, label] (id)}<option value={id}>{label}</option>{/each}
-              </select>
-            </div>
-            <div class="f">
-              <span class="lbl">Язык общения</span>
-              <div class="seg" role="group" aria-label="Язык общения">
-                {#each languages as [id, label] (id)}
-                  <button type="button" class:on={language === id} aria-pressed={language === id}
-                    disabled={pending.has("language")} onclick={() => saveLanguage(id, label)}>{label}</button>
-                {/each}
-              </div>
-            </div>
-          </section>
+          </div>
+        </div>
 
-          <div class="lens-wing-sep"></div>
-
-          <section class="station-wing-sec">
-            <div class="lens-wing-sec-head"><h3>{@html icon("music")} Музыка и устройство</h3></div>
+        <div class="canvas-col">
+          <div class="canvas-toggle-row">
             <label class="sw">
               <input type="checkbox" checked={yandexOn} disabled={pending.has("yandexmusic")}
                 onchange={(event) => {
@@ -739,71 +659,93 @@
               <span class="tr"></span>
               Яндекс Музыка через Алису {@html tip("Выключено — вся музыка по голосовым запросам играет через YouTube.")}
             </label>
+          </div>
+          <div class="canvas-row-block">
+            <div class="canvas-swatch-row">
+              <span class="lbl">Цвет подсветки кольца</span>
+              <div class="station-swatches">
+                {#each RING_PRESETS as preset (preset.id)}
+                  <button
+                    type="button"
+                    class={["station-swatch", `swatch-${preset.id}`, { on: ringPreset === preset.id }]}
+                    aria-label={preset.label}
+                    aria-pressed={ringPreset === preset.id}
+                    title={preset.label}
+                    onclick={() => selectRing(preset)}
+                  ></button>
+                {/each}
+              </div>
+            </div>
+          </div>
+          <div class="canvas-row-block">
+            <span class="lbl">Быстрый переход</span>
             <div class="row">
               <a class="btn sm ghost" href="/connections">{@html icon("puzzle")} Сервисы и ИИ</a>
               {#if settings.wake_training}
-                <a class="btn sm ghost" href="/training">{@html icon("mic")} Обучение слова</a>
+                <a class="btn sm ghost" href="/training">{@html icon("mic")} Обучение</a>
               {/if}
-              <a class="btn sm ghost" href="/security">{@html icon("shield")} Бэкап и доступ</a>
+              <a class="btn sm ghost" href="/security">{@html icon("shield")} Бэкап</a>
             </div>
-          </section>
+          </div>
         </div>
-      {:else if wing === "voice"}
-        <div class="lens-wing-stack">
-          <section class="station-wing-sec">
-            <div class="lens-wing-sec-head"><h3>{@html icon("sliders")} Чувствительность и микрофон</h3></div>
-            <div class={styles.vu} aria-live="off">
-              <div class={styles.vuHead}>
-                <span>Уровень микрофона</span>
-                <b class="val">{micPeak} / порог {vadThreshold}</b>
-              </div>
-              <progress class="station-vu-prog" class:hot={micPeak > vadThreshold} max="3000" value={Math.min(3000, micPeak)}></progress>
+      </div>
+    {:else if tab === "voice"}
+      <div class="canvas-grid-2">
+        <div class="canvas-col">
+          <div class="canvas-row-block">
+            <div class={styles.vuHead}>
+              <span>Уровень микрофона</span>
+              <b class="val">{micPeak} / порог {vadThreshold}</b>
             </div>
-            {#each ranges as range (range.key)}
-              {@const value = rangesInEdit[range.key] ?? settings[range.key] ?? range.min}
-              <div class="f">
-                <span class="lbl">
-                  <span id={"label-" + range.key}>{range.label}</span>
-                  {@html tip(range.hint)}
-                  <b class="val" aria-hidden="true">{range.format(value)}</b>
-                </span>
-                <div use:mountRange={range} role="slider" aria-labelledby={"label-" + range.key}
-                  aria-valuemin={range.min} aria-valuemax={range.max} aria-valuenow={value}
-                  aria-disabled={pending.has(range.key)}></div>
-                <div class={styles.scale}><span>{range.low}</span><span>{range.high}</span></div>
-              </div>
-            {/each}
-            {#if !state.speaker.wake_model}
-              <p class="note">Модель слова ещё не установлена — пока Джарвиса можно позвать кнопкой «Поговорить».</p>
-            {/if}
-          </section>
+            <progress class="station-vu-prog" class:hot={micPeak > vadThreshold} max="3000" value={Math.min(3000, micPeak)}></progress>
+          </div>
+          {#each ranges as range (range.key)}
+            {@const value = rangesInEdit[range.key] ?? settings[range.key] ?? range.min}
+            <div class="canvas-row-block">
+              <span class="lbl">
+                <span id={"label-" + range.key}>{range.label}</span>
+                {@html tip(range.hint)}
+                <b class="val" aria-hidden="true">{range.format(value)}</b>
+              </span>
+              <div use:mountRange={range} role="slider" aria-labelledby={"label-" + range.key}
+                aria-valuemin={range.min} aria-valuemax={range.max} aria-valuenow={value}
+                aria-disabled={pending.has(range.key)}></div>
+              <div class={styles.scale}><span>{range.low}</span><span>{range.high}</span></div>
+            </div>
+          {/each}
+          {#if !state.speaker.wake_model}
+            <p class="note">Модель слова ещё не установлена — пока Джарвиса можно позвать кнопкой «Поговорить».</p>
+          {/if}
+        </div>
 
-          <div class="lens-wing-sep"></div>
-
-          <section class="station-wing-sec">
-            <div class="lens-wing-sec-head"><h3>{@html icon("mic")} Активация и отклик</h3></div>
-            {#if settings.wake_training}
-              <div class="f">
-                <label for="s-wake-profile">Выбранная фраза</label>
-                <div class="row">
-                  <select id="s-wake-profile" value={selected} disabled={!profiles || pending.has("wake_profile")} onchange={changeProfile}>
-                    {#each profiles || [] as profile (profile.id)}
-                      <option value={profile.id}>{modelLabel(profile)}</option>
-                    {:else}
-                      <option value={selected}>{word}</option>
-                    {/each}
-                  </select>
-                  <a class="btn sm ghost" href="/training">{@html icon("sliders")} Обучить</a>
-                </div>
-                {#if profileError}<p class="err" role="alert">{profileError}</p>{/if}
+        <div class="canvas-col">
+          {#if settings.wake_training}
+            <div class="canvas-row-block">
+              <label for="s-wake-profile">Выбранная фраза</label>
+              <div class="row">
+                <select id="s-wake-profile" value={selected} disabled={!profiles || pending.has("wake_profile")} onchange={changeProfile}>
+                  {#each profiles || [] as profile (profile.id)}
+                    <option value={profile.id}>{modelLabel(profile)}</option>
+                  {:else}
+                    <option value={selected}>{word}</option>
+                  {/each}
+                </select>
+                <a class="btn sm ghost" href="/training">{@html icon("sliders")} Обучить</a>
               </div>
-            {/if}
+              {#if profileError}<p class="err" role="alert">{profileError}</p>{/if}
+            </div>
+          {/if}
+          <div class="canvas-toggle-row">
             {@render toggle(`Откликаться на «${word}»`, "wake_enabled", !!settings.wake_enabled,
               (value) => saveToggle("wake_enabled", value, "Джарвис снова слушает", "Джарвис больше не откликается на слово"),
               "Выключите, если Джарвис нужен только по кнопке «Поговорить». Алиса работает в любом случае.")}
+          </div>
+          <div class="canvas-toggle-row">
             {@render toggle(`Перебивать ответ словом «${word}»`, "wake_interrupt", settings.wake_interrupt !== false,
               (value) => saveToggle("wake_interrupt", value, "Слово активации перебивает ответ", "Слово активации не перебивает ответ"),
               "Если колонка иногда обрывает свой ответ на первом слове при высоком усилении микрофона, выключите этот тумблер. Команда «стоп» продолжает работать.")}
+          </div>
+          <div class="canvas-row-block">
             {@render toggle("Быстрый голосовой отклик", "wake_reply_enabled", settings.wake_reply_enabled !== false,
               (value) => void toggleWakeReply(value),
               "После слова активации Джарвис сразу говорит «слушаю», «угу» или другую короткую фразу из локального кеша.")}
@@ -860,113 +802,127 @@
                 {/if}
               </div>
             {/if}
+          </div>
+          <div class="canvas-row-block">
             {@render toggle("Звук «услышал / думаю»", "thinking_sound", settings.thinking_sound !== false,
               (value) => saveToggle("thinking_sound", value, "Звук отклика включён", "Звук отклика выключен"),
               "Короткий сигнал сразу после окончания вашей фразы в классическом пайплайне.")}
             {#if settings.thinking_sound !== false}
-              <div class="f">
-                <span class="lbl">Звуковая тема отклика</span>
-                <div class="seg" role="group" aria-label="Звуковая тема отклика">
-                  {#each soundThemes as [id, label] (id)}
-                    {@const currentTheme = settings.sound_theme || "scifi"}
-                    <button type="button" class:on={currentTheme === id} aria-pressed={currentTheme === id}
-                      disabled={pending.has("sound_theme")}
-                      onclick={() => {
-                        void save("sound_theme", () => ({ sound_theme: id }), `Звук: ${label}`);
-                        void api("POST", "/api/sound-preview", { theme: id }, { signal }).catch(() => {});
-                      }}>{label}</button>
-                  {/each}
-                </div>
+              <div class="seg" role="group" aria-label="Звуковая тема отклика">
+                {#each soundThemes as [id, label] (id)}
+                  {@const currentTheme = settings.sound_theme || "scifi"}
+                  <button type="button" class:on={currentTheme === id} aria-pressed={currentTheme === id}
+                    disabled={pending.has("sound_theme")}
+                    onclick={() => {
+                      void save("sound_theme", () => ({ sound_theme: id }), `Звук: ${label}`);
+                      void api("POST", "/api/sound-preview", { theme: id }, { signal }).catch(() => {});
+                    }}>{label}</button>
+                {/each}
               </div>
             {/if}
+          </div>
+          <div class="canvas-toggle-row">
             {@render toggle("Авто-режим «Шёпот»", "whisper_mode", settings.whisper_mode !== false,
               (value) => saveToggle("whisper_mode", value, "Авто-режим «Шёпот» включён", "Авто-режим «Шёпот» выключен"),
               "Если вы говорите тихо или шёпотом, Джарвис сам приглушает ответ и отвечает спокойно.")}
+          </div>
+          <div class="canvas-toggle-row">
             {@render toggle("Живые эмоции и SFX", "expressive_mode", settings.expressive_mode !== false,
               (value) => saveToggle("expressive_mode", value, "Эмоции и эффекты включены", "Эмоции и эффекты выключены"),
               "Интонации персонажей и короткие звуковые эффекты в живой речи.")}
+          </div>
+          <div class="canvas-toggle-row">
             {@render toggle("Свои часы на табло", "own_clock", !!settings.own_clock,
               (value) => saveToggle("own_clock", value, "Свои часы на табло включены", "Свои часы на табло выключены"),
               "Рисовать время силами Jarvis. Отключите часы в «Доме с Алисой», чтобы время не проскакивало поверх лица.")}
+          </div>
+          <div class="canvas-toggle-row">
             {@render toggle("Отключить микрофон Алисы", "mute_alice_mic", !!settings.mute_alice_mic,
               (value) => saveToggle("mute_alice_mic", value, "Алиса больше не перехватывает голос", "Микрофон Алисы снова включён"),
               "Алиса не реагирует на голос и быстрые команды; Яндекс Музыка через Jarvis работает как раньше.")}
+          </div>
+          <div class="canvas-toggle-row">
             {@render toggle("Озвучивать ошибки Алисой", "voice_error_alice", settings.voice_error_alice !== false,
               (value) => saveToggle("voice_error_alice", value, "Алиса сообщит, если голосовой ИИ не ответит", "Голосовые уведомления об ошибках выключены"),
               "Если голосовой движок не ответил после всех автопереключений, Алиса коротко назовёт причину.")}
+          </div>
+          <div class="canvas-toggle-row">
             {@render toggle("Проверять имя перед ответом", "wake_check", settings.wake_check !== false,
               (value) => saveToggle("wake_check", value, "Проверка имени перед ответом включена", "Проверка имени отключена"),
               "Быстрая проверка слова через STT (~20 мс) отсекает ложные срабатывания от ТВ и шума.")}
-          </section>
+          </div>
         </div>
-      {:else if wing === "light"}
-        <div class="lens-wing-stack">
+      </div>
+    {:else if tab === "light"}
+      <div class="canvas-grid-2">
+        <div class="canvas-col">
           <NightMode {night} now={settings.night_now} leds={state.speaker.leds} {pending} save={saveNight} embedded={true} />
-          <div class="lens-wing-sep"></div>
+        </div>
+        <div class="canvas-col">
           <section class="station-wing-sec">
             <div class="lens-wing-sec-head"><h3>{@html icon("sun")} Подсветка кольца</h3></div>
             <div class="studio-stack"><Lighting /></div>
           </section>
         </div>
-      {:else if wing === "integrations"}
-        <div class="lens-wing-stack">
-          <details class="station-acc" open>
-            <summary>
-              <span class="station-acc-title">{@html icon("monitor")} ПК-компаньон</span>
-              <span class="station-acc-status" class:on={!!settings.pc_agent_url}>
-                {settings.pc_agent_url ? "Настроен" : "Не задан"}
-              </span>
-            </summary>
-            <div class="station-acc-body studio-stack">{@render pcFields()}</div>
-          </details>
+      </div>
+    {:else if tab === "integrations"}
+      <div class="canvas-acc-list">
+        <details class="canvas-acc" open>
+          <summary>
+            <span class="station-acc-title">{@html icon("monitor")} ПК-компаньон</span>
+            <span class="station-acc-status" class:on={!!settings.pc_agent_url}>
+              {settings.pc_agent_url ? "Настроен" : "Не задан"}
+            </span>
+          </summary>
+          <div class="canvas-acc-body studio-stack">{@render pcFields()}</div>
+        </details>
 
-          <details class="station-acc">
-            <summary>
-              <span class="station-acc-title">{@html icon("radar")} Присутствие дома</span>
-              <span class="station-acc-status" class:on={presenceInfo.state === "home"}>
-                {presenceInfo.configured ? (presenceInfo.state === "home" ? "Дома" : presenceInfo.state === "away" ? "Не дома" : "Проверка") : "Не задано"}
-              </span>
-            </summary>
-            <div class="station-acc-body studio-stack">{@render presenceFields()}</div>
-          </details>
+        <details class="canvas-acc">
+          <summary>
+            <span class="station-acc-title">{@html icon("radar")} Присутствие дома</span>
+            <span class="station-acc-status" class:on={presenceInfo.state === "home"}>
+              {presenceInfo.configured ? (presenceInfo.state === "home" ? "Дома" : presenceInfo.state === "away" ? "Не дома" : "Проверка") : "Не задано"}
+            </span>
+          </summary>
+          <div class="canvas-acc-body studio-stack">{@render presenceFields()}</div>
+        </details>
 
-          <details class="station-acc">
-            <summary>
-              <span class="station-acc-title">{@html icon("sparkles")} Персональный брифинг</span>
-              <span class="station-acc-status">
-                {[briefingWeather, briefingSchedule, briefingBooks, briefingNotes].filter(Boolean).length} из 4
-              </span>
-            </summary>
-            <div class="station-acc-body studio-stack">{@render briefingFields()}</div>
-          </details>
+        <details class="canvas-acc">
+          <summary>
+            <span class="station-acc-title">{@html icon("sparkles")} Персональный брифинг</span>
+            <span class="station-acc-status">
+              {[briefingWeather, briefingSchedule, briefingBooks, briefingNotes].filter(Boolean).length} из 4
+            </span>
+          </summary>
+          <div class="canvas-acc-body studio-stack">{@render briefingFields()}</div>
+        </details>
 
-          <details class="station-acc">
-            <summary>
-              <span class="station-acc-title">{@html icon("cpu")} Локальный ИИ</span>
-              <span class="station-acc-status" class:on={ollamaInfo.online}>
-                {ollamaInfo.online ? "Онлайн" : "Офлайн"}
-              </span>
-            </summary>
-            <div class="station-acc-body studio-stack">{@render ollamaFields()}</div>
-          </details>
+        <details class="canvas-acc">
+          <summary>
+            <span class="station-acc-title">{@html icon("cpu")} Локальный ИИ</span>
+            <span class="station-acc-status" class:on={ollamaInfo.online}>
+              {ollamaInfo.online ? "Онлайн" : "Офлайн"}
+            </span>
+          </summary>
+          <div class="canvas-acc-body studio-stack">{@render ollamaFields()}</div>
+        </details>
 
-          <details class="station-acc">
-            <summary>
-              <span class="station-acc-title">{@html icon("note")} CyberNotes и уведомления</span>
-              <span class="station-acc-status" class:on={notesInfo.available}>
-                {notesInfo.available ? `Заметок: ${notesInfo.total_notes}` : "Недоступно"}
-              </span>
-            </summary>
-            <div class="station-acc-body studio-stack">
-              {@render cybernotesFields()}
-              <div class="nav-sep"></div>
-              {@render notifyFields()}
-            </div>
-          </details>
-        </div>
-      {/if}
-    </div>
-  </aside>
+        <details class="canvas-acc">
+          <summary>
+            <span class="station-acc-title">{@html icon("note")} CyberNotes и уведомления</span>
+            <span class="station-acc-status" class:on={notesInfo.available}>
+              {notesInfo.available ? `Заметок: ${notesInfo.total_notes}` : "Недоступно"}
+            </span>
+          </summary>
+          <div class="canvas-acc-body studio-stack">
+            {@render cybernotesFields()}
+            <div class="nav-sep"></div>
+            {@render notifyFields()}
+          </div>
+        </details>
+      </div>
+    {/if}
+  </div>
 </section>
 
 {#snippet notifyFields()}
