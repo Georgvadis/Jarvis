@@ -16,6 +16,8 @@ pub const TV_AGENT: &str = "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebK
 const TV_VERSION: &str = "4.20240101";
 const TV_BROWSE_VERSION: &str = "7.20260114.12.00";
 const YTM_VERSION: &str = "1.20260101.01.00";
+const ANDROID_MUSIC_VERSION: &str = "7.21.50";
+const ANDROID_MUSIC_AGENT: &str = "com.google.android.apps.youtube.music/7.21.50 (Linux; U; Android 14) gzip";
 const VR_VERSION: &str = "1.65.10";
 const VR_AGENT: &str = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
 
@@ -970,7 +972,108 @@ impl Remote {
             }
         }
 
-        // 2. If OAuth Bearer is used and WEB_REMIX failed or was empty, try TVHTML5 with pagination
+        // 2. If OAuth Bearer is used and WEB_REMIX failed or was empty, try ANDROID_MUSIC first
+        if bearer {
+            for bid in ["VLLM", "FEmusic_liked_videos"] {
+                let mut tracks = Vec::new();
+                let mut seen = HashSet::new();
+                let mut visited_tokens = HashSet::new();
+                let mut body = json!({
+                    "context": {
+                        "client": {
+                            "clientName": "ANDROID_MUSIC",
+                            "clientVersion": ANDROID_MUSIC_VERSION,
+                            "androidSdkVersion": 34,
+                            "osName": "Android",
+                            "osVersion": "14",
+                            "hl": "ru",
+                            "gl": "RU"
+                        }
+                    },
+                    "browseId": bid
+                });
+                for page_idx in 0..3 {
+                    match post_ytm_auth(
+                        &client,
+                        "browse",
+                        &body,
+                        headers.clone(),
+                        "21",
+                        ANDROID_MUSIC_VERSION,
+                        ANDROID_MUSIC_AGENT,
+                        &self.host.data,
+                    )
+                    .await
+                    {
+                        Ok(data) => {
+                            self.note_visitor(&data);
+                            let mut page_tracks = parse_ytm_playlist_tracks(&data, limit, true);
+                            if page_tracks.is_empty() {
+                                organic_limit(
+                                    browse_contents(&data),
+                                    &mut page_tracks,
+                                    &mut HashSet::new(),
+                                    0,
+                                    limit,
+                                );
+                            }
+                            for t in page_tracks {
+                                if tracks.len() >= limit {
+                                    break;
+                                }
+                                if seen.insert(t.id.clone()) {
+                                    tracks.push(t);
+                                }
+                            }
+                            if tracks.len() >= limit {
+                                break;
+                            }
+                            let Some(token) = ytm_continuation_token(&data)
+                                .or_else(|| continuation_token(browse_contents(&data)))
+                            else {
+                                break;
+                            };
+                            if !visited_tokens.insert(token.clone()) {
+                                break;
+                            }
+                            body = json!({
+                                "context": {
+                                    "client": {
+                                        "clientName": "ANDROID_MUSIC",
+                                        "clientVersion": ANDROID_MUSIC_VERSION,
+                                        "androidSdkVersion": 34,
+                                        "osName": "Android",
+                                        "osVersion": "14",
+                                        "hl": "ru",
+                                        "gl": "RU"
+                                    }
+                                },
+                                "continuation": token
+                            });
+                        }
+                        Err(e) if e.contains("войти заново") => return Err(e),
+                        Err(e) => {
+                            if page_idx == 0 {
+                                log::warn!(
+                                    "YouTube: ytm_liked_tracks ANDROID_MUSIC/{bid} failed: {e}"
+                                );
+                                last_err = last_err.or(Some(e));
+                            }
+                            break;
+                        }
+                    }
+                }
+                if !tracks.is_empty() {
+                    log::info!(
+                        "YouTube: ytm_liked_tracks via ANDROID_MUSIC/{bid} -> {} tracks",
+                        tracks.len()
+                    );
+                    return Ok(tracks);
+                }
+            }
+        }
+
+        // 3. If OAuth Bearer is used and WEB_REMIX/ANDROID_MUSIC failed or were empty, try TVHTML5 with pagination
         if bearer {
             for bid in ["VLLM", "FEmusic_liked_videos"] {
                 let mut tracks = Vec::new();
