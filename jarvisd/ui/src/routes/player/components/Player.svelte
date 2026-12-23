@@ -95,7 +95,7 @@
   </button>
 {/snippet}
 
-<div class="ov-layout" class:open={Boolean(tab)}>
+<div class="ov-layout" class:open={Boolean(tab)} class:wide={tab === "search" || tab === "library"}>
   <aside class="ov-turntable" aria-label="Сейчас играет">
     <NowPlaying {satellites} />
   </aside>

@@ -1551,6 +1551,40 @@ impl Youtube {
                 let mood = text(&args["mood"]).trim().to_string();
                 self.load_catalog(&mood, args["refresh"] == true).await
             }
+            "suggest" => {
+                let q = text(&args["query"]).trim().to_string();
+                if q.chars().count() < 2 {
+                    return Ok(json!({"items": []}));
+                }
+                let items = self.remote.ytm_search_suggestions(&q).await.unwrap_or_default();
+                Ok(json!({"items": items}))
+            }
+            "similar" => {
+                let id = text(&args["id"]).trim().to_string();
+                if !valid_id(&id) {
+                    return Err("Неверный ID видео YouTube".into());
+                }
+                let mut tracks = self.remote.related_music(&id).await.unwrap_or_default();
+                if tracks.is_empty() {
+                    let headers = self.auth_headers().await.unwrap_or_default();
+                    tracks = self.remote.related(&id, headers).await.unwrap_or_default();
+                }
+                tracks.retain(|t| t.id != id);
+                let tracks = remote::diversify_tracks(tracks, 2, 12);
+                let mapped: Vec<Value> = tracks
+                    .into_iter()
+                    .map(|t| {
+                        let thumb = format!("https://i.ytimg.com/vi/{}/mqdefault.jpg", t.id);
+                        json!({
+                            "ID": t.id,
+                            "Title": t.title,
+                            "Author": t.author,
+                            "Thumb": thumb
+                        })
+                    })
+                    .collect();
+                Ok(json!({"id": id, "tracks": mapped}))
+            }
             "playlist_items" => {
                 let id = text(&args["id"]).trim().to_string();
                 let tracks = self
@@ -1837,7 +1871,7 @@ impl Youtube {
         let headers = self.auth_headers().await.unwrap_or_default();
         let val = self.remote.ytm_catalog(&key, headers).await?;
         let mut cache = self.library_cache.lock().await;
-        if cache.catalog.len() >= 12 {
+        if cache.catalog.len() >= 24 {
             cache.catalog.clear();
         }
         cache.catalog.insert(key, (Instant::now(), val.clone()));

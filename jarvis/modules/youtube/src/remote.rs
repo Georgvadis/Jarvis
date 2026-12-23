@@ -1426,16 +1426,7 @@ impl Remote {
 
     pub async fn ytm_catalog(&self, mood: &str, headers: HeaderMap) -> Result<Value, String> {
         let m = mood.trim().to_lowercase().replace('ё', "е");
-        let slug = match m.as_str() {
-            "" | "wave" | "home" | "моя волна" | "главная" => "wave",
-            "energy" | "энергия" | "бодро" | "заряд энергии" => "energy",
-            "focus" | "концентрация" | "фокус" | "работа" => "focus",
-            "chill" | "отдых" | "релакс" | "спокойная" => "chill",
-            "drive" | "в дороге" | "дорога" | "машина" => "drive",
-            "party" | "вечеринка" | "хиты" | "популярные" => "party",
-            "sleep" | "сон" | "для сна" => "sleep",
-            _ => "wave",
-        };
+        let slug = catalog_mood_slug(&m);
         let collection_kind = |id: &str| -> &'static str {
             if id.starts_with("MPREb_") || id.starts_with("OLAK5uy_") {
                 "album"
@@ -1514,10 +1505,11 @@ impl Remote {
             }
             if quick_picks.is_empty()
                 && let Some(first) = cols.first()
-                && let Ok(t) = self.ytm_playlist_tracks(&first.id, 6, true).await
+                && let Ok(t) = self.ytm_playlist_tracks(&first.id, 12, true).await
             {
                 quick_picks = t;
             }
+            let quick_picks = diversify_tracks(quick_picks, 2, 12);
             return Ok(json!({
                 "mood": slug,
                 "quick_picks": map_tracks(quick_picks),
@@ -1525,10 +1517,20 @@ impl Remote {
             }));
         }
 
-        let mut cols = if slug == "sleep" {
-            self.search_ytm_playlists("музыка для сна спокойная")
-                .await
-                .unwrap_or_default()
+        let genre_query = match slug {
+            "charts" => Some("новинки музыки хиты чарт"),
+            "rock" => Some("рок музыка плейлист"),
+            "electronic" => Some("электронная музыка плейлист"),
+            "indie" => Some("инди музыка плейлист"),
+            "hiphop" => Some("хип хоп рэп плейлист"),
+            "lofi" => Some("lo-fi beats chill"),
+            "jazz" => Some("джаз музыка плейлист"),
+            "sleep" => Some("музыка для сна спокойная"),
+            _ => None,
+        };
+
+        let mut cols = if let Some(q) = genre_query {
+            self.search_ytm_playlists(q).await.unwrap_or_default()
         } else {
             let mood_label = match slug {
                 "energy" => "Заряд энергии",
@@ -1536,9 +1538,18 @@ impl Remote {
                 "chill" => "Отдых",
                 "drive" => "В дороге",
                 "party" => "Вечеринка",
+                "workout" => "Тренировка",
+                "romance" => "Романтика",
+                "sad" => "Грустная",
+                "gaming" => "Gaming",
                 _ => "Хорошее настроение",
             };
-            if let Some((_, params)) = YTM_DISCOVERY_MOODS.iter().find(|(l, _)| *l == mood_label) {
+            if let Some((_, params)) = YTM_DISCOVERY_MOODS
+                .iter()
+                .find(|(l, _)| *l == mood_label)
+                .copied()
+                .or_else(|| ytm_mood_category(slug))
+            {
                 self.ytm_mood_playlists(params).await.unwrap_or_default()
             } else {
                 self.search_ytm_playlists(mood_label)
@@ -1554,17 +1565,55 @@ impl Remote {
                     "chill" => "спокойная музыка отдых",
                     "drive" => "музыка в дорогу",
                     "party" => "вечеринка хиты",
+                    "workout" => "музыка для тренировки",
+                    "romance" => "романтическая музыка",
+                    "sad" => "грустная музыка",
+                    "gaming" => "музыка для игр gaming",
+                    "charts" => "популярная музыка хиты",
+                    "rock" => "рок музыка",
+                    "electronic" => "электронная музыка",
+                    "indie" => "инди музыка",
+                    "hiphop" => "хип хоп музыка",
+                    "lofi" => "lofi chill beats",
+                    "jazz" => "джаз музыка",
                     _ => "музыка для сна",
                 })
                 .await
                 .unwrap_or_default();
         }
-        let quick_picks: Vec<Track> = Vec::new();
+        let mut quick_picks: Vec<Track> = Vec::new();
+        if let Some(first) = cols.first()
+            && let Ok(t) = self.ytm_playlist_tracks(&first.id, 12, true).await
+        {
+            quick_picks = diversify_tracks(t, 2, 8);
+        }
         Ok(json!({
             "mood": slug,
             "quick_picks": map_tracks(quick_picks),
             "collections": map_cols(cols),
         }))
+    }
+
+    pub async fn ytm_search_suggestions(&self, query: &str) -> Result<Vec<String>, String> {
+        let q = query.trim();
+        if q.chars().count() < 2 {
+            return Ok(Vec::new());
+        }
+        let client = self.host.client().await?;
+        let body = json!({
+            "context": {
+                "client": {
+                    "clientName": "WEB_REMIX",
+                    "clientVersion": YTM_VERSION,
+                    "hl": "ru",
+                    "gl": "RU"
+                }
+            },
+            "input": q
+        });
+        let data = post_ytm(&client, "music/get_search_suggestions", &body).await?;
+        self.note_visitor(&data);
+        Ok(parse_ytm_suggestions(&data))
     }
 
     pub async fn related(&self, id: &str, mut headers: HeaderMap) -> Result<Vec<Track>, String> {
@@ -2285,6 +2334,128 @@ pub(crate) fn parse_ytm_mood_playlists(root: &Value) -> Vec<Playlist> {
     }
     let mut out = Vec::new();
     walk(root, &mut out, &mut HashSet::new(), 0);
+    out
+}
+
+pub(crate) fn catalog_mood_slug(mood: &str) -> &'static str {
+    let m = mood.trim().to_lowercase().replace('ё', "е");
+    match m.as_str() {
+        "" | "wave" | "home" | "моя волна" | "главная" => "wave",
+        "energy" | "энергия" | "бодро" | "заряд энергии" => "energy",
+        "focus" | "концентрация" | "фокус" | "работа" => "focus",
+        "chill" | "отдых" | "релакс" | "спокойная" => "chill",
+        "drive" | "в дороге" | "дорога" | "машина" => "drive",
+        "party" | "вечеринка" | "хиты" | "популярные" => "party",
+        "sleep" | "сон" | "для сна" => "sleep",
+        "workout" | "тренировка" | "спорт" | "бег" | "зал" => "workout",
+        "romance" | "романтика" | "любовь" => "romance",
+        "sad" | "грустная" | "грусть" | "меланхолия" => "sad",
+        "gaming" | "гейминг" | "игры" => "gaming",
+        "charts" | "новинки" | "чарт" | "чарты" => "charts",
+        "rock" | "рок" => "rock",
+        "electronic" | "электроника" | "электронная" => "electronic",
+        "indie" | "инди" => "indie",
+        "hiphop" | "hip-hop" | "хип-хоп" | "хип хоп" | "рэп" | "rap" => "hiphop",
+        "lofi" | "lo-fi" | "лофай" => "lofi",
+        "jazz" | "джаз" => "jazz",
+        _ => "wave",
+    }
+}
+
+pub(crate) fn diversify_tracks(tracks: Vec<Track>, max_per_artist: usize, limit: usize) -> Vec<Track> {
+    if limit == 0 {
+        return Vec::new();
+    }
+    let cap = max_per_artist.max(1);
+    let mut seen_ids = HashSet::new();
+    let mut artist_counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut out = Vec::with_capacity(limit.min(tracks.len()));
+    let mut leftovers = Vec::new();
+
+    for track in tracks {
+        if track.id.is_empty() || !seen_ids.insert(track.id.clone()) {
+            continue;
+        }
+        let artist_key = track.author.trim().to_lowercase();
+        let count = if artist_key.is_empty() {
+            0
+        } else {
+            *artist_counts.get(&artist_key).unwrap_or(&0)
+        };
+        if artist_key.is_empty() || count < cap {
+            if !artist_key.is_empty() {
+                *artist_counts.entry(artist_key).or_insert(0) += 1;
+            }
+            if out.len() < limit {
+                out.push(track);
+            }
+        } else {
+            leftovers.push(track);
+        }
+    }
+    if out.len() < 4 {
+        for track in leftovers {
+            if out.len() >= limit {
+                break;
+            }
+            out.push(track);
+        }
+    }
+    out
+}
+
+pub(crate) fn parse_ytm_suggestions(root: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    fn push_suggestion(out: &mut Vec<String>, seen: &mut HashSet<String>, raw: String) {
+        let clean = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        if clean.is_empty() || out.len() >= 7 {
+            return;
+        }
+        let key = clean.to_lowercase();
+        if seen.insert(key) {
+            out.push(clean);
+        }
+    }
+    fn walk(v: &Value, out: &mut Vec<String>, seen: &mut HashSet<String>, depth: u8) {
+        if out.len() >= 7 || depth > 14 {
+            return;
+        }
+        match v {
+            Value::Object(map) => {
+                if let Some(renderer) = map
+                    .get("searchSuggestionRenderer")
+                    .or_else(|| map.get("historySuggestionRenderer"))
+                {
+                    let text = if let Some(runs) = renderer["suggestion"]["runs"].as_array() {
+                        runs.iter()
+                            .filter_map(|r| r["text"].as_str())
+                            .collect::<String>()
+                    } else {
+                        label(&renderer["suggestion"])
+                    };
+                    push_suggestion(out, seen, text);
+                    return;
+                }
+                for val in map.values() {
+                    if out.len() >= 7 {
+                        break;
+                    }
+                    walk(val, out, seen, depth + 1);
+                }
+            }
+            Value::Array(arr) => {
+                for val in arr {
+                    if out.len() >= 7 {
+                        break;
+                    }
+                    walk(val, out, seen, depth + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    walk(root, &mut out, &mut seen, 0);
     out
 }
 
@@ -4463,5 +4634,72 @@ mod tests {
         let albums = parse_ytm_search_items(&search_json, "albums");
         assert_eq!(albums.len(), 1);
         assert_eq!(albums[0].id, "MPREb_moon_safari");
+    }
+
+    #[test]
+    fn diversify_and_suggestions_and_slugs() {
+        let tracks = vec![
+            Track { id: "t1".into(), title: "A1".into(), author: "CottontailVA".into() },
+            Track { id: "t2".into(), title: "A2".into(), author: "cottontailva".into() },
+            Track { id: "t3".into(), title: "A3".into(), author: "CottontailVA".into() },
+            Track { id: "t4".into(), title: "B1".into(), author: "Animal Джаз".into() },
+            Track { id: "t4".into(), title: "B1 dup".into(), author: "Animal Джаз".into() },
+            Track { id: "t5".into(), title: "C1".into(), author: "Air".into() },
+            Track { id: "t6".into(), title: "D1".into(), author: "M83".into() },
+        ];
+        let diverse = diversify_tracks(tracks, 2, 12);
+        let ids: Vec<&str> = diverse.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, vec!["t1", "t2", "t4", "t5", "t6"]);
+
+        // Backfills if fewer than 4 unique tracks exist after capping
+        let sparse = vec![
+            Track { id: "s1".into(), title: "1".into(), author: "Solo".into() },
+            Track { id: "s2".into(), title: "2".into(), author: "Solo".into() },
+            Track { id: "s3".into(), title: "3".into(), author: "Solo".into() },
+            Track { id: "s4".into(), title: "4".into(), author: "Other".into() },
+        ];
+        let filled = diversify_tracks(sparse, 1, 6);
+        assert_eq!(filled.len(), 4);
+
+        let suggest_json = json!({
+            "contents": [
+                {
+                    "searchSuggestionsSectionRenderer": {
+                        "contents": [
+                            {
+                                "searchSuggestionRenderer": {
+                                    "suggestion": {
+                                        "runs": [{"text": "animal ", "bold": true}, {"text": "джаз чувства"}]
+                                    }
+                                }
+                            },
+                            {
+                                "historySuggestionRenderer": {
+                                    "suggestion": {
+                                        "runs": [{"text": "Animal джаз чувства"}]
+                                    }
+                                }
+                            },
+                            {
+                                "searchSuggestionRenderer": {
+                                    "suggestion": {
+                                        "runs": [{"text": "animal джаз три полоски"}]
+                                    }
+                                }
+                            }
+                        ]
+                    }
+                }
+            ]
+        });
+        let suggestions = parse_ytm_suggestions(&suggest_json);
+        assert_eq!(suggestions, vec!["animal джаз чувства", "animal джаз три полоски"]);
+
+        assert_eq!(catalog_mood_slug("workout"), "workout");
+        assert_eq!(catalog_mood_slug("Тренировка"), "workout");
+        assert_eq!(catalog_mood_slug("rock"), "rock");
+        assert_eq!(catalog_mood_slug("lo-fi"), "lofi");
+        assert_eq!(catalog_mood_slug("hip-hop"), "hiphop");
+        assert_eq!(catalog_mood_slug("unknown-mood"), "wave");
     }
 }

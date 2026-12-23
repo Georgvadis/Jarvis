@@ -7786,7 +7786,7 @@ body.hearth-lit {
 .ov-wing {
   position: absolute;
   top: 24px;
-  bottom: 96px;
+  bottom: 24px;
   right: 24px;
   width: min(560px, calc(100% - 470px));
   display: flex;
@@ -8005,6 +8005,38 @@ body.hearth-lit {
   .ov-turntable,
   .ov-wing {
     transition: none;
+  }
+}
+
+@media (min-width: 921px) {
+  .ov-layout.open.wide {
+    max-width: min(1720px, calc(100vw - 40px));
+    min-height: 100dvh;
+    padding: 16px 28px 20px;
+    justify-content: flex-start;
+    align-items: stretch;
+    gap: 32px;
+  }
+  .ov-layout.open.wide .ov-turntable {
+    flex: 0 0 360px;
+    max-width: 360px;
+    align-self: center;
+    transform: translate3d(0, 0, 0);
+  }
+  .ov-layout.open.wide .ov-orbit-zone {
+    width: min(360px, 100%);
+  }
+  .ov-layout.open.wide .ov-wing {
+    position: relative;
+    top: auto;
+    bottom: auto;
+    right: auto;
+    flex: 1 1 auto;
+    min-width: 0;
+    width: auto;
+    max-width: 1240px;
+    height: calc(100dvh - 40px);
+    transform: translate3d(0, 0, 0);
   }
 }
 

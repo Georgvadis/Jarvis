@@ -183,6 +183,38 @@ pub async fn youtube_catalog(
     }
 }
 
+pub async fn youtube_suggest(
+    State(app): State<App>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let query = q.get("q").map(String::as_str).unwrap_or("");
+    match app
+        .engine
+        .music
+        .call(&app.plugins, "suggest", json!({"query": query}))
+        .await
+    {
+        Ok(value) => reply(StatusCode::OK, value),
+        Err(error) => bad(error),
+    }
+}
+
+pub async fn youtube_related(
+    State(app): State<App>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let id = q.get("id").map(String::as_str).unwrap_or("");
+    match app
+        .engine
+        .music
+        .call(&app.plugins, "similar", json!({"id": id}))
+        .await
+    {
+        Ok(value) => reply(StatusCode::OK, value),
+        Err(error) => bad(error),
+    }
+}
+
 pub async fn youtube_playlist(
     State(app): State<App>,
     Path(id): Path<String>,

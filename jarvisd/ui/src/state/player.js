@@ -432,8 +432,10 @@ export function youtubePlaylistItems(id, refresh = false) {
   return api("GET", `/api/youtube/playlist/${encodeURIComponent(id)}${refresh ? "?refresh=1" : ""}`);
 }
 
-const CATALOG_CACHE_PREFIX = "yt_catalog_cache_v1:";
+const CATALOG_CACHE_PREFIX = "yt_catalog_cache_v2:";
 const catalogInFlight = new Map();
+const relatedCache = new Map();
+const relatedInFlight = new Map();
 
 export function readCachedCatalog(mood = "wave") {
   if (typeof localStorage === "undefined") return null;
@@ -468,6 +470,37 @@ export function youtubeCatalog(mood = "wave", refresh = false) {
       if (catalogInFlight.get(key) === req) catalogInFlight.delete(key);
     });
   if (!refresh) catalogInFlight.set(key, req);
+  return req;
+}
+
+export function youtubeSuggest(q, { signal } = {}) {
+  const clean = String(q || "").trim();
+  if (clean.length < 2) return Promise.resolve({ items: [] });
+  return api("GET", `/api/youtube/suggest?q=${encodeURIComponent(clean)}`, undefined, { signal });
+}
+
+export function youtubeRelated(id, { signal, refresh = false } = {}) {
+  const key = String(id || "").trim();
+  if (!key) return Promise.resolve({ id: "", tracks: [] });
+  if (!refresh && relatedCache.has(key)) {
+    return Promise.resolve(relatedCache.get(key));
+  }
+  if (!refresh && relatedInFlight.has(key)) return relatedInFlight.get(key);
+  const req = api("GET", `/api/youtube/related?id=${encodeURIComponent(key)}`, undefined, { signal })
+    .then((data) => {
+      if (data && Array.isArray(data.tracks)) {
+        if (relatedCache.size >= 20) {
+          const oldest = relatedCache.keys().next().value;
+          relatedCache.delete(oldest);
+        }
+        relatedCache.set(key, data);
+      }
+      return data;
+    })
+    .finally(() => {
+      if (relatedInFlight.get(key) === req) relatedInFlight.delete(key);
+    });
+  if (!refresh) relatedInFlight.set(key, req);
   return req;
 }
 
