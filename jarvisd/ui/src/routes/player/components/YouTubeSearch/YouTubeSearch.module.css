@@ -414,6 +414,177 @@
   color: var(--fg);
 }
 
+.chipCompact {
+  height: 29px;
+  padding: 0 11px;
+  font-size: 12px;
+}
+
+.mixerPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid rgba(255 255 255 / 0.08);
+}
+
+.mixerRow {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+}
+
+.mixerLabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg3);
+  padding-top: 6px;
+}
+
+.mixerFooter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.segTrack {
+  display: inline-flex;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 10px;
+  border: 1px solid rgba(255 255 255 / 0.10);
+  background: rgba(0 0 0 / 0.24);
+}
+
+.segBtn {
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg2);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.segBtn:hover {
+  color: var(--fg);
+}
+
+.segActive {
+  background: rgba(var(--tint-rgb) / 0.18);
+  border-color: rgba(var(--tint-rgb) / 0.36);
+  color: var(--fg);
+}
+
+.vibeBox {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid rgba(255 255 255 / 0.08);
+}
+
+.vibeForm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.vibeInput {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  padding: 0 13px;
+  border-radius: 10px;
+  border: 1px solid rgba(255 255 255 / 0.12);
+  background: rgba(255 255 255 / 0.045);
+  color: var(--fg);
+  font-size: 13.5px;
+  outline: none;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.vibeInput:focus {
+  border-color: rgba(var(--tint-rgb) / 0.48);
+  box-shadow: 0 0 0 3px rgba(var(--tint-rgb) / 0.14);
+}
+
+.miniAction {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(var(--tint-rgb) / 0.36);
+  background: rgba(var(--tint-rgb) / 0.14);
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.miniAction:hover:not(:disabled) {
+  background: rgba(var(--tint-rgb) / 0.24);
+}
+
+.miniAction :global(.ic) {
+  width: 11px;
+  height: 11px;
+}
+
+.loadMoreRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 6px;
+}
+
+:global(:root[data-theme="light"]) .mixerPanel,
+:global(:root[data-theme="light"]) .vibeBox {
+  border-color: rgba(15, 23, 42, 0.10);
+}
+
+:global(:root[data-theme="light"]) .segTrack {
+  border-color: rgba(15, 23, 42, 0.11);
+  background: rgba(15, 23, 42, 0.05);
+}
+
+:global(:root[data-theme="light"]) .segActive,
+:global(:root[data-theme="light"]) .miniAction {
+  border-color: rgba(var(--tint-rgb) / 0.55);
+  background: rgba(var(--tint-rgb) / 0.22);
+  color: var(--fg);
+}
+
+:global(:root[data-theme="light"]) .vibeInput {
+  border-color: rgba(15, 23, 42, 0.12);
+  background: rgba(255, 252, 247, 0.85);
+}
+
+@media (max-width: 640px) {
+  .mixerRow {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .mixerLabel {
+    padding-top: 0;
+  }
+  .vibeForm {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
 .sections {
   display: flex;
   flex-direction: column;

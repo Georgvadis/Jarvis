@@ -9,10 +9,12 @@
     setYoutubeLike,
     subscribeLikes,
     youtubeCatalog,
+    youtubeMix,
     youtubePlaylistItems,
     youtubeRelated,
     youtubeSearch,
     youtubeSuggest,
+    youtubeVibe,
   } from "#state/player.js";
   import styles from "./YouTubeSearch.module.css";
 
@@ -22,6 +24,8 @@
     { id: "overview", label: "Обзор" },
     { id: "moods", label: "Настроения" },
     { id: "genres", label: "Жанры" },
+    { id: "mixer", label: "Микшер" },
+    { id: "vibe", label: "AI-подбор" },
   ];
 
   const MOODS = [
@@ -38,6 +42,11 @@
     { id: "sleep", label: "Сон", iconName: "moon" },
   ];
 
+  const MIX_MOODS = [
+    { id: "any", label: "Любое" },
+    ...MOODS.filter((m) => m.id !== "wave"),
+  ];
+
   const GENRES = [
     { id: "charts", label: "Новинки и чарты", iconName: "activity" },
     { id: "rock", label: "Рок", iconName: "bolt" },
@@ -46,6 +55,25 @@
     { id: "hiphop", label: "Хип-хоп", iconName: "mic" },
     { id: "lofi", label: "Lo-Fi", iconName: "coffee" },
     { id: "jazz", label: "Джаз", iconName: "music" },
+  ];
+
+  const MIX_GENRES = [
+    { id: "any", label: "Любой" },
+    ...GENRES,
+  ];
+
+  const NOVELTY_MODES = [
+    { id: "familiar", label: "Знакомое" },
+    { id: "mix", label: "Микс" },
+    { id: "discover", label: "Новое" },
+  ];
+
+  const VIBE_PRESETS = [
+    "Ночной синтвейв для дороги",
+    "Бодрый русский рок 2000-х",
+    "Как Animal Джаз, но поспокойнее",
+    "Тёплый джаз и лоу-фай для вечера",
+    "Энергичная электроника для работы",
   ];
 
   const TABS = [
@@ -90,6 +118,18 @@
     persistRecent([]);
   }
 
+  function mergeUniqueTracks(existing, incoming) {
+    const seen = new Set(existing.map((t) => t?.ID).filter(Boolean));
+    const added = [];
+    for (const t of incoming || []) {
+      if (t?.ID && !seen.has(t.ID)) {
+        seen.add(t.ID);
+        added.push(t);
+      }
+    }
+    return added.length ? [...existing, ...added] : existing;
+  }
+
   let query = $state("");
   let lastQuery = $state("");
   let kind = $state("all");
@@ -97,7 +137,28 @@
   let mood = $state("wave");
   let genre = $state("charts");
   let showAllPicks = $state(false);
+  let extraPicks = $state.raw([]);
+  let loadingMorePicks = $state(false);
   let recent = $state.raw(readRecent());
+
+  // Mixer state
+  let mixGenre = $state("any");
+  let mixMood = $state("any");
+  let mixNovelty = $state("mix");
+  let mixFromLikes = $state(false);
+  let mixTracks = $state.raw([]);
+  let mixLoading = $state(false);
+  let mixLoadingMore = $state(false);
+  let mixError = $state("");
+  let mixLoadedOnce = $state(false);
+
+  // AI Vibe state
+  let vibePrompt = $state("");
+  let vibeLastPrompt = $state("");
+  let vibeSource = $state("");
+  let vibeTracks = $state.raw([]);
+  let vibeLoading = $state(false);
+  let vibeError = $state("");
 
   // Autocomplete popover state
   let inputEl = $state(null);
@@ -142,6 +203,8 @@
   let similarSeq = 0;
   let currentSimilarSeq = 0;
   let suggestSeq = 0;
+  let mixSeq = 0;
+  let vibeSeq = 0;
   let searchCtrl = null;
   let suggestCtrl = null;
   let debounceTimer = null;
@@ -159,9 +222,10 @@
     mode === "genres" ? genre : mode === "moods" ? mood : "wave",
   );
   let qActive = $derived(Boolean(lastQuery.trim()));
-  let quickPicks = $derived(Array.isArray(catalog?.quick_picks) ? catalog.quick_picks : []);
+  let baseQuickPicks = $derived(Array.isArray(catalog?.quick_picks) ? catalog.quick_picks : []);
+  let quickPicks = $derived(mergeUniqueTracks(baseQuickPicks, extraPicks));
   let collections = $derived(Array.isArray(catalog?.collections) ? catalog.collections : []);
-  let visibleQuickPicks = $derived(showAllPicks ? quickPicks : quickPicks.slice(0, 6));
+  let visibleQuickPicks = $derived(showAllPicks ? quickPicks : quickPicks.slice(0, 12));
 
   let safeItems = $derived(Array.isArray(items) ? items : []);
   let resultTracks = $derived(safeItems.filter((it) => it && it.Kind !== "album" && it.Kind !== "playlist"));
@@ -251,6 +315,7 @@
   async function loadCatalog(targetSlug, refresh = false) {
     if (!pluginReady) return;
     showAllPicks = false;
+    extraPicks = [];
     const cached = readCachedCatalog(targetSlug);
     if (cached && !refresh) {
       catalog = cached;
@@ -278,6 +343,92 @@
       }
     } finally {
       if (seq === catalogSeq) catalogLoading = false;
+    }
+  }
+
+  async function loadMorePicks() {
+    if (!pluginReady || loadingMorePicks) return;
+    loadingMorePicks = true;
+    try {
+      const exclude = quickPicks.map((t) => t.ID).filter(Boolean);
+      const data = await youtubeMix({
+        genre: mode === "genres" ? genre : "any",
+        mood: mode === "moods" && mood !== "wave" ? mood : "any",
+        novelty: "discover",
+        fromLikes: mode === "overview" && youtubeSigned,
+        exclude,
+      });
+      const incoming = Array.isArray(data?.tracks) ? data.tracks : [];
+      if (incoming.length) {
+        extraPicks = mergeUniqueTracks(extraPicks, incoming);
+        showAllPicks = true;
+      } else {
+        toast("Новых треков пока не нашлось");
+      }
+    } catch (failure) {
+      toast(failure?.message || "Не удалось загрузить ещё треки", true);
+    } finally {
+      loadingMorePicks = false;
+    }
+  }
+
+  async function loadMix(append = false) {
+    if (!pluginReady) return;
+    const seq = ++mixSeq;
+    if (append) {
+      mixLoadingMore = true;
+    } else {
+      mixLoading = true;
+      mixError = "";
+    }
+    try {
+      const exclude = append ? mixTracks.map((t) => t.ID).filter(Boolean) : [];
+      const data = await youtubeMix({
+        genre: mixGenre,
+        mood: mixMood,
+        novelty: mixNovelty,
+        fromLikes: mixFromLikes,
+        exclude,
+      });
+      if (seq !== mixSeq) return;
+      const incoming = Array.isArray(data?.tracks) ? data.tracks : [];
+      mixTracks = append ? mergeUniqueTracks(mixTracks, incoming) : incoming;
+      mixLoadedOnce = true;
+      if (append && !incoming.length) {
+        toast("Больше похожих треков не найдено");
+      }
+    } catch (failure) {
+      if (seq !== mixSeq) return;
+      if (!append) mixError = failure?.message || "Не удалось собрать микс";
+    } finally {
+      if (seq === mixSeq) {
+        mixLoading = false;
+        mixLoadingMore = false;
+      }
+    }
+  }
+
+  async function runVibe(raw = vibePrompt) {
+    const clean = String(raw || "").trim();
+    if (!pluginReady || clean.length < 2) return;
+    vibePrompt = clean;
+    vibeLastPrompt = clean;
+    const seq = ++vibeSeq;
+    vibeLoading = true;
+    vibeError = "";
+    try {
+      const data = await youtubeVibe(clean);
+      if (seq !== vibeSeq) return;
+      vibeSource = data?.source || "";
+      vibeTracks = Array.isArray(data?.tracks) ? data.tracks : [];
+      if (!vibeTracks.length) {
+        vibeError = "Не удалось подобрать треки по этому описанию.";
+      }
+    } catch (failure) {
+      if (seq !== vibeSeq) return;
+      vibeError = failure?.message || "Не удалось выполнить AI-подбор";
+    } finally {
+      if (seq === vibeSeq) vibeLoading = false;
     }
   }
 
@@ -424,6 +575,13 @@
     mode = nextMode;
     selectedCol = null;
     similarSeed = null;
+    if (nextMode === "mixer") {
+      if (!mixLoadedOnce && !mixLoading) {
+        void loadMix(false);
+      }
+      return;
+    }
+    if (nextMode === "vibe") return;
     const slug = nextMode === "genres" ? genre : nextMode === "moods" ? mood : "wave";
     void loadCatalog(slug, false);
   }
@@ -448,6 +606,21 @@
     const target = mode === "genres" ? genre : mode === "moods" ? mood : "wave";
     try {
       await playMusicAction({ action: "wave", mood: target === "wave" ? "" : target });
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function playAllTracks(list, shuffle = false) {
+    const clean = (list || [])
+      .filter((t) => t?.ID)
+      .slice(0, 40)
+      .map((t) => ({ id: t.ID, title: t.Title || "", author: t.Author || "" }));
+    if (!clean.length || busy) return;
+    busy = true;
+    try {
+      await playMusicAction({ action: "tracks", tracks: clean, shuffle });
+      toast(shuffle ? `Запущено вперемешку (${clean.length})` : `Запущена подборка (${clean.length})`);
     } finally {
       busy = false;
     }
@@ -653,6 +826,31 @@
   </div>
 {/snippet}
 
+{#snippet batchBtns(list)}
+  {#if list?.length}
+    <button
+      type="button"
+      class={styles.miniAction}
+      disabled={busy}
+      title="Слушать всю подборку"
+      onclick={() => playAllTracks(list, false)}
+    >
+      {@html icon("play")}
+      <span>Слушать</span>
+    </button>
+    <button
+      type="button"
+      class={styles.miniRefresh}
+      disabled={busy}
+      title="Вперемешку"
+      aria-label="Вперемешку"
+      onclick={() => playAllTracks(list, true)}
+    >
+      {@html icon("shuffle")}
+    </button>
+  {/if}
+{/snippet}
+
 {#snippet collectionGrid(list)}
   <div class={styles.cardGrid}>
     {#each list as col, i (`${col?.ID || "col"}:${i}`)}
@@ -805,11 +1003,20 @@
             <button
               type="button"
               class={[styles.actionBtn, styles.actionPrimary]}
-              disabled={busy}
-              onclick={() => playTrack(similarSeed)}
+              disabled={busy || !similarTracks.length}
+              onclick={() => playAllTracks(similarTracks, false)}
             >
               {@html icon("play")}
-              <span>Слушать оригинал</span>
+              <span>Слушать все</span>
+            </button>
+            <button
+              type="button"
+              class={styles.actionBtn}
+              disabled={busy || !similarTracks.length}
+              onclick={() => playAllTracks(similarTracks, true)}
+            >
+              {@html icon("shuffle")}
+              <span>Вперемешку</span>
             </button>
             <button
               type="button"
@@ -1001,7 +1208,9 @@
               <div class={styles.block}>
                 <div class={styles.blockHead}>
                   <h3 class={styles.blockTitle}>Треки</h3>
-                  <span class={styles.blockCount}>{secondaryTracks.length}</span>
+                  <div class={styles.headRight}>
+                    {@render batchBtns(resultTracks)}
+                  </div>
                 </div>
                 <div class={styles.trackList}>
                   {#each secondaryTracks.slice(0, 4) as track, i (`top:${track?.ID || "r"}:${i}`)}
@@ -1029,7 +1238,10 @@
           <div class={styles.block}>
             <div class={styles.blockHead}>
               <h3 class={styles.blockTitle}>Найденные треки</h3>
-              <span class={styles.blockCount}>{resultTracks.length}</span>
+              <div class={styles.headRight}>
+                {@render batchBtns(resultTracks)}
+                <span class={styles.blockCount}>{resultTracks.length}</span>
+              </div>
             </div>
             <div class={styles.trackGrid}>
               {#each resultTracks as track, i (`res:${track?.ID || "r"}:${i}`)}
@@ -1072,153 +1284,348 @@
           </button>
         {/each}
       </div>
-      <div class={styles.navActions}>
-        <button
-          type="button"
-          class={styles.waveLaunch}
-          disabled={busy}
-          title="Запустить бесконечную волну"
-          onclick={startMoodWave}
-        >
-          {@html icon("play")}
-          <span>Волна</span>
-        </button>
-        <button
-          type="button"
-          class={styles.refreshBtn}
-          title="Обновить каталог"
-          aria-label="Обновить каталог"
-          onclick={() => loadCatalog(activeCatalogSlug, true)}
-        >
-          {@html icon("refresh")}
-        </button>
-      </div>
+      {#if mode !== "mixer" && mode !== "vibe"}
+        <div class={styles.navActions}>
+          <button
+            type="button"
+            class={styles.waveLaunch}
+            disabled={busy}
+            title="Запустить бесконечную волну"
+            onclick={startMoodWave}
+          >
+            {@html icon("play")}
+            <span>Волна</span>
+          </button>
+          <button
+            type="button"
+            class={styles.refreshBtn}
+            title="Обновить каталог"
+            aria-label="Обновить каталог"
+            onclick={() => loadCatalog(activeCatalogSlug, true)}
+          >
+            {@html icon("refresh")}
+          </button>
+        </div>
+      {/if}
     </div>
 
-    {#if mode === "moods"}
-      <div class={styles.chipStrip}>
-        {#each MOODS as m}
-          <button
-            type="button"
-            class={[styles.chip, { [styles.chipActive]: mood === m.id }]}
-            onclick={() => selectMood(m.id)}
-          >
-            {@html icon(m.iconName)}
-            <span>{m.label}</span>
-          </button>
-        {/each}
-      </div>
-    {:else if mode === "genres"}
-      <div class={styles.chipStrip}>
-        {#each GENRES as g}
-          <button
-            type="button"
-            class={[styles.chip, { [styles.chipActive]: genre === g.id }]}
-            onclick={() => selectGenre(g.id)}
-          >
-            {@html icon(g.iconName)}
-            <span>{g.label}</span>
-          </button>
-        {/each}
-      </div>
-    {/if}
-
-    {#if catalogError && !catalog}
-      <p class={styles.errState}>{catalogError}</p>
-    {:else}
-      <div class={[styles.sections, { [styles.dimmed]: catalogLoading && Boolean(catalog) }]}>
-        <!-- Current Track Similar Section (Overview only) -->
-        {#if mode === "overview" && currentTrack && (currentSimilarLoading || currentSimilar.length)}
-          <div class={styles.block}>
-            <div class={styles.blockHead}>
-              <h3 class={styles.blockTitle}>Похоже на «{currentTrack.Title}»</h3>
-              <div class={styles.headRight}>
-                <button
-                  type="button"
-                  class={styles.moreBtn}
-                  onclick={() => openSimilar(currentTrack)}
-                >
-                  Все
-                </button>
-                <button
-                  type="button"
-                  class={styles.miniRefresh}
-                  title="Обновить похожие"
-                  aria-label="Обновить похожие"
-                  onclick={() => loadCurrentSimilar(currentTrack.ID, true)}
-                >
-                  {@html icon("refresh")}
-                </button>
-              </div>
-            </div>
-            {#if currentSimilarLoading && !currentSimilar.length}
-              <div class={styles.skeletonGrid}>
-                {#each Array(6) as _, i (i)}
-                  <div class={styles.skeletonRow}></div>
-                {/each}
-              </div>
-            {:else}
-              <div class={styles.trackGrid}>
-                {#each currentSimilar.slice(0, 6) as track, i (`cs:${track?.ID || "t"}:${i}`)}
-                  {@render trackRow(track, i, "cs")}
-                {/each}
-              </div>
-            {/if}
-          </div>
-        {/if}
-
-        <!-- Quick Picks / Tracks for Mood or Genre -->
-        {#if catalogLoading && !catalog}
-          <div class={styles.skeletonGrid}>
-            {#each Array(6) as _, i (i)}
-              <div class={styles.skeletonRow}></div>
+    {#if mode === "mixer"}
+      <!-- Discovery Mixer Tab -->
+      <div class={styles.mixerPanel}>
+        <div class={styles.mixerRow}>
+          <span class={styles.mixerLabel}>Жанр</span>
+          <div class={styles.chipStrip}>
+            {#each MIX_GENRES as g}
+              <button
+                type="button"
+                class={[styles.chip, styles.chipCompact, { [styles.chipActive]: mixGenre === g.id }]}
+                onclick={() => { mixGenre = g.id; void loadMix(false); }}
+              >
+                {g.label}
+              </button>
             {/each}
           </div>
-        {:else if visibleQuickPicks.length}
-          <div class={[styles.block, mode === "overview" && currentTrack && currentSimilar.length ? styles.blockDivider : ""]}>
-            <div class={styles.blockHead}>
-              <h3 class={styles.blockTitle}>
-                {mode === "overview" ? "Быстрый выбор" : `Треки: ${activeSectionLabel()}`}
-              </h3>
-              {#if quickPicks.length > 6}
-                <button
-                  type="button"
-                  class={styles.moreBtn}
-                  onclick={() => { showAllPicks = !showAllPicks; }}
-                >
-                  {showAllPicks ? "Свернуть" : `Все (${quickPicks.length})`}
-                </button>
+        </div>
+        <div class={styles.mixerRow}>
+          <span class={styles.mixerLabel}>Вайб</span>
+          <div class={styles.chipStrip}>
+            {#each MIX_MOODS as m}
+              <button
+                type="button"
+                class={[styles.chip, styles.chipCompact, { [styles.chipActive]: mixMood === m.id }]}
+                onclick={() => { mixMood = m.id; void loadMix(false); }}
+              >
+                {m.label}
+              </button>
+            {/each}
+          </div>
+        </div>
+        <div class={styles.mixerFooter}>
+          <div class={styles.segTrack} role="group" aria-label="Степень новизны">
+            {#each NOVELTY_MODES as n}
+              <button
+                type="button"
+                class={[styles.segBtn, { [styles.segActive]: mixNovelty === n.id }]}
+                onclick={() => { mixNovelty = n.id; void loadMix(false); }}
+              >
+                {n.label}
+              </button>
+            {/each}
+          </div>
+          {#if youtubeSigned}
+            <button
+              type="button"
+              class={[styles.chip, styles.chipCompact, { [styles.chipActive]: mixFromLikes }]}
+              onclick={() => { mixFromLikes = !mixFromLikes; void loadMix(false); }}
+            >
+              {@html icon("heart")}
+              <span>От моих лайков</span>
+            </button>
+          {/if}
+          <button
+            type="button"
+            class={styles.waveLaunch}
+            disabled={mixLoading}
+            onclick={() => loadMix(false)}
+          >
+            {@html icon("refresh")}
+            <span>Обновить микс</span>
+          </button>
+        </div>
+      </div>
+
+      {#if mixError}
+        <p class={styles.errState}>{mixError}</p>
+      {:else if mixLoading && !mixTracks.length}
+        <div class={styles.skeletonGrid}>
+          {#each Array(12) as _, i (i)}
+            <div class={styles.skeletonRow}></div>
+          {/each}
+        </div>
+      {:else if mixTracks.length}
+        <div class={[styles.block, { [styles.dimmed]: mixLoading }]}>
+          <div class={styles.blockHead}>
+            <h3 class={styles.blockTitle}>Собранный микс</h3>
+            <div class={styles.headRight}>
+              {@render batchBtns(mixTracks)}
+              <span class={styles.blockCount}>{mixTracks.length}</span>
+            </div>
+          </div>
+          <div class={styles.trackGrid}>
+            {#each mixTracks as track, i (`mix:${track?.ID || "t"}:${i}`)}
+              {@render trackRow(track, i, "mix")}
+            {/each}
+          </div>
+          <div class={styles.loadMoreRow}>
+            <button
+              type="button"
+              class={styles.actionBtn}
+              disabled={mixLoadingMore}
+              onclick={() => loadMix(true)}
+            >
+              {@html icon("plus")}
+              <span>{mixLoadingMore ? "Подбираю ещё…" : "Загрузить ещё"}</span>
+            </button>
+          </div>
+        </div>
+      {:else}
+        <p class={styles.emptyState}>Выберите жанр или настроение и нажмите «Обновить микс».</p>
+      {/if}
+    {:else if mode === "vibe"}
+      <!-- AI Vibe Curator Tab -->
+      <div class={styles.vibeBox}>
+        <form
+          class={styles.vibeForm}
+          onsubmit={(e) => {
+            e.preventDefault();
+            void runVibe(vibePrompt);
+          }}
+        >
+          <input
+            type="text"
+            class={styles.vibeInput}
+            bind:value={vibePrompt}
+            placeholder="Опишите настроение, жанр, эпоху или похожего артиста…"
+            aria-label="Описание вайба для AI-подбора"
+          />
+          <button
+            type="submit"
+            class={[styles.actionBtn, styles.actionPrimary]}
+            disabled={vibeLoading || vibePrompt.trim().length < 2}
+          >
+            {@html icon("sparkles")}
+            <span>{vibeLoading ? "Подбираю…" : "Подобрать"}</span>
+          </button>
+        </form>
+        <div class={styles.chipStrip}>
+          {#each VIBE_PRESETS as preset}
+            <button
+              type="button"
+              class={[styles.chip, styles.chipCompact]}
+              disabled={vibeLoading}
+              onclick={() => runVibe(preset)}
+            >
+              {preset}
+            </button>
+          {/each}
+        </div>
+      </div>
+
+      {#if vibeLoading}
+        <p class={styles.emptyState}>Джарвис подбирает треки под «{vibeLastPrompt}»…</p>
+        <div class={styles.skeletonGrid}>
+          {#each Array(9) as _, i (i)}
+            <div class={styles.skeletonRow}></div>
+          {/each}
+        </div>
+      {:else if vibeError}
+        <p class={styles.errState}>{vibeError}</p>
+      {:else if vibeTracks.length}
+        <div class={styles.block}>
+          <div class={styles.blockHead}>
+            <h3 class={styles.blockTitle}>
+              {vibeSource === "ai" ? "AI-подборка" : "Подборка"}: «{vibeLastPrompt}»
+            </h3>
+            <div class={styles.headRight}>
+              {@render batchBtns(vibeTracks)}
+              <button
+                type="button"
+                class={styles.moreBtn}
+                disabled={vibeLoading}
+                onclick={() => runVibe(vibeLastPrompt)}
+              >
+                Другие
+              </button>
+            </div>
+          </div>
+          <div class={styles.trackGrid}>
+            {#each vibeTracks as track, i (`vibe:${track?.ID || "t"}:${i}`)}
+              {@render trackRow(track, i, "vibe")}
+            {/each}
+          </div>
+        </div>
+      {/if}
+    {:else}
+      <!-- Overview / Moods / Genres -->
+      {#if mode === "moods"}
+        <div class={styles.chipStrip}>
+          {#each MOODS as m}
+            <button
+              type="button"
+              class={[styles.chip, { [styles.chipActive]: mood === m.id }]}
+              onclick={() => selectMood(m.id)}
+            >
+              {@html icon(m.iconName)}
+              <span>{m.label}</span>
+            </button>
+          {/each}
+        </div>
+      {:else if mode === "genres"}
+        <div class={styles.chipStrip}>
+          {#each GENRES as g}
+            <button
+              type="button"
+              class={[styles.chip, { [styles.chipActive]: genre === g.id }]}
+              onclick={() => selectGenre(g.id)}
+            >
+              {@html icon(g.iconName)}
+              <span>{g.label}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+
+      {#if catalogError && !catalog}
+        <p class={styles.errState}>{catalogError}</p>
+      {:else}
+        <div class={[styles.sections, { [styles.dimmed]: catalogLoading && Boolean(catalog) }]}>
+          <!-- Current Track Similar Section (Overview only) -->
+          {#if mode === "overview" && currentTrack && (currentSimilarLoading || currentSimilar.length)}
+            <div class={styles.block}>
+              <div class={styles.blockHead}>
+                <h3 class={styles.blockTitle}>Похоже на «{currentTrack.Title}»</h3>
+                <div class={styles.headRight}>
+                  {@render batchBtns(currentSimilar)}
+                  <button
+                    type="button"
+                    class={styles.moreBtn}
+                    onclick={() => openSimilar(currentTrack)}
+                  >
+                    Все
+                  </button>
+                  <button
+                    type="button"
+                    class={styles.miniRefresh}
+                    title="Обновить похожие"
+                    aria-label="Обновить похожие"
+                    onclick={() => loadCurrentSimilar(currentTrack.ID, true)}
+                  >
+                    {@html icon("refresh")}
+                  </button>
+                </div>
+              </div>
+              {#if currentSimilarLoading && !currentSimilar.length}
+                <div class={styles.skeletonGrid}>
+                  {#each Array(6) as _, i (i)}
+                    <div class={styles.skeletonRow}></div>
+                  {/each}
+                </div>
               {:else}
-                <span class={styles.blockCount}>{visibleQuickPicks.length}</span>
+                <div class={styles.trackGrid}>
+                  {#each currentSimilar.slice(0, 9) as track, i (`cs:${track?.ID || "t"}:${i}`)}
+                    {@render trackRow(track, i, "cs")}
+                  {/each}
+                </div>
               {/if}
             </div>
-            <div class={styles.trackGrid}>
-              {#each visibleQuickPicks as track, i (`qp:${track?.ID || "t"}:${i}`)}
-                {@render trackRow(track, i, "qp")}
+          {/if}
+
+          <!-- Quick Picks / Deep Tracks for Mood or Genre -->
+          {#if catalogLoading && !catalog}
+            <div class={styles.skeletonGrid}>
+              {#each Array(9) as _, i (i)}
+                <div class={styles.skeletonRow}></div>
               {/each}
             </div>
-          </div>
-        {/if}
-
-        <!-- Collections Multi-Column Grid -->
-        {#if collections.length}
-          <div class={[styles.block, visibleQuickPicks.length ? styles.blockDivider : ""]}>
-            <div class={styles.blockHead}>
-              <h3 class={styles.blockTitle}>
-                {mode === "overview" ? "Подборки и альбомы" : `Плейлисты: ${activeSectionLabel()}`}
-              </h3>
-              <span class={styles.blockCount}>{collections.length}</span>
+          {:else if visibleQuickPicks.length}
+            <div class={[styles.block, mode === "overview" && currentTrack && currentSimilar.length ? styles.blockDivider : ""]}>
+              <div class={styles.blockHead}>
+                <h3 class={styles.blockTitle}>
+                  {mode === "overview" ? "Быстрый выбор" : `Треки: ${activeSectionLabel()}`}
+                </h3>
+                <div class={styles.headRight}>
+                  {@render batchBtns(quickPicks)}
+                  <span class={styles.blockCount}>{quickPicks.length}</span>
+                </div>
+              </div>
+              <div class={styles.trackGrid}>
+                {#each visibleQuickPicks as track, i (`qp:${track?.ID || "t"}:${i}`)}
+                  {@render trackRow(track, i, "qp")}
+                {/each}
+              </div>
+              <div class={styles.loadMoreRow}>
+                {#if !showAllPicks && quickPicks.length > 12}
+                  <button
+                    type="button"
+                    class={styles.actionBtn}
+                    onclick={() => { showAllPicks = true; }}
+                  >
+                    <span>Показать все ({quickPicks.length})</span>
+                  </button>
+                {/if}
+                <button
+                  type="button"
+                  class={styles.actionBtn}
+                  disabled={loadingMorePicks}
+                  onclick={loadMorePicks}
+                >
+                  {@html icon("plus")}
+                  <span>{loadingMorePicks ? "Загружаю…" : "Загрузить ещё"}</span>
+                </button>
+              </div>
             </div>
-            {@render collectionGrid(collections)}
-          </div>
-        {/if}
+          {/if}
 
-        {#if !catalogLoading && !visibleQuickPicks.length && !collections.length}
-          <p class={styles.emptyState}>
-            В этом разделе пока пусто. Попробуйте другое настроение или поиск.
-          </p>
-        {/if}
-      </div>
+          <!-- Collections Multi-Column Grid -->
+          {#if collections.length}
+            <div class={[styles.block, visibleQuickPicks.length ? styles.blockDivider : ""]}>
+              <div class={styles.blockHead}>
+                <h3 class={styles.blockTitle}>
+                  {mode === "overview" ? "Подборки и альбомы" : `Плейлисты: ${activeSectionLabel()}`}
+                </h3>
+                <span class={styles.blockCount}>{collections.length}</span>
+              </div>
+              {@render collectionGrid(collections)}
+            </div>
+          {/if}
+
+          {#if !catalogLoading && !visibleQuickPicks.length && !collections.length}
+            <p class={styles.emptyState}>
+              В этом разделе пока пусто. Попробуйте другое настроение или поиск.
+            </p>
+          {/if}
+        </div>
+      {/if}
     {/if}
   {/if}
 </section>

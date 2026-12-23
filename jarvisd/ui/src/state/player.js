@@ -432,7 +432,7 @@ export function youtubePlaylistItems(id, refresh = false) {
   return api("GET", `/api/youtube/playlist/${encodeURIComponent(id)}${refresh ? "?refresh=1" : ""}`);
 }
 
-const CATALOG_CACHE_PREFIX = "yt_catalog_cache_v2:";
+const CATALOG_CACHE_PREFIX = "yt_catalog_cache_v3:";
 const catalogInFlight = new Map();
 const relatedCache = new Map();
 const relatedInFlight = new Map();
@@ -502,6 +502,28 @@ export function youtubeRelated(id, { signal, refresh = false } = {}) {
     });
   if (!refresh) relatedInFlight.set(key, req);
   return req;
+}
+
+export function youtubeMix({
+  genre = "",
+  mood = "",
+  novelty = "mix",
+  fromLikes = false,
+  exclude = [],
+} = {}, { signal } = {}) {
+  const params = new URLSearchParams();
+  if (genre && genre !== "any") params.set("genre", genre);
+  if (mood && mood !== "any") params.set("mood", mood);
+  if (novelty) params.set("novelty", novelty);
+  if (fromLikes) params.set("from_likes", "1");
+  if (Array.isArray(exclude) && exclude.length) {
+    params.set("exclude", exclude.slice(0, 100).join(","));
+  }
+  return api("GET", `/api/youtube/mix?${params.toString()}`, undefined, { signal });
+}
+
+export function youtubeVibe(prompt, { signal } = {}) {
+  return api("POST", "/api/youtube/vibe", { prompt: String(prompt || "").trim() }, { signal });
 }
 
 export function youtubeSearch({

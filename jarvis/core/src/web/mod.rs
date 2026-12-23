@@ -305,6 +305,8 @@ pub fn router(app: App) -> Router {
         .route("/api/youtube/catalog", get(music::youtube_catalog))
         .route("/api/youtube/suggest", get(music::youtube_suggest))
         .route("/api/youtube/related", get(music::youtube_related))
+        .route("/api/youtube/mix", get(music::youtube_mix))
+        .route("/api/youtube/vibe", post(music::youtube_vibe))
         .route("/api/youtube/playlist/{id}", get(music::youtube_playlist))
         .route("/api/youtube/like", post(music::youtube_like))
         .route("/api/youtube/search", get(music::youtube_search))

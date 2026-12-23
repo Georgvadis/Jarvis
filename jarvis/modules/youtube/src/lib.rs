@@ -1594,7 +1594,10 @@ impl Youtube {
             }
             "play_liked" => self.play_liked_op(args).await,
             "play_playlist" => self.play_playlist_op(args).await,
+            "play_tracks" => self.play_tracks_op(args).await,
             "play_wave" => self.play_wave_op(args).await,
+            "resolve_batch" => self.resolve_batch_op(args).await,
+            "mix" => self.mix_op(args).await,
             "enqueue" => {
                 let _lock = self.request.lock().await;
                 let explicit_id = text(&args["id"]).trim().to_string();
@@ -2478,6 +2481,242 @@ impl Youtube {
         drop(lock);
         let started = finished.await.map_err(|_| "Воспроизведение отменено")??;
         Ok((started, total))
+    }
+
+    async fn play_tracks_op(self: &Arc<Self>, args: &Value) -> Result<Value, String> {
+        let lock = self.request.lock().await;
+        let shuffle = args["shuffle"] == true;
+        let queue = args["queue"] == true;
+        let mut tracks = Vec::new();
+        let mut seen = HashSet::new();
+        if let Some(arr) = args["tracks"].as_array() {
+            for item in arr.iter().take(40) {
+                let raw_id = item["id"]
+                    .as_str()
+                    .or_else(|| item["ID"].as_str())
+                    .unwrap_or("")
+                    .trim();
+                if !valid_id(raw_id) || !seen.insert(raw_id.to_string()) {
+                    continue;
+                }
+                let title = item["title"]
+                    .as_str()
+                    .or_else(|| item["Title"].as_str())
+                    .unwrap_or(raw_id)
+                    .trim()
+                    .to_string();
+                let author = item["author"]
+                    .as_str()
+                    .or_else(|| item["Author"].as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                tracks.push(Track {
+                    id: raw_id.to_string(),
+                    title,
+                    author,
+                });
+            }
+        }
+        if tracks.is_empty() {
+            return Err("Нет корректных треков для воспроизведения".into());
+        }
+        let (started, count) = self
+            .play_track_list(lock, tracks, 0, shuffle, queue)
+            .await?;
+        Ok(json!({"track": started, "count": count}))
+    }
+
+    async fn resolve_batch_op(&self, args: &Value) -> Result<Value, String> {
+        let queries: Vec<String> = args["queries"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| s.chars().count() >= 2 && s.len() <= 140)
+            .take(16)
+            .map(str::to_string)
+            .collect();
+        if queries.is_empty() {
+            return Ok(json!({"tracks": []}));
+        }
+        let mut found = Vec::new();
+        for chunk in queries.chunks(4) {
+            let mut set = tokio::task::JoinSet::new();
+            for q in chunk {
+                let remote = self.remote.clone();
+                let q = q.clone();
+                set.spawn(async move {
+                    remote
+                        .search_music_songs(&q)
+                        .await
+                        .ok()
+                        .and_then(|v| v.into_iter().next())
+                });
+            }
+            while let Some(res) = set.join_next().await {
+                if let Ok(Some(track)) = res {
+                    found.push(track);
+                }
+            }
+        }
+        let diverse = remote::diversify_tracks(found, 2, 18);
+        let mapped: Vec<Value> = diverse
+            .into_iter()
+            .map(|t| {
+                let thumb = format!("https://i.ytimg.com/vi/{}/mqdefault.jpg", t.id);
+                json!({
+                    "ID": t.id,
+                    "Title": t.title,
+                    "Author": t.author,
+                    "Thumb": thumb
+                })
+            })
+            .collect();
+        Ok(json!({"tracks": mapped}))
+    }
+
+    async fn mix_op(&self, args: &Value) -> Result<Value, String> {
+        let genre = text(&args["genre"]).trim().to_lowercase();
+        let mood = text(&args["mood"]).trim().to_lowercase();
+        let novelty = text(&args["novelty"]).trim().to_lowercase();
+        let from_likes = args["from_likes"] == true;
+        let exclude: HashSet<String> = args["exclude_ids"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str())
+            .map(str::to_string)
+            .collect();
+
+        let headers = self.auth_headers().await.unwrap_or_default();
+        let mut liked_tracks: Vec<Track> = Vec::new();
+        let mut liked_ids: HashSet<String> = HashSet::new();
+        if from_likes || novelty == "discover" || novelty == "familiar" {
+            self.ensure_liked_loaded().await;
+            let cache = self.library_cache.lock().await;
+            if let Some((_, list)) = &cache.liked {
+                for t in list.iter().take(60) {
+                    liked_ids.insert(t.id.clone());
+                    liked_tracks.push(t.clone());
+                }
+            }
+        }
+
+        let mut pool: Vec<Track> = Vec::new();
+        let seed_num = random::<8>().map(u64::from_le_bytes).unwrap_or(0) as usize;
+
+        let parse_val_tracks = |val: &Value| -> Vec<Track> {
+            val["quick_picks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|t| {
+                    let id = t["ID"].as_str()?;
+                    Some(Track {
+                        id: id.to_string(),
+                        title: t["Title"].as_str().unwrap_or(id).to_string(),
+                        author: t["Author"].as_str().unwrap_or("").to_string(),
+                    })
+                })
+                .collect()
+        };
+
+        if from_likes && !liked_tracks.is_empty() {
+            let count = liked_tracks.len().min(2);
+            for i in 0..count {
+                let idx = (seed_num + i * 7) % liked_tracks.len();
+                let seed_id = liked_tracks[idx].id.clone();
+                if let Ok(rel) = self.remote.related_music(&seed_id).await {
+                    pool.extend(rel);
+                }
+            }
+            if novelty == "familiar" {
+                let mut head: Vec<Track> = liked_tracks.iter().take(10).cloned().collect();
+                head.extend(pool);
+                pool = head;
+            }
+        }
+
+        let has_mood = !mood.is_empty() && mood != "any";
+        let has_genre = !genre.is_empty() && genre != "any";
+
+        if has_mood
+            && let Ok(val) = self.load_catalog(&mood, false).await
+        {
+            pool.extend(parse_val_tracks(&val));
+        }
+
+        if has_genre {
+            if let Ok(val) = self.load_catalog(&genre, false).await {
+                pool.extend(parse_val_tracks(&val));
+            }
+            let sq = match genre.as_str() {
+                "charts" => "новинки музыки хиты",
+                "rock" => "рок музыка",
+                "electronic" => "electronic music",
+                "indie" => "indie rock",
+                "hiphop" => "хип хоп",
+                "lofi" => "lofi chill beats",
+                "jazz" => "jazz music",
+                _ => genre.as_str(),
+            };
+            let combo = if has_mood {
+                format!("{sq} {mood}")
+            } else {
+                sq.to_string()
+            };
+            if let Ok(songs) = self.remote.search_music_songs(&combo).await {
+                pool.extend(songs);
+            }
+        }
+
+        if !has_mood && !has_genre && pool.is_empty() {
+            if let Ok(val) = self.load_catalog("wave", false).await {
+                let base = parse_val_tracks(&val);
+                if let Some(first) = base.first()
+                    && let Ok(rel) = self.remote.related_music(&first.id).await
+                {
+                    pool.extend(rel);
+                }
+                pool.extend(base);
+            } else {
+                let _ = headers;
+            }
+        }
+
+        if !exclude.is_empty() {
+            pool.retain(|t| !exclude.contains(&t.id));
+        }
+
+        if novelty == "discover" && !liked_ids.is_empty() {
+            let filtered: Vec<Track> = pool
+                .iter()
+                .filter(|t| !liked_ids.contains(&t.id))
+                .cloned()
+                .collect();
+            if filtered.len() >= 6 {
+                pool = filtered;
+            }
+        } else if novelty == "familiar" && !liked_ids.is_empty() {
+            pool.sort_by_key(|t| if liked_ids.contains(&t.id) { 0 } else { 1 });
+        }
+
+        let diverse = remote::diversify_tracks(pool, 2, 28);
+        let mapped: Vec<Value> = diverse
+            .into_iter()
+            .map(|t| {
+                let thumb = format!("https://i.ytimg.com/vi/{}/mqdefault.jpg", t.id);
+                json!({
+                    "ID": t.id,
+                    "Title": t.title,
+                    "Author": t.author,
+                    "Thumb": thumb
+                })
+            })
+            .collect();
+        Ok(json!({"tracks": mapped}))
     }
 
     async fn ensure_liked_loaded(&self) {

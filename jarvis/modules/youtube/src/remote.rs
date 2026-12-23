@@ -1503,13 +1503,15 @@ impl Remote {
             {
                 cols = fallback_pls;
             }
-            if quick_picks.is_empty()
-                && let Some(first) = cols.first()
-                && let Ok(t) = self.ytm_playlist_tracks(&first.id, 12, true).await
-            {
-                quick_picks = t;
+            for col in cols.iter().take(2) {
+                if quick_picks.len() >= 36 {
+                    break;
+                }
+                if let Ok(t) = self.ytm_playlist_tracks(&col.id, 18, true).await {
+                    quick_picks.extend(t);
+                }
             }
-            let quick_picks = diversify_tracks(quick_picks, 2, 12);
+            let quick_picks = diversify_tracks(quick_picks, 2, 24);
             return Ok(json!({
                 "mood": slug,
                 "quick_picks": map_tracks(quick_picks),
@@ -1526,6 +1528,17 @@ impl Remote {
             "lofi" => Some("lo-fi beats chill"),
             "jazz" => Some("джаз музыка плейлист"),
             "sleep" => Some("музыка для сна спокойная"),
+            _ => None,
+        };
+        let genre_song_query = match slug {
+            "charts" => Some("хиты новинки"),
+            "rock" => Some("рок музыка"),
+            "electronic" => Some("electronic music"),
+            "indie" => Some("indie rock"),
+            "hiphop" => Some("хип хоп"),
+            "lofi" => Some("lofi chill"),
+            "jazz" => Some("jazz music"),
+            "sleep" => Some("музыка для сна"),
             _ => None,
         };
 
@@ -1582,11 +1595,17 @@ impl Remote {
                 .unwrap_or_default();
         }
         let mut quick_picks: Vec<Track> = Vec::new();
-        if let Some(first) = cols.first()
-            && let Ok(t) = self.ytm_playlist_tracks(&first.id, 12, true).await
-        {
-            quick_picks = diversify_tracks(t, 2, 8);
+        for col in cols.iter().take(2) {
+            if let Ok(t) = self.ytm_playlist_tracks(&col.id, 18, true).await {
+                quick_picks.extend(t);
+            }
         }
+        if let Some(sq) = genre_song_query
+            && let Ok(songs) = self.search_music_songs(sq).await
+        {
+            quick_picks.extend(songs);
+        }
+        let quick_picks = diversify_tracks(quick_picks, 2, 28);
         Ok(json!({
             "mood": slug,
             "quick_picks": map_tracks(quick_picks),
@@ -2238,13 +2257,30 @@ pub(crate) fn parse_ytm_playlists(root: &Value) -> Vec<Playlist> {
                                     .to_string()
                             })
                             .unwrap_or_default();
+                        let count = cols
+                            .and_then(|c| c.get(1))
+                            .map(|c| {
+                                label(&c["musicResponsiveListItemFlexColumnRenderer"]["text"])
+                                    .trim()
+                                    .to_string()
+                            })
+                            .unwrap_or_default();
+                        let thumb = it["thumbnail"]["musicThumbnailRenderer"]["thumbnail"]
+                            ["thumbnails"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|t| t["url"].as_str())
+                            .map(safe_thumb)
+                            .rfind(|u| !u.is_empty())
+                            .unwrap_or_default();
                         if !title.is_empty() {
                             seen.insert(pid.to_string());
                             out.push(Playlist {
                                 id: pid.to_string(),
                                 title,
-                                count: String::new(),
-                                thumb: String::new(),
+                                count,
+                                thumb,
                             });
                         }
                     }
@@ -4701,5 +4737,34 @@ mod tests {
         assert_eq!(catalog_mood_slug("lo-fi"), "lofi");
         assert_eq!(catalog_mood_slug("hip-hop"), "hiphop");
         assert_eq!(catalog_mood_slug("unknown-mood"), "wave");
+
+        let pl_search_json = json!({
+            "contents": [
+                {
+                    "musicResponsiveListItemRenderer": {
+                        "navigationEndpoint": {"browseEndpoint": {"browseId": "VLPLtest1234567890"}},
+                        "thumbnail": {
+                            "musicThumbnailRenderer": {
+                                "thumbnail": {
+                                    "thumbnails": [
+                                        {"url": "https://lh3.googleusercontent.com/small.jpg"},
+                                        {"url": "https://lh3.googleusercontent.com/large.jpg"}
+                                    ]
+                                }
+                            }
+                        },
+                        "flexColumns": [
+                            {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Топ 100 хитов"}]}}},
+                            {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Плейлист • YouTube Music"}]}}}
+                        ]
+                    }
+                }
+            ]
+        });
+        let pls = parse_ytm_playlists(&pl_search_json);
+        assert_eq!(pls.len(), 1);
+        assert_eq!(pls[0].id, "PLtest1234567890");
+        assert_eq!(pls[0].count, "Плейлист • YouTube Music");
+        assert_eq!(pls[0].thumb, "https://lh3.googleusercontent.com/large.jpg");
     }
 }
