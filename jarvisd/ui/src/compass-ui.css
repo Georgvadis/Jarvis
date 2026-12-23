@@ -4551,7 +4551,7 @@ body.hearth-lit {
 @media (min-width: 961px) {
   .forge-stage {
     position: relative;
-    min-height: 540px;
+    min-height: 620px;
     max-width: 760px;
     margin-inline: auto;
     display: grid;
@@ -4594,7 +4594,7 @@ body.hearth-lit {
     border-radius: 22px;
     border: 1px solid rgba(var(--tint-rgb) / 0.24);
     background: var(--pop-bg);
-    padding: 20px 22px;
+    padding: 16px 20px;
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -5033,8 +5033,417 @@ body.hearth-lit {
   .forge-stage,
   .forge-backdrop,
   .forge-node,
-  .forge-wing {
+  .forge-wing,
+  .sheet-orb,
+  .sheet-aura-orb,
+  .sheet-rhythm-thumb,
+  .sheet-tone-chip {
     transition: none !important;
     animation: none !important;
   }
+}
+
+/* ==========================================================================
+   Character Sheet — ProfileBasics («Лист персонажа», Variant 1)
+   ========================================================================== */
+.sheet-root {
+  --sheet-rgb: 234 138 154;
+  display: grid;
+  gap: 11px;
+}
+
+.sheet-banner {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 11px 14px;
+  border-radius: 16px;
+  border: 1px solid rgba(var(--sheet-rgb) / 0.24);
+  background:
+    radial-gradient(220px 140px at 14% 50%, rgba(var(--sheet-rgb) / 0.22), transparent 72%),
+    var(--glass-inset);
+  transition: border-color 220ms ease, background 260ms ease;
+}
+.sheet-banner.over {
+  border-style: dashed;
+  border-color: rgba(var(--sheet-rgb) / 0.65);
+  background:
+    radial-gradient(260px 160px at 14% 50%, rgba(var(--sheet-rgb) / 0.34), transparent 72%),
+    var(--glass-inset);
+}
+
+.sheet-orb-wrap {
+  position: relative;
+  flex: none;
+  width: 66px;
+  height: 66px;
+}
+.sheet-orb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 66px;
+  height: 66px;
+  border-radius: 9999px;
+  overflow: hidden;
+  cursor: pointer;
+  border: 1px solid rgba(var(--sheet-rgb) / 0.55);
+  box-shadow:
+    0 0 24px -4px rgba(var(--sheet-rgb) / 0.48),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  background: radial-gradient(circle at 32% 24%, rgba(var(--sheet-rgb) / 0.9), rgba(var(--sheet-rgb) / 0.32) 72%, rgba(20, 16, 14, 0.92) 100%);
+  transition: transform 200ms var(--ease-spring), box-shadow 220ms ease, border-color 200ms ease;
+}
+.sheet-orb:hover {
+  transform: scale(1.04);
+  border-color: rgba(var(--sheet-rgb) / 0.85);
+}
+.sheet-orb.disabled {
+  opacity: 0.6;
+  pointer-events: none;
+}
+.sheet-orb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.sheet-orb-mono {
+  font-size: 30px;
+  font-weight: 760;
+  color: rgba(255, 252, 248, 0.96);
+  line-height: 1;
+}
+.sheet-orb-cam {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(16, 14, 12, 0.58);
+  color: #f4f1ea;
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+.sheet-orb-cam .ic {
+  width: 18px;
+  height: 18px;
+}
+.sheet-orb:hover .sheet-orb-cam,
+.sheet-orb:focus-within .sheet-orb-cam {
+  opacity: 1;
+}
+.sheet-orb-rm {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 9999px;
+  display: grid;
+  place-items: center;
+  background: var(--pop-bg);
+  border: 1px solid var(--glass-border);
+  color: var(--fg-secondary);
+  cursor: pointer;
+  transition: color 150ms ease, border-color 150ms ease, transform 150ms var(--ease-spring);
+}
+.sheet-orb-rm:hover {
+  color: #fecdd3;
+  border-color: rgba(226, 92, 84, 0.55);
+  transform: scale(1.08);
+}
+[data-theme="light"] .sheet-orb-rm:hover {
+  color: #be123c;
+}
+.sheet-orb-rm .ic {
+  width: 12px;
+  height: 12px;
+}
+
+.sheet-identity {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.sheet-name {
+  width: 100%;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 2px 6px !important;
+  margin-left: -6px;
+  border-radius: 8px !important;
+  font-size: 24px !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.025em;
+  line-height: 1.2 !important;
+  color: var(--fg-primary) !important;
+  height: auto !important;
+}
+.sheet-role {
+  width: 100%;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 2px 6px !important;
+  margin-left: -6px;
+  border-radius: 8px !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  color: var(--fg-secondary) !important;
+  height: auto !important;
+}
+.sheet-name:hover,
+.sheet-role:hover {
+  background: rgba(255, 255, 255, 0.04) !important;
+}
+[data-theme="light"] .sheet-name:hover,
+[data-theme="light"] .sheet-role:hover {
+  background: rgba(28, 25, 23, 0.04) !important;
+}
+.sheet-name:focus,
+.sheet-role:focus {
+  outline: none;
+  background: rgba(255, 255, 255, 0.07) !important;
+  box-shadow: 0 0 0 1px rgba(var(--sheet-rgb) / 0.42) !important;
+}
+[data-theme="light"] .sheet-name:focus,
+[data-theme="light"] .sheet-role:focus {
+  background: rgba(28, 25, 23, 0.06) !important;
+}
+.sheet-drop-hint {
+  font-size: 11px;
+  color: var(--fg-muted);
+  margin-top: 2px;
+}
+
+.sheet-aura-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 2px 0;
+}
+.sheet-aura-row .lbl {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-secondary);
+}
+.sheet-aura-list {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.sheet-aura-orb {
+  --orb-c: 79 209 197;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  cursor: pointer;
+  background: radial-gradient(circle at 32% 28%, rgba(255, 255, 255, 0.72) 0%, rgba(var(--orb-c) / 1) 42%, rgba(var(--orb-c) / 0.42) 100%);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  transition: transform 180ms var(--ease-spring), box-shadow 200ms ease, border-color 180ms ease;
+}
+.sheet-aura-orb.c1 { --orb-c: 79 209 197; }
+.sheet-aura-orb.c2 { --orb-c: 143 206 122; }
+.sheet-aura-orb.c3 { --orb-c: 226 163 54; }
+.sheet-aura-orb.c4 { --orb-c: 234 138 154; }
+.sheet-aura-orb.c5 { --orb-c: 121 180 240; }
+.sheet-aura-orb.c6 { --orb-c: 181 154 232; }
+.sheet-aura-orb:hover {
+  transform: scale(1.12);
+}
+.sheet-aura-orb.on {
+  transform: scale(1.14);
+  border-color: rgba(255, 255, 255, 0.88);
+  box-shadow:
+    0 0 0 2px var(--bg-stage),
+    0 0 0 3.5px rgba(var(--orb-c) / 0.85),
+    0 0 16px -1px rgba(var(--orb-c) / 0.72);
+}
+
+.sheet-field {
+  display: grid;
+  gap: 7px;
+}
+.sheet-field-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-secondary);
+}
+
+.sheet-rhythm {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--glass-inset);
+  border: 1px solid var(--glass-border);
+}
+.sheet-rhythm-thumb {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc((100% - 6px) / 4);
+  border-radius: 9px;
+  background: rgba(var(--sheet-rgb) / 0.22);
+  border: 1px solid rgba(var(--sheet-rgb) / 0.42);
+  box-shadow: 0 2px 10px -2px rgba(var(--sheet-rgb) / 0.32);
+  transition: transform 240ms var(--ease-spring), background 200ms ease, border-color 200ms ease;
+  pointer-events: none;
+}
+[data-theme="light"] .sheet-rhythm-thumb {
+  background: rgba(var(--sheet-rgb) / 0.18);
+  border-color: rgba(var(--sheet-rgb) / 0.45);
+}
+.sheet-rhythm button {
+  position: relative;
+  z-index: 1;
+  height: 30px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--fg-secondary);
+  font-size: 12.5px;
+  font-weight: 560;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 160ms ease;
+}
+.sheet-rhythm button:hover {
+  color: var(--fg-primary);
+}
+.sheet-rhythm button.on {
+  color: var(--fg-primary);
+  font-weight: 650;
+}
+
+.sheet-grimoire {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px 12px;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid var(--glass-border);
+  transition: border-color 180ms ease;
+}
+[data-theme="light"] .sheet-grimoire {
+  background: rgba(28, 25, 23, 0.035);
+}
+.sheet-grimoire:focus-within {
+  border-color: rgba(var(--sheet-rgb) / 0.44);
+}
+.sheet-grimoire-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sheet-grimoire-head label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-secondary);
+}
+.sheet-char-count {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-muted);
+}
+.sheet-grimoire textarea {
+  width: 100%;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  resize: vertical;
+  min-height: 92px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--fg-primary);
+}
+.sheet-grimoire textarea:focus {
+  outline: none;
+}
+.sheet-tone-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--glass-sep);
+}
+.sheet-tone-chip {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 9999px;
+  border: 1px solid var(--glass-border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--fg-secondary);
+  font-size: 11.5px;
+  font-weight: 560;
+  cursor: pointer;
+  transition: background 160ms ease, color 160ms ease, border-color 160ms ease, transform 140ms var(--ease-spring);
+}
+[data-theme="light"] .sheet-tone-chip {
+  background: rgba(28, 25, 23, 0.04);
+}
+.sheet-tone-chip:hover {
+  color: var(--fg-primary);
+  border-color: rgba(var(--sheet-rgb) / 0.45);
+  background: rgba(var(--sheet-rgb) / 0.14);
+}
+.sheet-tone-chip:active {
+  transform: scale(0.96);
+}
+.sheet-tone-chip.on {
+  color: var(--fg-primary);
+  border-color: rgba(var(--sheet-rgb) / 0.5);
+  background: rgba(var(--sheet-rgb) / 0.18);
+}
+
+.sheet-wake {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px 8px 14px;
+  border-radius: 12px;
+  background: var(--glass-inset);
+  border: 1px solid var(--glass-border);
+}
+.sheet-wake-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.sheet-wake-left label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-secondary);
+  white-space: nowrap;
+}
+.sheet-wake-left select {
+  min-width: 0;
+  flex: 1;
+  height: 30px;
+  padding: 0 26px 0 8px;
+  border-radius: 8px;
+  font-size: 12.5px;
+}
+.sheet-wake .btn {
+  flex: none;
+  height: 30px;
+  border-radius: 8px;
 }
