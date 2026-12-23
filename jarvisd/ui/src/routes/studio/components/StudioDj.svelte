@@ -5,22 +5,69 @@
   import { S, reload } from "#state/panelState.js";
   import { musicData } from "#state/player.js";
 
-  const presets = [
-    "Ночной Токио",
-    "Синтвейв 80-х",
-    "Аниме OST",
-    "Лоу-фай для кода",
-    "Дарк Джаз",
-    "Киберпанк",
+  const STATIONS = [
+    { name: "Ночной Токио", color: "#d99b70", x: 64, y: 34 },
+    { name: "Синтвейв 80-х", color: "#d18cff", x: 76, y: 24 },
+    { name: "Аниме OST", color: "#f07a8f", x: 62, y: 66 },
+    { name: "Лоу-фай для кода", color: "#7cc4f6", x: 24, y: 74 },
+    { name: "Дарк Джаз", color: "#9ee0a8", x: 26, y: 32 },
+    { name: "Киберпанк", color: "#f2c166", x: 82, y: 58 },
   ];
   const vibeHints = ["Поспокойнее", "Энергичнее", "Больше электроники", "Атмосферный инди"];
 
   let mood = $state("ночной Токио синтвейв");
   let savedPresets = $state(untrack(() => S.settings?.dj_presets || []));
   let busy = $state(false);
+  let px = $state(64);
+  let py = $state(34);
+  let dragging = $state(false);
+  let padEl = $state();
 
   let dj = $derived($activity.dj || { active: false, station: "", current_title: "", mood: "", likes: [], music_sleep_s: 0 });
   let musicSleepS = $derived(Number(dj.music_sleep_s || 0));
+  let activeSleep = $derived(musicSleepS > 0 ? Math.round(musicSleepS / 60) : 0);
+
+  function moodFromXY(x, y) {
+    const energy = x < 42 ? "спокойный" : x > 62 ? "энергичный" : "ровный";
+    const tone = y < 42 ? "неоновый" : y > 62 ? "тёплый" : "атмосферный";
+    return `${energy} ${tone} микс`;
+  }
+
+  function updatePad(ev) {
+    if (!padEl) return;
+    const r = padEl.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const nx = Math.max(8, Math.min(92, ((ev.clientX - r.left) / r.width) * 100));
+    const ny = Math.max(10, Math.min(90, ((ev.clientY - r.top) / r.height) * 100));
+    px = nx;
+    py = ny;
+    mood = moodFromXY(nx, ny);
+  }
+
+  function onPadDown(ev) {
+    if (ev.target.closest(".dj-beacon") || busy) return;
+    dragging = true;
+    padEl?.setPointerCapture?.(ev.pointerId);
+    updatePad(ev);
+  }
+
+  function onPadMove(ev) {
+    if (!dragging) return;
+    updatePad(ev);
+  }
+
+  function onPadUp(ev) {
+    if (!dragging) return;
+    dragging = false;
+    padEl?.releasePointerCapture?.(ev.pointerId);
+  }
+
+  function pickStation(st) {
+    px = st.x;
+    py = st.y;
+    mood = st.name;
+    void startDj(st.name);
+  }
 
   async function saveDjPresets(nextList, msg) {
     if (busy) return;
@@ -107,95 +154,108 @@
   }
 </script>
 
-<div class="studio-grid">
-  <section class="card">
-    <h2>{@html icon("disc")} Настройка волны AI-DJ</h2>
-    <form class="studio-stack" onsubmit={(e) => { e.preventDefault(); startDj(mood); }}>
-      <div class="quick-grid">
-        {#each presets as p (p)}
-          <button type="button" class="scen-btn" disabled={busy} onclick={() => { mood = p; startDj(p); }}>
-            {@html icon("music")}
-            <span>{p}</span>
-          </button>
-        {/each}
-        {#each savedPresets as p (p)}
-          <div class="dj-saved-wrap">
-            <button type="button" class="scen-btn" disabled={busy} onclick={() => { mood = p; startDj(p); }}>
-              {@html icon("heart")}
-              <span>{p}</span>
-            </button>
-            <button type="button" class="dj-saved-del" disabled={busy} onclick={() => removePreset(p)} title="Удалить волну" aria-label={`Удалить волну ${p}`}>
-              {@html icon("x")}
-            </button>
+<div class="dj-stage">
+  {#if dj.active}
+    <div class="dj-onair">
+      <div class="dj-onair-top">
+        <div class="dj-onair-meta">
+          <span class="dj-pulse" aria-hidden="true"></span>
+          <div class="dj-onair-txt">
+            <b>{dj.station || "AI-DJ"}</b>
+            <small>{dj.current_title || dj.mood}</small>
           </div>
-        {/each}
-      </div>
-
-      <div class="f">
-        <label for="dj-mood">Свой запрос настроения</label>
-        <div class="mode-row">
-          <input id="dj-mood" type="text" maxlength="140" placeholder="Опишите вайб…" bind:value={mood} disabled={busy}>
-          <button type="button" class="btn ghost" disabled={busy || !mood.trim()} onclick={addPreset} title="Сохранить волну в избранное" aria-label="Сохранить волну">{@html icon("plus")}</button>
-          <button type="submit" class="btn primary" disabled={busy}>{@html icon("play", "solid")} Эфир</button>
         </div>
-      </div>
-
-      <div class="amb-sleep">
-        <span class="amb-sleep-lbl">{@html icon("moon")} {musicSleepS > 0 ? `Плавный сон: ${Math.ceil(musicSleepS / 60)} мин` : "Таймер сна музыки"}</span>
-        <div class="amb-sleep-btns">
-          {#each [15, 30, 60] as m (m)}
-            <button type="button" class="btn sm ghost" disabled={busy} onclick={() => setMusicSleep(m)}>{m}м</button>
-          {/each}
-          {#if musicSleepS > 0}
-            <button type="button" class="btn sm ghost danger" disabled={busy} onclick={() => setMusicSleep(0)}>{@html icon("x")}</button>
-          {/if}
-        </div>
-      </div>
-    </form>
-  </section>
-
-  <section class="card">
-    <div class="card-head">
-      <h2>{@html icon("radio")} Текущий эфир</h2>
-      {#if dj.active}
-        <span class="badge ok">В эфире</span>
-      {/if}
-    </div>
-
-    {#if dj.active}
-      <div class="dj-bar">
-        <div class="dj-info">
-          <b>{dj.station || "AI-DJ"}</b>
-          <small>{dj.current_title || dj.mood}</small>
-        </div>
-        <div class="dj-actions">
+        <div class="dj-onair-actions">
           <button type="button" class="ib" title="Лайк" aria-label="Лайк треку" disabled={busy} onclick={() => djAction("like")}>{@html icon("heart")}</button>
           <button type="button" class="ib" title="Следующий" aria-label="Следующий трек" disabled={busy} onclick={() => djAction("next")}>{@html icon("skip")}</button>
           <button type="button" class="ib danger" title="Стоп" aria-label="Остановить DJ" disabled={busy} onclick={() => djAction("stop")}>{@html icon("stop", "solid")}</button>
         </div>
       </div>
 
-      <div class="f">
-        <span class="lbl">Скорректировать волну</span>
-        <div class="chip-row">
-          {#each vibeHints as hint (hint)}
-            <button type="button" class="btn sm ghost" disabled={busy} onclick={() => tweakVibe(hint)}>{hint}</button>
-          {/each}
-        </div>
+      <div class="dj-hints">
+        {#each vibeHints as hint (hint)}
+          <button type="button" class="dj-hint" disabled={busy} onclick={() => tweakVibe(hint)}>{hint}</button>
+        {/each}
       </div>
 
       {#if dj.likes?.length}
-        <div class="f">
-          <span class="lbl">Лайки этой сессии</span>
-          <div class="chips">
-            {#each dj.likes as track (track)}
-              <span class="chip">{track}</span>
-            {/each}
-          </div>
+        <div class="chips">
+          {#each dj.likes as track (track)}
+            <span class="chip">{track}</span>
+          {/each}
         </div>
       {/if}
-    {:else}
-      <p class="empty">AI-DJ сейчас молчит — выберите пресет слева или опишите настроение.</p>
-    {/if}
-  </section>
+    </div>
+  {/if}
+
+  <form class="dj-prompt-row" onsubmit={(e) => { e.preventDefault(); startDj(mood); }}>
+    <input id="dj-mood" class="dj-input" type="text" maxlength="140" placeholder="Опишите вайб…" aria-label="Свой запрос настроения" bind:value={mood} disabled={busy}>
+    <button type="button" class="dj-btn-save" disabled={busy || !mood.trim()} onclick={addPreset} title="Сохранить волну в избранное" aria-label="Сохранить волну">{@html icon("plus")}</button>
+    <button type="submit" class="dj-btn-go" disabled={busy}>{@html icon("play", "solid")}<span>Эфир</span></button>
+  </form>
+
+  <div
+    class="dj-pad"
+    bind:this={padEl}
+    role="application"
+    aria-label="Карта настроений AI-DJ"
+    onpointerdown={onPadDown}
+    onpointermove={onPadMove}
+    onpointerup={onPadUp}
+    onpointercancel={onPadUp}
+  >
+    <div class="dj-axis-x" aria-hidden="true"></div>
+    <div class="dj-axis-y" aria-hidden="true"></div>
+    <span class="dj-pad-lbl" style="left:14px;top:50%;transform:translateY(-130%)">Спокойно</span>
+    <span class="dj-pad-lbl" style="right:14px;top:50%;transform:translateY(-130%)">Энергия</span>
+    <span class="dj-pad-lbl" style="left:50%;top:10px;transform:translateX(-50%)">Неон</span>
+    <span class="dj-pad-lbl" style="left:50%;bottom:10px;transform:translateX(-50%)">Тёплое</span>
+
+    {#each STATIONS as st (st.name)}
+      <button
+        type="button"
+        class="dj-beacon"
+        class:on={dj.active && (dj.station === st.name || dj.mood === st.name)}
+        style={`left:${st.x}%;top:${st.y}%`}
+        disabled={busy}
+        onclick={() => pickStation(st)}
+      >
+        <span class="dj-dot" style={`background:${st.color}`}></span>
+        <span>{st.name}</span>
+      </button>
+    {/each}
+
+    <div class="dj-puck" class:dragging style={`left:${px}%;top:${py}%`} aria-hidden="true"></div>
+  </div>
+
+  {#if savedPresets.length}
+    <div class="dj-saved-row" aria-label="Сохранённые волны">
+      {#each savedPresets as p (p)}
+        <div class="dj-saved-pill">
+          <button type="button" class="dj-saved-play" disabled={busy} onclick={() => { mood = p; startDj(p); }}>
+            {@html icon("heart")}
+            <span>{p}</span>
+          </button>
+          <button type="button" class="dj-saved-del" disabled={busy} onclick={() => removePreset(p)} title="Удалить волну" aria-label={`Удалить волну ${p}`}>
+            {@html icon("x")}
+          </button>
+        </div>
+      {/each}
+    </div>
+  {/if}
+
+  <div class="dj-sleep-row">
+    <span class="dj-sleep-lbl">{@html icon("moon")}<span>{musicSleepS > 0 ? `Плавный сон: ${Math.ceil(musicSleepS / 60)} мин` : "Таймер сна музыки"}</span></span>
+    <div class="dj-sleep-seg" role="group" aria-label="Таймер сна музыки">
+      {#each [0, 15, 30, 60] as m (m)}
+        <button
+          type="button"
+          class="dj-sbtn"
+          class:on={activeSleep === m && (m > 0 || musicSleepS === 0)}
+          disabled={busy}
+          onclick={() => setMusicSleep(m)}
+        >{m === 0 ? "Выкл" : `${m}м`}</button>
+      {/each}
+    </div>
+  </div>
 </div>

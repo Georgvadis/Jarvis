@@ -1,6 +1,5 @@
 <script>
   import { onMount } from "svelte";
-  import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { icon } from "#helpers/core.js";
   import { activity, refreshActivity } from "#state/activity.js";
@@ -20,24 +19,38 @@
     dj: { label: "AI-DJ", ic: "disc" },
     ambient: { label: "Камин и радио", ic: "flame" },
   };
-  let tab = $state("");
-
-  $effect(() => {
-    const q = page.url.searchParams.get("tab");
-    if (q && VALID_TABS.has(q)) tab = q;
-    else if (!q) tab = "";
+  const initialQ = page.url.searchParams.get("tab");
+  const initialTab = initialQ && VALID_TABS.has(initialQ) ? initialQ : "";
+  let tab = $state(initialTab);
+  let lastTab = $state(initialTab || "queue");
+  let visited = $state({
+    search: initialTab === "search",
+    library: initialTab === "library",
+    queue: initialTab === "queue",
+    dj: initialTab === "dj",
+    ambient: initialTab === "ambient",
   });
+
+  function syncUrl(next) {
+    if (typeof window !== "undefined") {
+      window.history.replaceState(window.history.state, "", next ? `/player?tab=${next}` : "/player");
+    }
+  }
 
   function switchTab(id) {
     const next = tab === id ? "" : id;
+    if (next) {
+      lastTab = next;
+      visited[next] = true;
+    }
     tab = next;
-    void goto(next ? `/player?tab=${next}` : "/player", { replaceState: true, keepFocus: true, noScroll: true });
+    syncUrl(next);
   }
 
   function closeWing() {
     if (!tab) return;
     tab = "";
-    void goto("/player", { replaceState: true, keepFocus: true, noScroll: true });
+    syncUrl("");
   }
 
   function onKeydown(event) {
@@ -48,7 +61,7 @@
 
   let djLive = $derived(Boolean($activity.dj?.active));
   let ambLive = $derived(Boolean($activity.ambient?.active));
-  let activeMeta = $derived(tab ? TAB_META[tab] : null);
+  let activeMeta = $derived(TAB_META[tab || lastTab]);
 
   onMount(() => {
     void musicData();
@@ -65,7 +78,7 @@
   <button type="button" class="ov-sat-btn" class:on={tab === "library"} style="left:28.2%;top:14.0%" aria-label="Медиатека" aria-pressed={tab === "library"} data-tip="Медиатека" onclick={() => switchTab("library")}>
     {@html icon("heart")}
   </button>
-  <button type="button" class="ov-sat-btn" class:on={tab === "queue"} style="left:50.0%;top:6.4%" aria-label="Очередь" aria-pressed={tab === "queue"} data-tip="Очередь" onclick={() => switchTab("queue")}>
+  <button type="button" class="ov-sat-btn tip-bottom" class:on={tab === "queue"} style="left:50.0%;top:6.4%" aria-label="Очередь" aria-pressed={tab === "queue"} data-tip="Очередь" onclick={() => switchTab("queue")}>
     {@html icon("list")}
   </button>
   <button type="button" class="ov-sat-btn" class:on={tab === "dj"} style="left:71.8%;top:14.0%" aria-label="AI-DJ" aria-pressed={tab === "dj"} data-tip="AI-DJ" onclick={() => switchTab("dj")}>
@@ -84,31 +97,43 @@
   </aside>
 
   <section class="ov-wing" class:open={Boolean(tab)} aria-hidden={!tab} aria-label={activeMeta?.label || "Раздел медиа"}>
-    {#if activeMeta}
-      <header class="ov-wing-head">
-        <div class="ov-wing-title">
-          <span class="ov-wing-ic">{@html icon(activeMeta.ic)}</span>
-          <h2>{activeMeta.label}</h2>
-        </div>
-        <button type="button" class="ov-wing-close" aria-label="Закрыть панель" data-tip="Закрыть (Esc)" onclick={closeWing}>
-          {@html icon("x")}
-        </button>
-      </header>
-      <div class="ov-wing-body thin-scroll">
-        {#if tab === "search"}
+    <header class="ov-wing-head">
+      <div class="ov-wing-title">
+        <span class="ov-wing-ic">{@html icon(activeMeta.ic)}</span>
+        <h2>{activeMeta.label}</h2>
+      </div>
+      <button type="button" class="ov-wing-close" aria-label="Закрыть панель" data-tip="Закрыть (Esc)" onclick={closeWing}>
+        {@html icon("x")}
+      </button>
+    </header>
+    <div class="ov-wing-body thin-scroll">
+      {#if visited.search}
+        <div class="ov-pane" hidden={tab !== "search"}>
           <YouTubeSearch />
-        {:else if tab === "library"}
+        </div>
+      {/if}
+      {#if visited.library}
+        <div class="ov-pane" hidden={tab !== "library"}>
           <YouTubeLibrary />
-        {:else if tab === "queue"}
+        </div>
+      {/if}
+      {#if visited.queue}
+        <div class="ov-pane" hidden={tab !== "queue"}>
           <div class="media-queue-stack" id="player-queue">
             <PlayerQueue />
           </div>
-        {:else if tab === "dj"}
+        </div>
+      {/if}
+      {#if visited.dj}
+        <div class="ov-pane" hidden={tab !== "dj"}>
           <StudioDj />
-        {:else if tab === "ambient"}
+        </div>
+      {/if}
+      {#if visited.ambient}
+        <div class="ov-pane" hidden={tab !== "ambient"}>
           <HomeAmbient />
-        {/if}
-      </div>
-    {/if}
+        </div>
+      {/if}
+    </div>
   </section>
 </div>
