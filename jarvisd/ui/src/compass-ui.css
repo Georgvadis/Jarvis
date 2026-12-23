@@ -4587,24 +4587,32 @@ body.hearth-lit {
 
   .forge-wing {
     position: fixed;
-    top: 74px;
-    right: 24px;
-    bottom: 84px;
+    top: 24px;
+    bottom: 24px;
     width: min(460px, calc(100vw - 40px));
     z-index: 42;
     border-radius: 22px;
     border: 1px solid rgba(var(--tint-rgb) / 0.24);
     background: var(--pop-bg);
-    padding: 18px 20px;
+    padding: 20px 22px;
     display: flex;
     flex-direction: column;
     overflow: hidden;
     box-shadow: 0 28px 64px -22px rgba(0, 0, 0, 0.78);
-    transform: translate3d(calc(100% + 28px), 0, 0);
     opacity: 0;
     pointer-events: none;
     animation: none;
     transition: transform 340ms var(--ease-spring), opacity 220ms ease;
+  }
+  .forge-wing.right {
+    right: 24px;
+    left: auto;
+    transform: translate3d(calc(100% + 28px), 0, 0);
+  }
+  .forge-wing.left {
+    left: 24px;
+    right: auto;
+    transform: translate3d(calc(-100% - 28px), 0, 0);
   }
   .forge-wing.open {
     transform: translate3d(0, 0, 0);
@@ -4615,7 +4623,7 @@ body.hearth-lit {
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    padding-right: 4px;
+    padding: 4px 6px 12px 2px;
   }
 }
 
@@ -4623,15 +4631,18 @@ body.hearth-lit {
   .forge-stage {
     z-index: 41;
   }
-  .forge-layout.editing .forge-stage {
+  .forge-layout.editing.side-right .forge-stage {
     transform: translate3d(-250px, 0, 0) scale(0.84);
+  }
+  .forge-layout.editing.side-left .forge-stage {
+    transform: translate3d(250px, 0, 0) scale(0.84);
   }
   .forge-backdrop.show {
     background: transparent;
   }
 }
 
-/* Strip old box-in-box admin cards inside floating drawer */
+/* Strip old box-in-box admin cards & apply modern 2026 spatial glass inputs */
 .forge-wing .card,
 .forge-wing .bento-card,
 .forge-wing .sec {
@@ -4643,6 +4654,13 @@ body.hearth-lit {
 }
 .forge-wing .card > h2 {
   display: none;
+}
+.forge-wing .f > label {
+  font-size: 11px;
+  font-weight: 620;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--fg-muted);
 }
 .forge-wing .choice {
   display: grid;
@@ -4681,15 +4699,306 @@ body.hearth-lit {
 .forge-wing select,
 .forge-wing textarea {
   border-radius: 12px;
+  background: rgba(255, 248, 240, 0.045);
+  border: 1px solid rgba(255, 248, 240, 0.09);
+  padding: 9px 12px;
+  font-size: 13px;
+  transition: border-color 180ms ease, background 180ms ease;
+}
+[data-theme="light"] .forge-wing input[type="text"],
+[data-theme="light"] .forge-wing select,
+[data-theme="light"] .forge-wing textarea {
+  background: rgba(28, 24, 20, 0.04);
+  border-color: rgba(28, 24, 20, 0.11);
+}
+.forge-wing input[type="text"]:focus,
+.forge-wing select:focus,
+.forge-wing textarea:focus {
+  border-color: rgba(var(--tint-rgb) / 0.52);
+  background: rgba(var(--tint-rgb) / 0.06);
+}
+.forge-wing textarea {
+  min-height: 150px;
+  line-height: 1.55;
 }
 .forge-wing .persona-avatar-picker {
-  padding: 10px 12px;
-  border-radius: 14px;
-  background: rgba(255, 248, 240, 0.03);
+  padding: 12px;
+  border-radius: 16px;
+  background: rgba(255, 248, 240, 0.035);
   border: 1px solid var(--glass-border);
 }
 [data-theme="light"] .forge-wing .persona-avatar-picker {
   background: rgba(28, 24, 20, 0.03);
+}
+.forge-wing .persona-avatar-preview.lg {
+  border-radius: 9999px;
+}
+
+/* Global Desktop Auto-Hide Chrome */
+@media (min-width: 861px) {
+  .app.orbital-shell.zen-chrome .stage-column {
+    min-height: calc(100dvh - 24px);
+  }
+  .app.orbital-shell.zen-chrome .stage-surface.view {
+    padding: 18px 16px 28px;
+  }
+  .app.orbital-shell.home-zen .stage-surface.view {
+    padding: 4px 6px 6px;
+  }
+}
+
+/* ==========================================================================
+   Fighting-Game Character Select Roster (/assistants)
+   ========================================================================== */
+.roster-arena {
+  flex: 1;
+  min-height: calc(100dvh - 96px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 34px;
+  padding: 16px 0;
+}
+.roster-spotlight {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 16px;
+  max-width: 560px;
+}
+.roster-hero-stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+.roster-arc-svg {
+  position: absolute;
+  inset: -32px;
+  width: calc(100% + 64px);
+  height: calc(100% + 64px);
+  pointer-events: none;
+  overflow: visible;
+  z-index: 3;
+}
+.roster-arc-text {
+  font-size: 11px;
+  font-weight: 620;
+  letter-spacing: 0.22em;
+  fill: rgba(var(--tint-rgb) / 0.86);
+}
+[data-theme="light"] .roster-arc-text {
+  fill: rgba(122, 74, 42, 0.84);
+}
+.roster-hero-link {
+  display: grid;
+  place-items: center;
+  text-decoration: none;
+}
+.roster-hero-orb {
+  width: 196px;
+  height: 196px;
+}
+.roster-hero-orb .persona-orb-sphere {
+  width: 180px;
+  height: 180px;
+}
+.roster-hero-orb .persona-monogram {
+  font-size: 62px;
+}
+.roster-cam-btn {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 5;
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+  display: grid;
+  place-items: center;
+  background: var(--pop-bg);
+  border: 1px solid var(--glass-border);
+  color: var(--fg-primary);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 180ms ease, transform 180ms var(--ease-spring);
+}
+.roster-hero-stage:hover .roster-cam-btn,
+.roster-cam-btn:focus-within {
+  opacity: 1;
+}
+.roster-cam-btn:hover {
+  transform: scale(1.08);
+  border-color: rgba(var(--tint-rgb) / 0.45);
+}
+.roster-cam-btn .ic {
+  width: 15px;
+  height: 15px;
+}
+
+.roster-identity h1 {
+  margin: 0;
+  font-size: clamp(30px, 3.6vw, 40px);
+  line-height: 1.08;
+  letter-spacing: -0.03em;
+}
+.roster-meta {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.roster-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg-primary);
+}
+.roster-quote {
+  margin: 10px 0 0;
+  font-size: 13.5px;
+  line-height: 1.48;
+  color: var(--fg-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  max-width: 480px;
+}
+.roster-acts {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.roster-strip {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  max-width: min(860px, 100%);
+  padding: 12px 18px;
+  border-radius: 9999px;
+  background: rgba(255, 248, 240, 0.03);
+  border: 1px solid var(--glass-border);
+}
+[data-theme="light"] .roster-strip {
+  background: rgba(28, 24, 20, 0.03);
+}
+.roster-medallion {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg-secondary);
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform 200ms var(--ease-spring), color 180ms ease;
+}
+.roster-medallion:hover,
+.roster-medallion.selected {
+  transform: translateY(-4px);
+  color: var(--fg-primary);
+}
+.roster-med-ring {
+  position: relative;
+  width: 74px;
+  height: 74px;
+  border-radius: 9999px;
+  display: grid;
+  place-items: center;
+  border: 2px solid transparent;
+  transition: border-color 180ms ease, box-shadow 220ms ease;
+}
+.roster-medallion.selected .roster-med-ring {
+  border-color: rgba(var(--tint-rgb) / 0.78);
+  box-shadow: 0 0 22px -2px rgba(var(--tint-rgb) / 0.55);
+}
+.roster-med-sphere {
+  width: 64px;
+  height: 64px;
+}
+.roster-med-mono {
+  font-size: 24px;
+  font-weight: 760;
+  color: rgba(255, 252, 248, 0.94);
+  line-height: 1;
+}
+.roster-med-dot {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 11px;
+  height: 11px;
+  border-radius: 9999px;
+  background: #52d193;
+  border: 2px solid var(--bg-stage);
+  box-shadow: 0 0 10px rgba(82, 209, 147, 0.7);
+}
+.roster-med-name {
+  font-size: 12px;
+  font-weight: 560;
+  max-width: 78px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.roster-add-circle {
+  width: 64px;
+  height: 64px;
+  margin: 5px;
+  border-radius: 9999px;
+  display: grid;
+  place-items: center;
+  border: 1.5px dashed var(--glass-border);
+  background: transparent;
+  color: var(--fg-muted);
+  transition: border-color 180ms ease, color 180ms ease, background 180ms ease;
+}
+.roster-add:hover .roster-add-circle {
+  border-color: rgba(var(--tint-rgb) / 0.52);
+  color: var(--fg-primary);
+  background: rgba(var(--tint-rgb) / 0.08);
+}
+
+@media (max-width: 860px) {
+  .roster-arena {
+    min-height: 0;
+    gap: 24px;
+    padding: 20px 0 12px;
+  }
+  .roster-hero-orb {
+    width: 152px;
+    height: 152px;
+  }
+  .roster-hero-orb .persona-orb-sphere {
+    width: 138px;
+    height: 138px;
+  }
+  .roster-strip {
+    border-radius: 24px;
+    padding: 12px;
+    gap: 12px;
+  }
+  .roster-med-ring {
+    width: 62px;
+    height: 62px;
+  }
+  .roster-med-sphere,
+  .roster-add-circle {
+    width: 54px;
+    height: 54px;
+  }
 }
 
 /* Mobile / Tablet <= 960px */

@@ -48,6 +48,7 @@
   });
   let voiceSummary = $derived(`${profile.volume ?? 85}% · ${Number(profile.tts_speed || 1).toFixed(1)}x`);
   let ledEnabled = $derived(S.settings.led?.enabled !== false);
+  let wingSide = $derived(openNode === "persona" || openNode === "voice" ? "left" : openNode ? "right" : "");
   const NODE_TITLES = {
     persona: "Образ и характер",
     brain: "Интеллект",
@@ -188,7 +189,7 @@
 
 <AssistantsNav current={isNew ? "p:new" : "p:" + initial.id} />
 
-<div class="forge-layout" class:editing={Boolean(openNode)}>
+<div class="forge-layout" class:editing={Boolean(openNode)} class:side-left={wingSide === "left"} class:side-right={wingSide === "right"}>
   <section class="forge-stage" aria-label="Сборка ассистента">
     <svg class="forge-rays" viewBox="0 0 760 520" preserveAspectRatio="none" aria-hidden="true">
       <line x1="380" y1="260" x2="128" y2="108" stroke="rgba(217,155,112,0.28)" stroke-dasharray="4 6" />
@@ -287,7 +288,7 @@
     onclick={() => { openNode = ""; }}
   ></button>
 
-  <aside class="forge-wing glass-over-media" class:open={Boolean(openNode)} aria-hidden={!openNode} aria-label={NODE_TITLES[openNode] || "Редактор"}>
+  <aside class="forge-wing glass-over-media" class:open={Boolean(openNode)} class:left={wingSide === "left"} class:right={wingSide === "right"} aria-hidden={!openNode} aria-label={NODE_TITLES[openNode] || "Редактор"}>
     <header class="forge-wing-head">
       <h2>{NODE_TITLES[openNode] || "Настройка"}</h2>
       {#if !isNew}

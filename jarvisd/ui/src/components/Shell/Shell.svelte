@@ -25,7 +25,7 @@
   let topHovered = $state(false);
   let topFocused = $state(false);
   let topLeaveTimer = null;
-  let topAutoHide = $derived(page === "home");
+  let topAutoHide = true;
   let topRevealed = $derived(!topAutoHide || topHovered || topFocused || asstOpen || themeOpen || cmdOpen);
   let navEl = $state();
   let lens = $state({ x: 0, w: 0, show: false });
@@ -186,7 +186,7 @@
 
 <Gate {access} {login} {retry} />
 
-<div id="app" class="app orbital-shell" class:hidden={!active} class:has-live={liveItems.length > 0} class:home-zen={topAutoHide} class:top-revealed={topRevealed}>
+<div id="app" class="app orbital-shell zen-chrome" class:hidden={!active} class:has-live={liveItems.length > 0} class:home-zen={page === "home"} class:top-revealed={topRevealed}>
   <!-- Плавающая верхняя орбитальная панель навигации (L0 frosted glass, без левого сайдбара) -->
   <div
     class="orbital-bar-wrap"
@@ -413,7 +413,7 @@
     <main id="view" class="view stage-surface thin-scroll" use:observePills bind:this={view}>{@render children?.()}</main>
 
     {#if active && page !== "player"}
-      <SpeakerDock {orb} {liveItems} autoHide={page === "home"} />
+      <SpeakerDock {orb} {liveItems} autoHide={true} />
     {/if}
   </div>
 
