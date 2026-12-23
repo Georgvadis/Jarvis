@@ -436,11 +436,11 @@
 </script>
 
 {#snippet options(items)}
-  <div class="vs-list">
+  <div class="ot-voice-list-inner">
     {#each items as item (item.id)}
-      <div class="vs-row" class:on={selected === item.id} data-v={item.id}>
-        <button class="vs-play" type="button" data-play={item.id}
-          title={previewVoice === item.id ? (previewPhase === "playing" ? "Говорит на колонке" : "Готовлю образец на колонке…") : "Послушать на колонке"}
+      <div class="ot-voice-opt" class:on={selected === item.id} data-v={item.id}>
+        <button class="ot-voice-mini-play" type="button" data-play={item.id}
+          title={previewVoice === item.id ? (previewPhase === "playing" ? "Говорит на колонке" : "Готовлю образец…") : "Послушать на колонке"}
           aria-label={previewVoice === item.id ? (previewPhase === "playing" ? "Воспроизводится голос " : "Готовится голос ") + item.name : "Послушать голос " + item.name} aria-busy={previewVoice === item.id}
           disabled={previewVoice === item.id} onclick={() => preview(item.id, item.id, item.name)}>
           {#if previewVoice === item.id && previewPhase === "playing"}
@@ -451,14 +451,14 @@
             {@html icon("play", "solid")}
           {/if}
         </button>
-        <button class="vs-choice" type="button" aria-label={"Выбрать голос " + item.name}
+        <button class="ot-voice-pick" type="button" aria-label={"Выбрать голос " + item.name}
           aria-pressed={selected === item.id} onclick={() => { choose(item.id); pickerOpen = false; }}>
           <b>{item.name}</b>
           {#if item.note}<small>{item.note}</small>{/if}
         </button>
         <div class="vs-end">
           {#if selected === item.id}
-            <span class="sdot ok" aria-hidden="true"></span>
+            <span class="ot-ok-dot" aria-hidden="true"></span>
           {/if}
           {#if item.custom}
             {#if confirmDeleteId === "c:" + item.id}
@@ -499,167 +499,173 @@
   </div>
 {/snippet}
 
-<section class="card bento-card" id="profile-voice">
-  <h2>{@html icon("voice")} Голос и эмоции</h2>
-  <div class="studio-stack">
-    <div id="voices" class="vgroups">
-      {#if !ready}
-        <p class="note">{hasOptions ? "Выберите движок в разделе «Мозг»." : "Голос появится после настройки плагина."}</p>
-      {:else if eleven && elevenLoading}
-        <p class="note" role="status">Загружаю голоса вашего аккаунта ElevenLabs…</p>
-      {:else if eleven && elevenError}
-        <p class="err" role="status">{elevenError}</p>
-      {:else if pluginTts && (!pluginVoicesState || pluginVoicesState.loading)}
-        <p class="note" role="status">Загружаю голоса плагина…</p>
-      {:else if pluginTts && pluginVoicesState.error}
-        <p class="err" role="status">{pluginVoicesState.error}</p>
-      {:else if allVoices.length}
-        <div class="vs-spotlight">
-          <button class="vs-play lg" type="button" data-play={activeVoice.id}
-            title={previewVoice === activeVoice.id ? (previewPhase === "playing" ? "Говорит на колонке" : "Готовлю образец…") : "Послушать на колонке"}
-            aria-label={"Послушать голос " + activeVoice.name} aria-busy={previewVoice === activeVoice.id}
-            disabled={previewVoice === activeVoice.id}
-            onclick={() => preview(activeVoice.id, activeVoice.id, activeVoice.name)}>
-            {#if previewVoice === activeVoice.id && previewPhase === "playing"}
-              <span class={styles.equalizer} aria-hidden="true"><i></i><i></i><i></i></span>
-            {:else if previewVoice === activeVoice.id}
-              <span class={styles.spinner} aria-hidden="true"></span>
-            {:else}
-              {@html icon("play", "solid")}
-            {/if}
-          </button>
-          <div class="vs-spot-meta">
-            <b>{activeVoice.name}</b>
-            {#if activeVoice.note}<small>{activeVoice.note}</small>{/if}
-          </div>
-          {#if allVoices.length > 1}
-            <button type="button" class="vs-swap-btn" class:on={pickerOpen} aria-expanded={pickerOpen}
-              onclick={() => { pickerOpen = !pickerOpen; }}>
-              <span>{pickerOpen ? "Свернуть" : `Сменить · ${allVoices.length}`}</span>
-              {@html icon(pickerOpen ? "chevronUp" : "chevronDown")}
-            </button>
-          {/if}
-        </div>
-
-        {#if pickerOpen}
-          <div class="vs-picker">
-            {#if allVoices.length > 5}
-              <label class="vs-search">
-                {@html icon("search")}
-                <input type="search" bind:value={voiceQuery} placeholder="Поиск голоса…" autocomplete="off">
-              </label>
-            {/if}
-            <div class="vs-picker-list thin-scroll">
-              {#if filteredVoices.length}
-                {@render options(filteredVoices)}
-              {:else}
-                <p class="note">Ничего не найдено</p>
-              {/if}
-            </div>
-          </div>
-        {/if}
-      {:else if eleven}
-        <p class="note">В аккаунте нет доступных голосов.</p>
-      {:else if pluginTts}
-        <p class="note">Плагин не передал список голосов. Введите ID голоса ниже или оставьте пустым.</p>
-      {/if}
-    </div>
-    {#if ready && pluginTts}
-      <div id="p-tts-voice-box" class="vs-custom-id">
-        <label for="p-tts-voice-custom">ID голоса</label>
-        <input id="p-tts-voice-custom" type="text" maxlength="128" value={draft.ttsVoice}
-          placeholder="По умолчанию плагина" autocomplete="off"
-          oninput={(event) => choose(event.currentTarget.value.trim())}>
-        <button class="btn sm vs-test-btn" id="p-tts-voice-test" type="button" aria-busy={previewVoice === manualPreview}
-          disabled={previewVoice === manualPreview}
-          onclick={() => preview(draft.ttsVoice, manualPreview, draft.ttsVoice)}>
-          {#if previewVoice === manualPreview && previewPhase === "playing"}
+<section class="ot-voice-root" id="profile-voice" aria-label="Голос ассистента">
+  <div id="voices">
+    {#if !ready}
+      <p class="note">{hasOptions ? "Выберите движок в разделе «Интеллект»." : "Голос появится после настройки плагина."}</p>
+    {:else if eleven && elevenLoading}
+      <p class="note" role="status">Загружаю голоса ElevenLabs…</p>
+    {:else if eleven && elevenError}
+      <p class="err" role="status">{elevenError}</p>
+    {:else if pluginTts && (!pluginVoicesState || pluginVoicesState.loading)}
+      <p class="note" role="status">Загружаю голоса плагина…</p>
+    {:else if pluginTts && pluginVoicesState.error}
+      <p class="err" role="status">{pluginVoicesState.error}</p>
+    {:else if allVoices.length}
+      <div class="ot-voice-hero">
+        <button class="ot-voice-play" type="button" data-play={activeVoice.id}
+          title={previewVoice === activeVoice.id ? (previewPhase === "playing" ? "Говорит на колонке" : "Готовлю образец…") : "Послушать на колонке"}
+          aria-label={"Послушать голос " + activeVoice.name} aria-busy={previewVoice === activeVoice.id}
+          disabled={previewVoice === activeVoice.id}
+          onclick={() => preview(activeVoice.id, activeVoice.id, activeVoice.name)}>
+          {#if previewVoice === activeVoice.id && previewPhase === "playing"}
             <span class={styles.equalizer} aria-hidden="true"><i></i><i></i><i></i></span>
-          {:else if previewVoice === manualPreview}
+          {:else if previewVoice === activeVoice.id}
             <span class={styles.spinner} aria-hidden="true"></span>
+          {:else}
+            {@html icon("play", "solid")}
           {/if}
-          Проба
         </button>
+        <div class="ot-voice-meta">
+          <span class="ot-sat-kicker">Тембр</span>
+          <b>{activeVoice.name}</b>
+          {#if activeVoice.note}<small>{activeVoice.note}</small>{/if}
+        </div>
+        {#if allVoices.length > 1}
+          <button type="button" class="ot-pill" class:on={pickerOpen} aria-expanded={pickerOpen}
+            onclick={() => { pickerOpen = !pickerOpen; }}>
+            <span>{pickerOpen ? "Свернуть" : `Сменить · ${allVoices.length}`}</span>
+            {@html icon(pickerOpen ? "chevronUp" : "chevronDown")}
+          </button>
+        {/if}
       </div>
-    {/if}
-    {#if isLocalQwen}
-      {#if selected && selectedVoiceItem}
-        <details class="qwen-upload">
-          <summary>{@html icon("smile")} Эмоции голоса «{selectedVoiceItem.name}»</summary>
-          <div class="inner emo-grid">
-            {#each emotionDefs as [emoId, emoLabel] (emoId)}
-              {@const active = (selectedVoiceItem.emotions || []).includes(emoId)}
-              <div class="emo-row" class:on={active}>
-                <span>{emoLabel}</span>
-                <div class="dj-actions">
-                  <label class="ib" title="Загрузить сэмпл">
-                    {@html icon("upload")}
-                    <input type="file" accept="audio/*,.wav,.mp3,.ogg,.m4a" hidden disabled={!!emoBusy} onchange={(e) => uploadEmotion(emoId, e)}>
-                  </label>
-                  {#if active}
-                    <button type="button" class="ib danger" title="Удалить эмоцию" aria-label={"Удалить эмоцию " + emoLabel}
-                      disabled={!!emoBusy} onclick={() => deleteEmotion(emoId)}>
-                      {@html icon("trash")}
-                    </button>
-                  {/if}
-                </div>
-              </div>
-            {/each}
+
+      {#if pickerOpen}
+        <div class="ot-ribbon ot-voice-ribbon">
+          {#if allVoices.length > 5}
+            <label class="ot-voice-search">
+              {@html icon("search")}
+              <input type="search" bind:value={voiceQuery} placeholder="Поиск голоса…" autocomplete="off">
+            </label>
+          {/if}
+          <div class="ot-voice-list thin-scroll">
+            {#if filteredVoices.length}
+              {@render options(filteredVoices)}
+            {:else}
+              <p class="note">Ничего не найдено</p>
+            {/if}
           </div>
-        </details>
+        </div>
       {/if}
+    {:else if eleven}
+      <p class="note">В аккаунте нет доступных голосов.</p>
+    {:else if pluginTts}
+      <p class="note">Плагин не передал список голосов. Укажите ID ниже.</p>
+    {/if}
+  </div>
+
+  {#if ready && pluginTts}
+    <div id="p-tts-voice-box" class="ot-voice-id">
+      <span class="ot-sat-kicker">ID</span>
+      <input id="p-tts-voice-custom" type="text" maxlength="128" value={draft.ttsVoice}
+        placeholder="По умолчанию плагина" autocomplete="off" aria-label="ID голоса"
+        oninput={(event) => choose(event.currentTarget.value.trim())}>
+      <button class="ot-voice-mini-play" id="p-tts-voice-test" type="button" title="Послушать"
+        aria-label="Послушать голос по ID" aria-busy={previewVoice === manualPreview}
+        disabled={previewVoice === manualPreview}
+        onclick={() => preview(draft.ttsVoice, manualPreview, draft.ttsVoice)}>
+        {#if previewVoice === manualPreview && previewPhase === "playing"}
+          <span class={styles.equalizer} aria-hidden="true"><i></i><i></i><i></i></span>
+        {:else if previewVoice === manualPreview}
+          <span class={styles.spinner} aria-hidden="true"></span>
+        {:else}
+          {@html icon("play", "solid")}
+        {/if}
+      </button>
+    </div>
+  {/if}
+
+  {#if isLocalQwen}
+    {#if selected && selectedVoiceItem}
       <details class="qwen-upload">
-        <summary>{@html icon("upload")} Клонировать свой голос (Qwen3-TTS)</summary>
-        <form class="inner" onsubmit={uploadQwenVoice}>
-          <div class="grid g2">
-            <div class="f">
-              <label for="qv-name">Название голоса</label>
-              <input id="qv-name" type="text" maxlength="60" placeholder="Например, Тони" bind:value={qwenName} disabled={qwenUploading}>
+        <summary>{@html icon("smile")} Эмоции голоса «{selectedVoiceItem.name}»</summary>
+        <div class="inner emo-grid">
+          {#each emotionDefs as [emoId, emoLabel] (emoId)}
+            {@const active = (selectedVoiceItem.emotions || []).includes(emoId)}
+            <div class="emo-row" class:on={active}>
+              <span>{emoLabel}</span>
+              <div class="dj-actions">
+                <label class="ib" title="Загрузить сэмпл">
+                  {@html icon("upload")}
+                  <input type="file" accept="audio/*,.wav,.mp3,.ogg,.m4a" hidden disabled={!!emoBusy} onchange={(e) => uploadEmotion(emoId, e)}>
+                </label>
+                {#if active}
+                  <button type="button" class="ib danger" title="Удалить эмоцию" aria-label={"Удалить эмоцию " + emoLabel}
+                    disabled={!!emoBusy} onclick={() => deleteEmotion(emoId)}>
+                    {@html icon("trash")}
+                  </button>
+                {/if}
+              </div>
             </div>
-            <div class="f">
-              <label for="qv-file">Аудио-образец (5–15 с)</label>
-              <input id="qv-file" type="file" accept="audio/*,.wav,.mp3,.ogg,.m4a" disabled={qwenUploading}
-                onchange={(e) => { qwenFile = e.currentTarget.files?.[0] || null; }}>
-            </div>
-          </div>
-          <div class="f">
-            <label for="qv-text">Текст образца {@html tip("Оставьте пустым — сервер автоматически распознает фразу через Whisper.")}</label>
-            <input id="qv-text" type="text" maxlength="400" placeholder="Необязательно — распознается автоматически" bind:value={qwenRefText} disabled={qwenUploading}>
-          </div>
-          <div>
-            <button class="btn primary" type="submit" disabled={qwenUploading}>
-              {@html icon("upload")}{qwenUploading ? "Загружаю и обрабатываю…" : "Загрузить голос"}
-            </button>
-          </div>
-        </form>
+          {/each}
+        </div>
       </details>
     {/if}
-    <details id="v-custom" class:hidden={!ready || engine !== "openai"}>
-      <summary>Создать свой голос по описанию</summary>
-      <form class="inner" onsubmit={createVoice}>
-        <div class="f">
-          <label for="v-name">Название</label>
-          <input type="text" id="v-name" placeholder="Например, Бархатный" bind:value={name}>
+    <details class="qwen-upload">
+      <summary>{@html icon("upload")} Клонировать свой голос (Qwen3-TTS)</summary>
+      <form class="inner" onsubmit={uploadQwenVoice}>
+        <div class="grid g2">
+          <div class="f">
+            <label for="qv-name">Название голоса</label>
+            <input id="qv-name" type="text" maxlength="60" placeholder="Например, Тони" bind:value={qwenName} disabled={qwenUploading}>
+          </div>
+          <div class="f">
+            <label for="qv-file">Аудио-образец (5–15 с)</label>
+            <input id="qv-file" type="file" accept="audio/*,.wav,.mp3,.ogg,.m4a" disabled={qwenUploading}
+              onchange={(e) => { qwenFile = e.currentTarget.files?.[0] || null; }}>
+          </div>
         </div>
         <div class="f">
-          <label for="v-prompt">Описание {@html tip("Тембр, возраст, манера, темп, эмоции. Подражать конкретным людям и персонажам OpenAI не даёт, но описать манеру можно. Создание бесплатное.")}</label>
-          <textarea id="v-prompt" placeholder="Низкий спокойный мужской голос, лет сорока, говорит неторопливо, с лёгкой иронией…" bind:value={prompt}></textarea>
+          <label for="qv-text">Текст образца {@html tip("Оставьте пустым — сервер автоматически распознает фразу через Whisper.")}</label>
+          <input id="qv-text" type="text" maxlength="400" placeholder="Необязательно — распознается автоматически" bind:value={qwenRefText} disabled={qwenUploading}>
         </div>
-        <div><button class="btn" id="v-create" type="submit" disabled={savingVoice}>Создать голос</button></div>
+        <div>
+          <button class="btn primary" type="submit" disabled={qwenUploading}>
+            {@html icon("upload")}{qwenUploading ? "Загружаю и обрабатываю…" : "Загрузить голос"}
+          </button>
+        </div>
       </form>
     </details>
-    <div class="vs-mix">
-      <div class="vs-mix-item">
+  {/if}
+
+  <details id="v-custom" class:hidden={!ready || engine !== "openai"}>
+    <summary>Создать свой голос по описанию</summary>
+    <form class="inner" onsubmit={createVoice}>
+      <div class="f">
+        <label for="v-name">Название</label>
+        <input type="text" id="v-name" placeholder="Например, Бархатный" bind:value={name}>
+      </div>
+      <div class="f">
+        <label for="v-prompt">Описание {@html tip("Тембр, возраст, манера, темп, эмоции. Подражать конкретным людям и персонажам OpenAI не даёт, но описать манеру можно. Создание бесплатное.")}</label>
+        <textarea id="v-prompt" placeholder="Низкий спокойный мужской голос, лет сорока, говорит неторопливо, с лёгкой иронией…" bind:value={prompt}></textarea>
+      </div>
+      <div><button class="btn" id="v-create" type="submit" disabled={savingVoice}>Создать голос</button></div>
+    </form>
+  </details>
+
+  <div class="ot-mix">
+    <div class="ot-mix-grid" class:single={!classic}>
+      <div class="ot-mix-item">
         <div class="vs-mix-row">
-          <span class="lbl">Громкость голоса {@html tip("Насколько голос Джарвиса громче или тише остального звука колонки. Голосом: «Джарвис, громче/тише».")}</span>
+          <span class="ot-mix-lbl">{@html icon("speaker")} Громкость</span>
           <b id="p-vol-v" class="vs-val">{draft.volume}%</b>
         </div>
         <div id="p-vol" use:mountVolume role="slider" aria-label="Громкость голоса" aria-valuemin="10" aria-valuemax="100" aria-valuenow={draft.volume}></div>
       </div>
       {#if classic}
-        <div class="vs-mix-item">
+        <div class="ot-mix-item">
           <div class="vs-mix-row">
-            <span class="lbl">Скорость речи {@html tip("Темп озвучки в классическом пайплайне (работает с любым TTS без искажения тона голоса).")}</span>
+            <span class="ot-mix-lbl">{@html icon("activity")} Скорость</span>
             <b class="vs-val">{(draft.ttsSpeed || 1.0).toFixed(2)}×</b>
           </div>
           <div id="p-speed" use:mountSpeed role="slider" aria-label="Скорость речи" aria-valuemin="80" aria-valuemax="130" aria-valuenow={Math.round((draft.ttsSpeed || 1.0) * 100)}></div>

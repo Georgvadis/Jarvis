@@ -197,14 +197,17 @@
 <AssistantsNav current={isNew ? "p:new" : "p:" + initial.id} />
 
 <div class="forge-layout" class:editing={Boolean(openNode)} class:side-left={wingSide === "left"} class:side-right={wingSide === "right"}>
-  <svg class="ot-fan-rays" class:show={Boolean(openNode)} class:flip={wingSide === "left"} viewBox="0 0 1120 620" preserveAspectRatio="none" aria-hidden="true">
+  <svg class="ot-fan-rays right" class:show={wingSide === "right"} viewBox="0 0 1120 620" preserveAspectRatio="none" aria-hidden="true">
     {#if openNode === "brain"}
-      <path d="M 330 280 C 390 280, 392 175, 446 175" class="ot-ray-live" />
-      <path d="M 330 280 C 385 280, 398 280, 446 280" class="ot-ray-live ot-ray-strong" />
-      <path d="M 330 280 C 390 280, 392 395, 446 395" class="ot-ray-live" />
+      <path d="M 330 250 C 390 250, 392 150, 446 150" class="ot-ray-live" />
+      <path d="M 330 250 C 385 250, 398 250, 446 250" class="ot-ray-live ot-ray-strong" />
+      <path d="M 330 250 C 390 250, 392 365, 446 365" class="ot-ray-live" />
     {:else}
-      <path d="M 330 280 C 385 280, 405 280, 456 280" class="ot-ray-live ot-ray-strong" />
+      <path d="M 330 250 C 385 250, 405 250, 456 250" class="ot-ray-live ot-ray-strong" />
     {/if}
+  </svg>
+  <svg class="ot-fan-rays left" class:show={wingSide === "left"} viewBox="0 0 1120 620" preserveAspectRatio="none" aria-hidden="true">
+    <path d="M 790 250 C 735 250, 715 250, 664 250" class="ot-ray-live ot-ray-strong" />
   </svg>
   <section class="forge-stage" aria-label="Сборка ассистента">
     <svg class="forge-rays" viewBox="0 0 760 520" preserveAspectRatio="none" aria-hidden="true">
@@ -346,11 +349,11 @@
     onclick={() => { openNode = ""; }}
   ></button>
 
-  <aside class="forge-wing glass-over-media" class:open={Boolean(openNode)} class:left={wingSide === "left"} class:right={wingSide === "right"} aria-hidden={!openNode} aria-label={NODE_TITLES[openNode] || "Редактор"}>
+  <aside class="forge-wing left" class:open={wingSide === "left"} aria-hidden={wingSide !== "left"} aria-label={wingSide === "left" ? NODE_TITLES[openNode] : "Редактор"}>
     <header class="forge-wing-head">
       <div class="forge-wing-title">
-        <span class="forge-wing-ic">{@html icon(NODE_ICONS[openNode] || "cpu")}</span>
-        <h2>{NODE_TITLES[openNode] || "Настройка"}</h2>
+        <span class="forge-wing-ic">{@html icon(openNode === "voice" ? "voice" : "sparkles")}</span>
+        <h2>{openNode === "voice" ? NODE_TITLES.voice : NODE_TITLES.persona}</h2>
       </div>
       {#if !isNew}
         <button type="button" class="ib" aria-label="Свернуть панель" title="Ко всем аспектам" onclick={() => { openNode = ""; }}>
@@ -370,10 +373,6 @@
           reply_style: initial.reply_style || "",
         }} {promptText} onedit={edit} onprompt={editPromptText} />
       </div>
-      <div class:hidden={openNode !== "brain"}>
-        <ProfileBrain bind:this={brain} {initial} {profile} {engines} {ttsProvider} {engineReady}
-          onedit={edit} onchange={mark} onrefreshvoices={() => voice?.refreshEleven()} />
-      </div>
       <div class:hidden={openNode !== "voice"}>
         <ProfileVoice bind:this={voice} initial={{
           voice: initial.voice, ttsVoice: initial.tts_voice,
@@ -381,6 +380,26 @@
           volume: initial.volume,
           ttsSpeed: initial.tts_speed || 1.0,
         }} onedit={edit} {previewModels} />
+      </div>
+    </div>
+  </aside>
+
+  <aside class="forge-wing right" class:open={wingSide === "right"} aria-hidden={wingSide !== "right"} aria-label={wingSide === "right" ? NODE_TITLES[openNode] : "Редактор"}>
+    <header class="forge-wing-head">
+      <div class="forge-wing-title">
+        <span class="forge-wing-ic">{@html icon(openNode === "lighting" ? "sun" : "cpu")}</span>
+        <h2>{openNode === "lighting" ? NODE_TITLES.lighting : NODE_TITLES.brain}</h2>
+      </div>
+      {#if !isNew}
+        <button type="button" class="ib" aria-label="Свернуть панель" title="Ко всем аспектам" onclick={() => { openNode = ""; }}>
+          {@html icon("x")}
+        </button>
+      {/if}
+    </header>
+    <div class="forge-wing-body">
+      <div class:hidden={openNode !== "brain"}>
+        <ProfileBrain bind:this={brain} {initial} {profile} {engines} {ttsProvider} {engineReady}
+          onedit={edit} onchange={mark} onrefreshvoices={() => voice?.refreshEleven()} />
       </div>
       <div class:hidden={openNode !== "lighting"}>
         <ProfileLighting initial={initial.led} previewAvailable={Boolean(S.speaker.leds)}

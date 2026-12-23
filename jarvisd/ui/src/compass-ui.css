@@ -6156,7 +6156,7 @@ body.hearth-lit {
     display: grid;
     place-items: center;
     will-change: transform;
-    transition: transform 420ms var(--ease-spring) !important;
+    transition: transform 280ms var(--ease-spring) !important;
     z-index: 3;
   }
   .forge-layout.editing.side-right .forge-stage {
@@ -6167,12 +6167,12 @@ body.hearth-lit {
   }
   .forge-rays,
   .forge-nodes-list {
-    transition: opacity 220ms ease, transform 320ms var(--ease-spring);
+    transition: opacity 160ms ease, transform 240ms var(--ease-spring);
   }
   .forge-layout.editing .forge-rays,
   .forge-layout.editing .forge-nodes-list {
     opacity: 0;
-    transform: scale(0.94);
+    transform: scale(0.95);
     pointer-events: none;
   }
   .forge-backdrop {
@@ -6187,26 +6187,19 @@ body.hearth-lit {
     pointer-events: none;
     z-index: 1;
     opacity: 0;
-    transition: opacity 260ms ease 140ms;
+    transition: opacity 180ms ease;
   }
   .ot-fan-rays.show {
     opacity: 1;
-  }
-  .ot-fan-rays.flip {
-    transform: scaleX(-1);
   }
   .ot-ray-live {
     fill: none;
     stroke: rgba(var(--tint-rgb) / 0.30);
     stroke-width: 1.5;
     stroke-dasharray: 6 8;
-    animation: otRayFlow 2.2s linear infinite;
   }
   .ot-ray-strong {
-    stroke: rgba(var(--tint-rgb) / 0.52);
-  }
-  @keyframes otRayFlow {
-    to { stroke-dashoffset: -42; }
+    stroke: rgba(var(--tint-rgb) / 0.50);
   }
   .forge-wing {
     position: absolute !important;
@@ -6218,17 +6211,18 @@ body.hearth-lit {
     border: 0 !important;
     border-radius: 0 !important;
     box-shadow: none !important;
-    padding: 8px 0 !important;
+    padding: 56px 0 8px !important;
     display: flex;
     flex-direction: column;
-    justify-content: center;
+    justify-content: flex-start;
     overflow: visible !important;
+    contain: layout style;
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
     opacity: 0;
     pointer-events: none;
     will-change: transform, opacity;
-    transition: transform 380ms var(--ease-spring), opacity 220ms ease !important;
+    transition: transform 240ms var(--ease-spring), opacity 180ms ease !important;
   }
   .forge-wing.right {
     right: 0 !important;
@@ -6807,4 +6801,230 @@ body.hearth-lit {
 }
 .ot-el-bar {
   display: flex;
+}
+
+/* ==========================================================================
+   Frameless Orbital Voice («Голос» — matches Orbital Telescope aesthetic)
+   ========================================================================== */
+.ot-voice-root {
+  display: grid;
+  gap: 20px;
+}
+.ot-voice-hero {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.ot-voice-play {
+  flex: none;
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  border-radius: 9999px;
+  border: 1px solid rgba(var(--tint-rgb) / 0.56);
+  background: rgba(var(--tint-rgb) / 0.16);
+  color: var(--fg-primary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow: 0 0 24px -6px rgba(var(--tint-rgb) / 0.55);
+  transition: transform 160ms var(--ease-spring), background 160ms ease, border-color 160ms ease;
+}
+.ot-voice-play:hover:not(:disabled) {
+  transform: scale(1.06);
+  background: rgba(var(--tint-rgb) / 0.24);
+  border-color: rgba(var(--tint-rgb) / 0.80);
+}
+.ot-voice-play .ic {
+  width: 18px;
+  height: 18px;
+}
+.ot-voice-meta {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.ot-voice-meta b {
+  font-size: 18px;
+  font-weight: 720;
+  letter-spacing: -0.02em;
+  color: var(--fg-primary);
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ot-voice-meta small {
+  font-size: 12.5px;
+  color: var(--fg-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ot-voice-ribbon {
+  margin: 12px 0 0 25px;
+  padding: 6px 0 6px 20px;
+  border-left: 1px solid rgba(var(--tint-rgb) / 0.42);
+  display: grid;
+  gap: 10px;
+}
+.ot-voice-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 9999px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-inset);
+  color: var(--fg-muted);
+}
+.ot-voice-search .ic {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.ot-voice-search input {
+  flex: 1;
+  min-width: 0;
+  height: 100% !important;
+  border: 0 !important;
+  background: transparent !important;
+  padding: 0 !important;
+  font-size: 12.5px !important;
+  color: var(--fg-primary);
+  box-shadow: none !important;
+}
+.ot-voice-search input:focus {
+  outline: none;
+}
+.ot-voice-list {
+  max-height: 220px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.ot-voice-list-inner {
+  display: grid;
+  gap: 2px;
+}
+.ot-voice-opt {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+.ot-voice-opt:hover {
+  background: var(--glass-inset);
+}
+.ot-voice-opt.on {
+  background: rgba(var(--tint-rgb) / 0.14);
+  border-color: rgba(var(--tint-rgb) / 0.42);
+}
+.ot-voice-mini-play {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 9999px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-inset);
+  color: var(--fg-secondary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: color 140ms ease, border-color 140ms ease, background 140ms ease;
+}
+.ot-voice-mini-play:hover:not(:disabled) {
+  color: var(--fg-primary);
+  border-color: rgba(var(--tint-rgb) / 0.48);
+  background: rgba(var(--tint-rgb) / 0.16);
+}
+.ot-voice-mini-play .ic {
+  width: 12px;
+  height: 12px;
+}
+.ot-voice-pick {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 2px 0;
+  text-align: left;
+  cursor: pointer;
+  display: grid;
+  gap: 1px;
+}
+.ot-voice-pick b {
+  font-size: 13.5px;
+  font-weight: 620;
+  color: var(--fg-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ot-voice-pick small {
+  font-size: 11.5px;
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ot-voice-id {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-top: 1px solid var(--glass-sep);
+}
+.ot-voice-id input {
+  flex: 1;
+  min-width: 0;
+  height: 32px !important;
+  padding: 0 10px !important;
+  border-radius: 10px !important;
+  border: 1px solid var(--glass-border) !important;
+  background: var(--glass-inset) !important;
+  font-family: ui-monospace, "SF Mono", monospace;
+  font-size: 12.5px !important;
+}
+
+.ot-mix {
+  padding-top: 16px;
+  border-top: 1px solid var(--glass-sep);
+}
+.ot-mix-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+}
+.ot-mix-grid.single {
+  grid-template-columns: minmax(0, 1fr);
+}
+.ot-mix-item {
+  display: grid;
+  gap: 8px;
+}
+.ot-mix-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 640;
+  color: var(--fg-secondary);
+}
+.ot-mix-lbl .ic {
+  width: 14px;
+  height: 14px;
+  color: var(--fg-muted);
+}
+@media (max-width: 680px) {
+  .ot-mix-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
 }
