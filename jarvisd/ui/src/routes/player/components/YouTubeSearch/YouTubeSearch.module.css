@@ -656,7 +656,7 @@
   min-width: 0;
 }
 
-@media (min-width: 1520px) {
+@media (min-width: 1920px) {
   .trackGrid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -793,6 +793,8 @@
   color: inherit;
   font: inherit;
   cursor: pointer;
+  flex: 0 1 auto;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

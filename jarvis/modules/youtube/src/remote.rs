@@ -3024,7 +3024,12 @@ pub fn safe_thumb(raw: &str) -> String {
     };
     if matches!(
         host.as_str(),
-        "i.ytimg.com" | "i9.ytimg.com" | "yt3.ggpht.com" | "lh3.googleusercontent.com"
+        "i.ytimg.com"
+            | "i9.ytimg.com"
+            | "yt3.ggpht.com"
+            | "lh3.googleusercontent.com"
+            | "music.youtube.com"
+            | "www.gstatic.com"
     ) || host.ends_with(".ytimg.com")
         || host.ends_with(".ggpht.com")
         || host.ends_with(".googleusercontent.com")

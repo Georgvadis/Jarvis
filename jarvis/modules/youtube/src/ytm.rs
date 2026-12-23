@@ -675,7 +675,7 @@ pub(crate) fn parse_search_structured(root: &Value) -> Value {
         }
     }
 
-    let (shelves, _) = parse_shelves(sl);
+    let (mut shelves, _) = parse_shelves(sl);
     let mut flat_items = Vec::new();
     let mut seen = HashSet::new();
     if !top_result.is_null() {
@@ -697,6 +697,52 @@ pub(crate) fn parse_search_structured(root: &Value) -> Value {
             if seen.insert(key) {
                 flat_items.push(it.clone());
             }
+        }
+    }
+
+    // WEB_REMIX "All" search often returns individual items wrapped in `itemSectionRenderer`
+    // instead of `musicShelfRenderer`. Group those cleanly into typed shelves.
+    let mut songs = Vec::new();
+    let mut artists = Vec::new();
+    let mut albums = Vec::new();
+    let mut playlists = Vec::new();
+    let mut videos = Vec::new();
+    for sec in sl["contents"].as_array().into_iter().flatten() {
+        if let Some(isec) = sec.get("itemSectionRenderer") {
+            for item in isec["contents"].as_array().into_iter().flatten() {
+                if let Some(parsed) = parse_ytm_item(item) {
+                    let kind = parsed["Kind"].as_str().unwrap_or("");
+                    let key = format!("{kind}:{}", parsed["ID"].as_str().unwrap_or(""));
+                    if !seen.insert(key) {
+                        continue;
+                    }
+                    flat_items.push(parsed.clone());
+                    match kind {
+                        "song" => songs.push(parsed),
+                        "artist" => artists.push(parsed),
+                        "album" => albums.push(parsed),
+                        "playlist" => playlists.push(parsed),
+                        "video" => videos.push(parsed),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    for (title, kind, list) in [
+        ("Треки", "tracks", songs),
+        ("Исполнители", "cards", artists),
+        ("Альбомы", "cards", albums),
+        ("Плейлисты", "cards", playlists),
+        ("Видео", "tracks", videos),
+    ] {
+        if !list.is_empty() {
+            shelves.push(json!({
+                "title": title,
+                "subtitle": "",
+                "kind": kind,
+                "items": list,
+            }));
         }
     }
 
@@ -1048,5 +1094,77 @@ mod tests {
         assert_eq!(shelves[0]["kind"], "categories");
         assert_eq!(shelves[0]["items"][0]["Title"], "Рок");
         assert_eq!(shelves[0]["items"][0]["Color"], "#ffc200");
+    }
+
+    #[test]
+    fn groups_item_section_renderer_results_and_allows_mix_thumb_hosts() {
+        assert_eq!(
+            safe_thumb("https://music.youtube.com/image/mixart?r=123"),
+            "https://music.youtube.com/image/mixart?r=123"
+        );
+        assert_eq!(
+            safe_thumb("https://www.gstatic.com/youtube/media/ytm/images/pbg/mix.png"),
+            "https://www.gstatic.com/youtube/media/ytm/images/pbg/mix.png"
+        );
+        assert_eq!(safe_thumb("https://evil.example.com/a.jpg"), "");
+
+        let sr = json!({
+            "contents": {
+                "tabbedSearchResultsRenderer": {
+                    "tabs": [{
+                        "tabRenderer": {
+                            "content": {
+                                "sectionListRenderer": {
+                                    "contents": [
+                                        {
+                                            "musicCardShelfRenderer": {
+                                                "title": { "runs": [{ "text": "Rammstein", "navigationEndpoint": { "browseEndpoint": { "browseId": "UCs6GGpd9zvsYghuYe0VDFUQ", "browseEndpointContextSupportedConfigs": { "browseEndpointContextMusicConfig": { "pageType": "MUSIC_PAGE_TYPE_ARTIST" } } } } }] },
+                                                "subtitle": { "runs": [{ "text": "Исполнитель • 50,6 млн слушателей" }] }
+                                            }
+                                        },
+                                        {
+                                            "itemSectionRenderer": {
+                                                "contents": [{
+                                                    "musicResponsiveListItemRenderer": {
+                                                        "playlistItemData": { "videoId": "KUZ7jG7BKE8" },
+                                                        "flexColumns": [
+                                                            { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Sonne" }] } } },
+                                                            { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Композиция • Rammstein" }] } } }
+                                                        ]
+                                                    }
+                                                }]
+                                            }
+                                        },
+                                        {
+                                            "itemSectionRenderer": {
+                                                "contents": [{
+                                                    "musicResponsiveListItemRenderer": {
+                                                        "navigationEndpoint": { "browseEndpoint": { "browseId": "MPREb_mutter123", "browseEndpointContextSupportedConfigs": { "browseEndpointContextMusicConfig": { "pageType": "MUSIC_PAGE_TYPE_ALBUM" } } } },
+                                                        "flexColumns": [
+                                                            { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Mutter" }] } } },
+                                                            { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Альбом • Rammstein" }] } } }
+                                                        ]
+                                                    }
+                                                }]
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }]
+                }
+            }
+        });
+        let parsed = parse_search_structured(&sr);
+        assert_eq!(parsed["top_result"]["Kind"], "artist");
+        let titles: Vec<&str> = parsed["shelves"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|s| s["title"].as_str())
+            .collect();
+        assert_eq!(titles, vec!["Треки", "Альбомы"]);
+        assert_eq!(parsed["items"].as_array().unwrap().len(), 3);
     }
 }
