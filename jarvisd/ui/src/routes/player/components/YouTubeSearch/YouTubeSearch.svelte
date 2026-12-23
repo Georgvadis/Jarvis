@@ -5,6 +5,7 @@
   import {
     music,
     playMusicAction,
+    playOptimisticTrack,
     setYoutubeLike,
     subscribeLikes,
     youtubeSearch,
@@ -105,7 +106,7 @@
     if (!item?.ID || busy) return;
     busy = true;
     try {
-      await playMusicAction({
+      await playOptimisticTrack(item, {
         action: "id",
         query: item.ID,
         title: item.Title || "",

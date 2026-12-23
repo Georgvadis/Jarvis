@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { icon, toast } from "#helpers/core.js";
   import { speaker } from "#state/panelState.js";
-  import { music, playMusicQuery, setYoutubeLike, subscribeLikes, subscribeMusic } from "#state/player.js";
+  import { music, playMusicQuery, playOptimisticTrack, setYoutubeLike, subscribeLikes, subscribeMusic } from "#state/player.js";
   import styles from "./PlayerQueue.module.css";
 
   let state = $state.raw(null);
@@ -63,8 +63,8 @@
   function play(track, index) {
     if (!track.ID) return;
     void run(async () => {
-      if (index != null && !(await music({ action: "unqueue", index }))) return;
-      await music({ action: "id", query: track.ID, title: track.Title || "", author: track.Author || "" });
+      if (index != null) void music({ action: "unqueue", index });
+      await playOptimisticTrack(track, { action: "id", query: track.ID, title: track.Title || "", author: track.Author || "" });
     });
   }
 

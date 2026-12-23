@@ -5,6 +5,7 @@
   import {
     music,
     playMusicAction,
+    playOptimisticTrack,
     setYoutubeLike,
     subscribeLikes,
     syncLikedIds,
@@ -161,11 +162,15 @@
     }
   }
 
-  async function playAction(body) {
+  async function playAction(body, track = null) {
     if (busy) return;
     busy = true;
     try {
-      await playMusicAction(body);
+      if (track?.ID) {
+        await playOptimisticTrack(track, body);
+      } else {
+        await playMusicAction(body);
+      }
     } finally {
       busy = false;
     }
@@ -335,7 +340,7 @@
                   type="button"
                   class="cf-item"
                   style={coverStyle(d)}
-                  onclick={() => (d === 0 ? playAction({ action: "liked", index: entry.index }) : (cfIdx = i))}
+                  onclick={() => (d === 0 ? playAction({ action: "liked", index: entry.index }, entry.track) : (cfIdx = i))}
                   aria-label={entry.track.Title || entry.track.ID}
                 >
                   <img src={thumbnail(entry.track)} alt="" loading="lazy" />
@@ -353,7 +358,7 @@
             <div class="cf-sub">{cur.track.Author || "YouTube"} · {likedActive + 1} / {filteredLiked.length}</div>
             <div class="cf-controls">
               <button type="button" class="mq-icon-btn" disabled={likedActive === 0} aria-label="Предыдущий" onclick={() => { cfIdx = Math.max(0, likedActive - 1); }}>{@html icon("left")}</button>
-              <button type="button" class="dj-btn-go" disabled={busy} onclick={() => playAction({ action: "liked", index: cur.index })}>{@html icon("play", "solid")}<span>Играть</span></button>
+              <button type="button" class="dj-btn-go" disabled={busy} onclick={() => playAction({ action: "liked", index: cur.index }, cur.track)}>{@html icon("play", "solid")}<span>Играть</span></button>
               <button type="button" class="mq-icon-btn" disabled={busy} data-tip="В очередь" aria-label="В очередь" onclick={() => queueTrack(cur.track)}>{@html icon("plus")}</button>
               <button type="button" class="mq-icon-btn liked" disabled={busy} data-tip="Убрать лайк" aria-label="Убрать лайк" onclick={(e) => toggleLike(cur.track, false, e)}>{@html icon("heart")}</button>
               <button type="button" class="mq-icon-btn" disabled={likedActive >= filteredLiked.length - 1} aria-label="Следующий" onclick={() => { cfIdx = Math.min(filteredLiked.length - 1, likedActive + 1); }}>{@html icon("right")}</button>
@@ -414,7 +419,7 @@
                 type="button"
                 class="cf-item"
                 style={coverStyle(d)}
-                onclick={() => (d === 0 ? playAction({ action: "playlist", id: selectedPlaylist.ID, index: entry.index }) : (plTrackIdx = i))}
+                onclick={() => (d === 0 ? playAction({ action: "playlist", id: selectedPlaylist.ID, index: entry.index }, entry.track) : (plTrackIdx = i))}
                 aria-label={entry.track.Title || entry.track.ID}
               >
                 <img src={thumbnail(entry.track)} alt="" loading="lazy" />
@@ -432,7 +437,7 @@
           <div class="cf-sub">{cur.track.Author || "YouTube"} · {plTrackActive + 1} / {filteredPlaylistTracks.length}</div>
           <div class="cf-controls">
             <button type="button" class="mq-icon-btn" disabled={plTrackActive === 0} aria-label="Предыдущий" onclick={() => { plTrackIdx = Math.max(0, plTrackActive - 1); }}>{@html icon("left")}</button>
-            <button type="button" class="dj-btn-go" disabled={busy} onclick={() => playAction({ action: "playlist", id: selectedPlaylist.ID, index: cur.index })}>{@html icon("play", "solid")}<span>Играть</span></button>
+            <button type="button" class="dj-btn-go" disabled={busy} onclick={() => playAction({ action: "playlist", id: selectedPlaylist.ID, index: cur.index }, cur.track)}>{@html icon("play", "solid")}<span>Играть</span></button>
             <button type="button" class="mq-icon-btn" disabled={busy} data-tip="В очередь" aria-label="В очередь" onclick={() => queueTrack(cur.track)}>{@html icon("plus")}</button>
             <button type="button" class={["mq-icon-btn", { liked: trackLiked }]} disabled={busy} aria-label={trackLiked ? "Убрать лайк" : "Поставить лайк"} onclick={(e) => toggleLike(cur.track, !trackLiked, e)}>{@html icon("heart")}</button>
             <button type="button" class="mq-icon-btn" disabled={plTrackActive >= filteredPlaylistTracks.length - 1} aria-label="Следующий" onclick={() => { plTrackIdx = Math.min(filteredPlaylistTracks.length - 1, plTrackActive + 1); }}>{@html icon("right")}</button>

@@ -190,6 +190,20 @@ export function musicAct(a, b, { disableControl = true } = {}) {
   return music({ action: a }, control);
 }
 
+export async function playOptimisticTrack(track, body) {
+  if (!track?.ID) return false;
+  return optimisticMusic({
+    ...(M || {}),
+    source: "youtube",
+    track: { ID: track.ID, Title: track.Title || "…", Author: track.Author || "" },
+    pos: 0,
+    dur: 0,
+    playing: true,
+    paused: false,
+    loading: true,
+  }, body, undefined, true);
+}
+
 async function optimisticMusic(optimistic, body, btn, followUp = false) {
   const before = M;
   M = optimistic;
