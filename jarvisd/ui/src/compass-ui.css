@@ -6054,15 +6054,28 @@ body.hearth-lit {
   border: 0;
 }
 
-.forge-sphere-btn {
-  border: 0;
-  background: transparent;
-  padding: 0;
-  cursor: pointer;
-  transition: transform 220ms var(--ease-spring);
+.forge-sphere-wrap.interactive {
+  transition: transform 200ms var(--ease-spring);
 }
-.forge-sphere-btn:hover {
-  transform: scale(1.04);
+.forge-sphere-wrap.interactive:hover {
+  transform: scale(1.03);
+}
+.forge-sphere-hit {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  padding: 0;
+  border-radius: 9999px;
+  background: transparent;
+  cursor: pointer;
+  z-index: 6;
+}
+.forge-hint {
+  transition: opacity 160ms ease;
+}
+.forge-hint.hidden-fade {
+  opacity: 0;
+  pointer-events: none;
 }
 .forge-wing-title {
   display: inline-flex;
@@ -6140,7 +6153,24 @@ body.hearth-lit {
 .ot-fan-rays {
   display: none;
 }
+.forge-orb-below {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+}
 @media (min-width: 961px) {
+  .forge-orb-core {
+    position: relative;
+  }
+  .forge-orb-below {
+    position: absolute;
+    top: calc(100% + 12px);
+    left: 50%;
+    transform: translateX(-50%);
+    width: 280px;
+  }
   .forge-layout {
     position: relative;
     max-width: 1120px;
@@ -6156,7 +6186,7 @@ body.hearth-lit {
     display: grid;
     place-items: center;
     will-change: transform;
-    transition: transform 280ms var(--ease-spring) !important;
+    transition: transform 360ms var(--ease-spring) !important;
     z-index: 3;
   }
   .forge-layout.editing.side-right .forge-stage {
@@ -6167,13 +6197,20 @@ body.hearth-lit {
   }
   .forge-rays,
   .forge-nodes-list {
-    transition: opacity 160ms ease, transform 240ms var(--ease-spring);
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    transition: opacity 220ms ease 140ms, transform 300ms var(--ease-spring) 120ms;
+  }
+  .forge-nodes-list .forge-node {
+    pointer-events: auto;
   }
   .forge-layout.editing .forge-rays,
   .forge-layout.editing .forge-nodes-list {
     opacity: 0;
     transform: scale(0.95);
     pointer-events: none;
+    transition: opacity 140ms ease 0ms, transform 200ms var(--ease-spring) 0ms;
   }
   .forge-backdrop {
     display: none !important;
@@ -6187,10 +6224,11 @@ body.hearth-lit {
     pointer-events: none;
     z-index: 1;
     opacity: 0;
-    transition: opacity 180ms ease;
+    transition: opacity 120ms ease 0ms;
   }
   .ot-fan-rays.show {
     opacity: 1;
+    transition: opacity 200ms ease 120ms;
   }
   .ot-ray-live {
     fill: none;
@@ -6222,7 +6260,7 @@ body.hearth-lit {
     opacity: 0;
     pointer-events: none;
     will-change: transform, opacity;
-    transition: transform 240ms var(--ease-spring), opacity 180ms ease !important;
+    transition: transform 200ms ease 0ms, opacity 140ms ease 0ms !important;
   }
   .forge-wing.right {
     right: 0 !important;
@@ -6238,6 +6276,7 @@ body.hearth-lit {
     transform: translate3d(0, 0, 0) !important;
     opacity: 1 !important;
     pointer-events: auto !important;
+    transition: transform 280ms var(--ease-spring) 90ms, opacity 200ms ease 90ms !important;
   }
   .forge-wing-head {
     padding-bottom: 8px;

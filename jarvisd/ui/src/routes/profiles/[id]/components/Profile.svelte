@@ -199,15 +199,15 @@
 <div class="forge-layout" class:editing={Boolean(openNode)} class:side-left={wingSide === "left"} class:side-right={wingSide === "right"}>
   <svg class="ot-fan-rays right" class:show={wingSide === "right"} viewBox="0 0 1120 620" preserveAspectRatio="none" aria-hidden="true">
     {#if openNode === "brain"}
-      <path d="M 330 250 C 390 250, 392 150, 446 150" class="ot-ray-live" />
-      <path d="M 330 250 C 385 250, 398 250, 446 250" class="ot-ray-live ot-ray-strong" />
-      <path d="M 330 250 C 390 250, 392 365, 446 365" class="ot-ray-live" />
+      <path d="M 330 310 C 390 310, 392 175, 446 175" class="ot-ray-live" />
+      <path d="M 330 310 C 385 310, 398 290, 446 290" class="ot-ray-live ot-ray-strong" />
+      <path d="M 330 310 C 390 310, 392 405, 446 405" class="ot-ray-live" />
     {:else}
-      <path d="M 330 250 C 385 250, 405 250, 456 250" class="ot-ray-live ot-ray-strong" />
+      <path d="M 330 310 C 385 310, 405 310, 456 310" class="ot-ray-live ot-ray-strong" />
     {/if}
   </svg>
   <svg class="ot-fan-rays left" class:show={wingSide === "left"} viewBox="0 0 1120 620" preserveAspectRatio="none" aria-hidden="true">
-    <path d="M 790 250 C 735 250, 715 250, 664 250" class="ot-ray-live ot-ray-strong" />
+    <path d="M 790 310 C 735 310, 715 310, 664 310" class="ot-ray-live ot-ray-strong" />
   </svg>
   <section class="forge-stage" aria-label="Сборка ассистента">
     <svg class="forge-rays" viewBox="0 0 760 520" preserveAspectRatio="none" aria-hidden="true">
@@ -218,107 +218,86 @@
     </svg>
 
     <div class="forge-orb-core">
-      {#if !isNew && openNode}
-        <button type="button" class="forge-sphere-wrap forge-sphere-btn" title="Ко всем аспектам"
-          aria-label="Вернуться ко всем аспектам" onclick={() => { openNode = ""; }}>
-          {#if arcTagline}
-            <svg class="forge-astrolabe-svg" viewBox="0 0 232 232" aria-hidden="true">
-              <defs>
-                <path id="forge-tagline-arc" d="M 18,116 A 98,98 0 1,1 214,116" />
-              </defs>
-              <text class="forge-astrolabe-text">
-                <textPath href="#forge-tagline-arc" startOffset="50%" text-anchor="middle">{arcTagline.toUpperCase()}</textPath>
-              </text>
-            </svg>
-          {/if}
-          <span id="pav" class="persona-orb-stage" class:active={active}>
-            <span class="persona-orb-ring" aria-hidden="true"></span>
-            <span class={"persona-orb-sphere c" + (profile.color || 1)}>
-              {#if profile.avatar}
-                <img class="persona-cover-img" src={profile.avatar} alt={profile.name || savedName} />
-              {:else}
-                <span class="persona-monogram" aria-hidden="true">{initialLetter}</span>
-              {/if}
-              <span class="orb3d-glass-dome" aria-hidden="true"></span>
-            </span>
+      <div class="forge-sphere-wrap" class:interactive={!isNew && Boolean(openNode)}>
+        {#if arcTagline}
+          <svg class="forge-astrolabe-svg" viewBox="0 0 232 232" aria-hidden="true">
+            <defs>
+              <path id="forge-tagline-arc" d="M 18,116 A 98,98 0 1,1 214,116" />
+            </defs>
+            <text class="forge-astrolabe-text">
+              <textPath href="#forge-tagline-arc" startOffset="50%" text-anchor="middle">{arcTagline.toUpperCase()}</textPath>
+            </text>
+          </svg>
+        {/if}
+        <span id="pav" class="persona-orb-stage" class:active={active}>
+          <span class="persona-orb-ring" aria-hidden="true"></span>
+          <span class={"persona-orb-sphere c" + (profile.color || 1)}>
+            {#if profile.avatar}
+              <img class="persona-cover-img" src={profile.avatar} alt={profile.name || savedName} />
+            {:else}
+              <span class="persona-monogram" aria-hidden="true">{initialLetter}</span>
+            {/if}
+            <span class="orb3d-glass-dome" aria-hidden="true"></span>
           </span>
-        </button>
-      {:else}
-        <div class="forge-sphere-wrap">
-          {#if arcTagline}
-            <svg class="forge-astrolabe-svg" viewBox="0 0 232 232" aria-hidden="true">
-              <defs>
-                <path id="forge-tagline-arc" d="M 18,116 A 98,98 0 1,1 214,116" />
-              </defs>
-              <text class="forge-astrolabe-text">
-                <textPath href="#forge-tagline-arc" startOffset="50%" text-anchor="middle">{arcTagline.toUpperCase()}</textPath>
-              </text>
-            </svg>
-          {/if}
-          <span id="pav" class="persona-orb-stage" class:active={active}>
-            <span class="persona-orb-ring" aria-hidden="true"></span>
-            <span class={"persona-orb-sphere c" + (profile.color || 1)}>
-              {#if profile.avatar}
-                <img class="persona-cover-img" src={profile.avatar} alt={profile.name || savedName} />
-              {:else}
-                <span class="persona-monogram" aria-hidden="true">{initialLetter}</span>
-              {/if}
-              <span class="orb3d-glass-dome" aria-hidden="true"></span>
-            </span>
-          </span>
-        </div>
-      {/if}
-
-      <div class="forge-identity">
-        <h1>{profile.name || (isNew ? "Новый ассистент" : savedName)}</h1>
-        <p class="forge-status">
-          {#if isNew}
-            <span>Профиль ассистента</span>
-          {:else if active}
-            <span class="sdot ok"></span><span>Активен</span>
-          {:else}
-            <span>Не активен</span>
-          {/if}
-        </p>
-        {#if !openNode && !isNew}
-          <span class="forge-hint">Нажми на любой узел вокруг сферы</span>
+        </span>
+        {#if !isNew && openNode}
+          <button type="button" class="forge-sphere-hit" title="Ко всем аспектам"
+            aria-label="Вернуться ко всем аспектам" onclick={() => { openNode = ""; }}></button>
         {/if}
       </div>
 
-      <div class="forge-orbit-dock" class:show={Boolean(openNode)} role="navigation" aria-label="Переключение аспектов" aria-hidden={!openNode}>
-        {#if !isNew}
-          <button type="button" class="forge-dock-btn" tabindex={openNode ? 0 : -1} title="Все аспекты" aria-label="Все аспекты" onclick={() => { openNode = ""; }}>
-            {@html icon("left")}
-          </button>
-        {/if}
-        {#each NODE_ORDER as nodeKey (nodeKey)}
-          <button type="button" class="forge-dock-btn" tabindex={openNode ? 0 : -1} class:on={openNode === nodeKey}
-            title={NODE_TITLES[nodeKey]} aria-label={NODE_TITLES[nodeKey]} aria-pressed={openNode === nodeKey}
-            onclick={() => { openNode = nodeKey; }}>
-            {@html icon(NODE_ICONS[nodeKey])}
-          </button>
-        {/each}
-      </div>
-
-      {#if !isNew && !active}
-        <div class="forge-actions">
-          <button class="btn sm" type="button" id="p-activate" disabled={Boolean(working)} onclick={activate}
-            data-tip="Этот ассистент будет отвечать на «Джарвис»">{@html icon("check")}Сделать активным</button>
-          {#if confirmDelete}
-            <div class="inline-confirm" role="alert">
-              <span>Удалить «{profile.name}»?</span>
-              <button class="btn danger sm" type="button" id="p-del-confirm" disabled={Boolean(working)} onclick={remove}>
-                {@html icon("check")}Удалить
-              </button>
-              <button class="btn ghost sm" type="button" disabled={Boolean(working)} onclick={() => { confirmDelete = false; }}>
-                {@html icon("x")}Отмена
-              </button>
-            </div>
-          {:else}
-            <button class="btn sm ghost danger" type="button" id="p-del" disabled={Boolean(working)} onclick={() => { confirmDelete = true; }}>{@html icon("trash")}Удалить</button>
+      <div class="forge-orb-below">
+        <div class="forge-identity">
+          <h1>{profile.name || (isNew ? "Новый ассистент" : savedName)}</h1>
+          <p class="forge-status">
+            {#if isNew}
+              <span>Профиль ассистента</span>
+            {:else if active}
+              <span class="sdot ok"></span><span>Активен</span>
+            {:else}
+              <span>Не активен</span>
+            {/if}
+          </p>
+          {#if !isNew}
+            <span class="forge-hint" class:hidden-fade={Boolean(openNode)} aria-hidden={Boolean(openNode)}>Нажми на любой узел вокруг сферы</span>
           {/if}
         </div>
-      {/if}
+
+        <div class="forge-orbit-dock" class:show={Boolean(openNode)} role="navigation" aria-label="Переключение аспектов" aria-hidden={!openNode}>
+          {#if !isNew}
+            <button type="button" class="forge-dock-btn" tabindex={openNode ? 0 : -1} title="Все аспекты" aria-label="Все аспекты" onclick={() => { openNode = ""; }}>
+              {@html icon("left")}
+            </button>
+          {/if}
+          {#each NODE_ORDER as nodeKey (nodeKey)}
+            <button type="button" class="forge-dock-btn" tabindex={openNode ? 0 : -1} class:on={openNode === nodeKey}
+              title={NODE_TITLES[nodeKey]} aria-label={NODE_TITLES[nodeKey]} aria-pressed={openNode === nodeKey}
+              onclick={() => { openNode = nodeKey; }}>
+              {@html icon(NODE_ICONS[nodeKey])}
+            </button>
+          {/each}
+        </div>
+
+        {#if !isNew && !active}
+          <div class="forge-actions">
+            <button class="btn sm" type="button" id="p-activate" disabled={Boolean(working)} onclick={activate}
+              data-tip="Этот ассистент будет отвечать на «Джарвис»">{@html icon("check")}Сделать активным</button>
+            {#if confirmDelete}
+              <div class="inline-confirm" role="alert">
+                <span>Удалить «{profile.name}»?</span>
+                <button class="btn danger sm" type="button" id="p-del-confirm" disabled={Boolean(working)} onclick={remove}>
+                  {@html icon("check")}Удалить
+                </button>
+                <button class="btn ghost sm" type="button" disabled={Boolean(working)} onclick={() => { confirmDelete = false; }}>
+                  {@html icon("x")}Отмена
+                </button>
+              </div>
+            {:else}
+              <button class="btn sm ghost danger" type="button" id="p-del" disabled={Boolean(working)} onclick={() => { confirmDelete = true; }}>{@html icon("trash")}Удалить</button>
+            {/if}
+          </div>
+        {/if}
+      </div>
     </div>
 
     <div class="forge-nodes-list" role="tablist" aria-label="Аспекты ассистента">
