@@ -113,6 +113,7 @@
     if (!dragging) return;
     dragging = false;
     padEl?.releasePointerCapture?.(ev.pointerId);
+    void startDj(mood);
   }
 
   function pickStation(st) {
@@ -208,39 +209,6 @@
 </script>
 
 <div class="dj-stage">
-  {#if dj.active}
-    <div class="dj-onair">
-      <div class="dj-onair-top">
-        <div class="dj-onair-meta">
-          <span class="dj-pulse" aria-hidden="true"></span>
-          <div class="dj-onair-txt">
-            <b>{dj.station || "AI-DJ"}</b>
-            <small>{dj.current_title || dj.mood}</small>
-          </div>
-        </div>
-        <div class="dj-onair-actions">
-          <button type="button" class="ib" title="Лайк" aria-label="Лайк треку" disabled={busy} onclick={() => djAction("like")}>{@html icon("heart")}</button>
-          <button type="button" class="ib" title="Следующий" aria-label="Следующий трек" disabled={busy} onclick={() => djAction("next")}>{@html icon("skip")}</button>
-          <button type="button" class="ib danger" title="Стоп" aria-label="Остановить DJ" disabled={busy} onclick={() => djAction("stop")}>{@html icon("stop", "solid")}</button>
-        </div>
-      </div>
-
-      <div class="dj-hints">
-        {#each vibeHints as hint (hint)}
-          <button type="button" class="dj-hint" disabled={busy} onclick={() => tweakVibe(hint)}>{hint}</button>
-        {/each}
-      </div>
-
-      {#if dj.likes?.length}
-        <div class="chips">
-          {#each dj.likes as track (track)}
-            <span class="chip">{track}</span>
-          {/each}
-        </div>
-      {/if}
-    </div>
-  {/if}
-
   <form class="dj-prompt-row" onsubmit={(e) => { e.preventDefault(); startDj(mood); }}>
     <input id="dj-mood" class="dj-input" type="text" maxlength="140" placeholder="Опишите вайб…" aria-label="Свой запрос настроения" bind:value={mood} disabled={busy}>
     <button type="button" class="dj-btn-save" disabled={busy || !mood.trim()} onclick={addPreset} title="Сохранить волну в избранное" aria-label="Сохранить волну">{@html icon("plus")}</button>
@@ -293,6 +261,39 @@
 
     <div class="dj-puck" class:dragging style={`left:${px}%;top:${py}%`} aria-hidden="true"></div>
   </div>
+
+  {#if dj.active}
+    <div class="dj-onair">
+      <div class="dj-onair-top">
+        <div class="dj-onair-meta">
+          <span class="dj-pulse" aria-hidden="true"></span>
+          <div class="dj-onair-txt">
+            <b>{dj.station || "AI-DJ"}</b>
+            <small>{dj.current_title || dj.mood}</small>
+          </div>
+        </div>
+        <div class="dj-onair-actions">
+          <button type="button" class="ib" title="Лайк" aria-label="Лайк треку" disabled={busy} onclick={() => djAction("like")}>{@html icon("heart")}</button>
+          <button type="button" class="ib" title="Следующий" aria-label="Следующий трек" disabled={busy} onclick={() => djAction("next")}>{@html icon("skip")}</button>
+          <button type="button" class="ib danger" title="Стоп" aria-label="Остановить DJ" disabled={busy} onclick={() => djAction("stop")}>{@html icon("stop", "solid")}</button>
+        </div>
+      </div>
+
+      <div class="dj-hints">
+        {#each vibeHints as hint (hint)}
+          <button type="button" class="dj-hint" disabled={busy} onclick={() => tweakVibe(hint)}>{hint}</button>
+        {/each}
+      </div>
+
+      {#if dj.likes?.length}
+        <div class="chips">
+          {#each dj.likes as track (track)}
+            <span class="chip">{track}</span>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  {/if}
 
   {#if savedPresets.length}
     <div class="dj-saved-row" aria-label="Сохранённые волны">
