@@ -14501,3 +14501,165 @@ body.hearth-lit {
     flex: none;
   }
 }
+
+/* =========================================================================
+   Structured Single-Column «Невесомый Холст» (620px) — Progressive Disclosure
+   ========================================================================= */
+
+.canvas-stage {
+  max-width: 660px;
+}
+
+.canvas-flow {
+  display: flex;
+  flex-direction: column;
+}
+
+.canvas-kicker {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+  margin: 24px 0 4px;
+}
+.canvas-kicker:first-child {
+  margin-top: 2px;
+}
+
+.canvas-s-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--glass-sep);
+  min-height: 54px;
+}
+.canvas-s-row:last-child {
+  border-bottom: 0;
+}
+.canvas-s-row-tight {
+  padding: 10px 0;
+  min-height: 44px;
+}
+
+.canvas-s-label {
+  min-width: 0;
+  flex: 1;
+}
+.canvas-s-label b {
+  display: block;
+  font-size: 14px;
+  font-weight: 560;
+  color: var(--fg-primary);
+}
+.canvas-s-label small {
+  display: block;
+  font-size: 12px;
+  color: var(--fg-muted);
+  margin-top: 2px;
+  line-height: 1.35;
+}
+
+.canvas-s-ctl {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.canvas-s-row > input.canvas-inline-input,
+.canvas-s-row > select.canvas-inline-input,
+.canvas-inline-input {
+  width: 190px !important;
+  max-width: 100% !important;
+  flex: 0 0 190px !important;
+}
+
+.canvas-text-link {
+  font-size: 12.5px;
+  font-weight: 520;
+  color: rgb(var(--tint-rgb));
+  text-decoration: none;
+  white-space: nowrap;
+}
+.canvas-text-link:hover {
+  text-decoration: underline;
+}
+
+.canvas-disc {
+  border-bottom: 1px solid var(--glass-sep);
+}
+.canvas-disc:last-child {
+  border-bottom: 0;
+}
+.canvas-disc > summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 15px 0;
+  display: flex !important;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  user-select: none;
+  color: var(--fg-secondary);
+  font-size: 13.5px;
+  font-weight: 540;
+}
+.canvas-disc > summary::-webkit-details-marker {
+  display: none;
+}
+.canvas-disc > summary:hover {
+  color: var(--fg-primary);
+}
+.canvas-disc-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.canvas-disc-title .ic {
+  width: 15px;
+  height: 15px;
+  color: rgb(var(--tint-rgb));
+}
+.canvas-disc-chev {
+  display: inline-block;
+  font-size: 11px;
+  color: var(--fg-muted);
+  transition: transform 160ms ease;
+}
+.canvas-disc[open] > summary .canvas-disc-chev {
+  transform: rotate(90deg);
+}
+.canvas-disc-body {
+  padding: 4px 0 18px 16px;
+  border-left: 2px solid rgba(var(--tint-rgb) / 0.20);
+  display: grid;
+  gap: 12px;
+}
+
+.canvas-stage .sw {
+  margin: 0;
+}
+
+@media (max-width: 640px) {
+  .canvas-s-row {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .canvas-s-row > input.canvas-inline-input,
+  .canvas-s-row > select.canvas-inline-input,
+  .canvas-inline-input {
+    width: 100% !important;
+    flex: 1 1 100% !important;
+  }
+  .canvas-s-ctl {
+    flex-wrap: wrap;
+  }
+  .canvas-disc > summary {
+    min-height: 48px;
+  }
+}
