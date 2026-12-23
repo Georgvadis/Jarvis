@@ -2488,7 +2488,7 @@ body.hearth-lit {
 .orbital-nav {
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: safe center;
   gap: 2px;
   min-width: 0;
   overflow-x: auto;
@@ -4062,7 +4062,7 @@ body.hearth-lit {
     margin-inline: auto;
   }
   .orbital-bar-wrap.autohide {
-    width: min(760px, calc(100vw - 24px));
+    width: min(960px, calc(100vw - 24px));
     display: flex;
     justify-content: center;
   }
