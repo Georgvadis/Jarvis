@@ -58,29 +58,29 @@
 
 <svelte:window onkeydown={onKeydown} />
 
+{#snippet satellites()}
+  <button type="button" class="ov-sat-btn" class:on={tab === "search"} style="left:12.7%;top:34.6%" aria-label="Поиск" aria-pressed={tab === "search"} data-tip="Поиск" onclick={() => switchTab("search")}>
+    {@html icon("search")}
+  </button>
+  <button type="button" class="ov-sat-btn" class:on={tab === "library"} style="left:28.2%;top:14.0%" aria-label="Медиатека" aria-pressed={tab === "library"} data-tip="Медиатека" onclick={() => switchTab("library")}>
+    {@html icon("heart")}
+  </button>
+  <button type="button" class="ov-sat-btn" class:on={tab === "queue"} style="left:50.0%;top:6.4%" aria-label="Очередь" aria-pressed={tab === "queue"} data-tip="Очередь" onclick={() => switchTab("queue")}>
+    {@html icon("list")}
+  </button>
+  <button type="button" class="ov-sat-btn" class:on={tab === "dj"} style="left:71.8%;top:14.0%" aria-label="AI-DJ" aria-pressed={tab === "dj"} data-tip="AI-DJ" onclick={() => switchTab("dj")}>
+    {@html icon("disc")}
+    {#if djLive}<span class="ov-dot" aria-hidden="true"></span>{/if}
+  </button>
+  <button type="button" class="ov-sat-btn" class:on={tab === "ambient"} style="left:87.3%;top:34.6%" aria-label="Камин и радио" aria-pressed={tab === "ambient"} data-tip="Камин и радио" onclick={() => switchTab("ambient")}>
+    {@html icon("flame")}
+    {#if ambLive}<span class="ov-dot" aria-hidden="true"></span>{/if}
+  </button>
+{/snippet}
+
 <div class="ov-layout" class:open={Boolean(tab)}>
   <aside class="ov-turntable" aria-label="Сейчас играет">
-    <NowPlaying />
-
-    <nav class="ov-dock" aria-label="Разделы медиа">
-      <button type="button" class="ov-dock-btn" class:on={tab === "search"} aria-label="Поиск" aria-pressed={tab === "search"} data-tip="Поиск" onclick={() => switchTab("search")}>
-        {@html icon("search")}
-      </button>
-      <button type="button" class="ov-dock-btn" class:on={tab === "library"} aria-label="Медиатека" aria-pressed={tab === "library"} data-tip="Медиатека" onclick={() => switchTab("library")}>
-        {@html icon("heart")}
-      </button>
-      <button type="button" class="ov-dock-btn" class:on={tab === "queue"} aria-label="Очередь" aria-pressed={tab === "queue"} data-tip="Очередь" onclick={() => switchTab("queue")}>
-        {@html icon("list")}
-      </button>
-      <button type="button" class="ov-dock-btn" class:on={tab === "dj"} aria-label="AI-DJ" aria-pressed={tab === "dj"} data-tip="AI-DJ" onclick={() => switchTab("dj")}>
-        {@html icon("disc")}
-        {#if djLive}<span class="ov-dot" aria-hidden="true"></span>{/if}
-      </button>
-      <button type="button" class="ov-dock-btn" class:on={tab === "ambient"} aria-label="Камин и радио" aria-pressed={tab === "ambient"} data-tip="Камин и радио" onclick={() => switchTab("ambient")}>
-        {@html icon("flame")}
-        {#if ambLive}<span class="ov-dot" aria-hidden="true"></span>{/if}
-      </button>
-    </nav>
+    <NowPlaying {satellites} />
   </aside>
 
   <section class="ov-wing" class:open={Boolean(tab)} aria-hidden={!tab} aria-label={activeMeta?.label || "Раздел медиа"}>
