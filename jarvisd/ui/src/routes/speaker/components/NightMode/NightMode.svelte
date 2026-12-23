@@ -20,7 +20,7 @@
   import { icon, jelly, tip } from "#helpers/core.js";
   import styles from "./NightMode.module.css";
 
-  let { night, now, leds, pending, save } = $props();
+  let { night, now, leds, pending, save, embedded = false } = $props();
   let drafts = $state({});
 
   function changeEnabled(event) {
@@ -56,9 +56,13 @@
   }
 </script>
 
-<section class="card bento-card">
-  <div class="card-head">
-    <h2><span class={styles.moon}>{@html icon("moon")}</span> Ночной режим</h2>
+<section class={embedded ? "station-wing-sec" : "card bento-card"}>
+  <div class={embedded ? "lens-wing-sec-head" : "card-head"}>
+    {#if embedded}
+      <h3><span class={styles.moon}>{@html icon("moon")}</span> Ночной режим</h3>
+    {:else}
+      <h2><span class={styles.moon}>{@html icon("moon")}</span> Ночной режим</h2>
+    {/if}
     {#if now}<span class="badge acc">сейчас ночь</span>{/if}
   </div>
   <div class="studio-stack">
