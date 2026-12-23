@@ -1741,7 +1741,28 @@ impl Youtube {
                 None => self.remote.playlists(headers.clone()).await,
             }
         };
-        let (liked_res, playlists_res) = tokio::join!(liked_fut, playlists_fut);
+        let (mut liked_res, mut playlists_res) = tokio::join!(liked_fut, playlists_fut);
+
+        let liked_reauth = liked_res
+            .as_ref()
+            .err()
+            .is_some_and(|e| e.contains("войти заново"));
+        let playlists_reauth = playlists_res
+            .as_ref()
+            .err()
+            .is_some_and(|e| e.contains("войти заново"));
+        if !remote::has_bearer(&headers) && (liked_reauth || playlists_reauth) {
+            let oauth = self.account.headers(false).await.unwrap_or_default();
+            if remote::has_bearer(&oauth) {
+                log::warn!("YouTube: cookies expired in load_library, falling back to OAuth");
+                if liked_reauth {
+                    liked_res = self.remote.liked_tracks(oauth.clone(), 100).await;
+                }
+                if playlists_reauth {
+                    playlists_res = self.remote.playlists(oauth).await;
+                }
+            }
+        }
 
         if let Err(ref e) = liked_res
             && e.contains("войти заново")
@@ -1880,7 +1901,18 @@ impl Youtube {
         let tracks = match cached {
             Some(v) => v,
             None => {
-                let fresh = self.remote.liked_tracks(headers, 100).await?;
+                let mut res = self.remote.liked_tracks(headers.clone(), 100).await;
+                if let Err(ref e) = res
+                    && e.contains("войти заново")
+                    && !remote::has_bearer(&headers)
+                {
+                    let oauth = self.account.headers(false).await.unwrap_or_default();
+                    if remote::has_bearer(&oauth) {
+                        log::warn!("YouTube: cookies expired in play_liked_op, falling back to OAuth");
+                        res = self.remote.liked_tracks(oauth, 100).await;
+                    }
+                }
+                let fresh = res?;
                 {
                     let mut st = self.state.lock().unwrap();
                     st.liked_ids = fresh.iter().map(|t| t.id.clone()).collect();
@@ -2471,7 +2503,18 @@ impl Youtube {
         let liked = args["liked"].as_bool().unwrap_or_else(|| {
             !self.state.lock().unwrap().liked_ids.contains(&id)
         });
-        self.remote.set_like(&id, liked, headers).await?;
+        let mut like_res = self.remote.set_like(&id, liked, headers.clone()).await;
+        if let Err(ref e) = like_res
+            && e.contains("войти заново")
+            && !remote::has_bearer(&headers)
+        {
+            let oauth = self.account.headers(false).await.unwrap_or_default();
+            if remote::has_bearer(&oauth) {
+                log::warn!("YouTube: cookies expired in like_op, falling back to OAuth");
+                like_res = self.remote.set_like(&id, liked, oauth).await;
+            }
+        }
+        like_res?;
 
         let mut track = Track {
             id: id.clone(),
