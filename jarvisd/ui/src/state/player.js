@@ -390,12 +390,14 @@ export async function playMusicQuery(query) {
   return playMusicAction({ action: "play", query });
 }
 
-const LIB_CACHE_KEY = "yt_lib_cache_v1";
+const LIB_CACHE_KEY = "yt_lib_cache_v2";
+const OLD_LIB_CACHE_KEY = "yt_lib_cache_v1";
 let libInFlight = null;
 
 export function readCachedLibrary() {
   if (typeof localStorage === "undefined") return null;
   try {
+    localStorage.removeItem(OLD_LIB_CACHE_KEY);
     const raw = localStorage.getItem(LIB_CACHE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);

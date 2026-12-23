@@ -411,7 +411,7 @@ fn parse_cookies(data: &str) -> Result<HeaderMap, String> {
             continue;
         };
         let domain = domain.trim_start_matches('.');
-        if !matches!(domain, "youtube.com" | "www.youtube.com")
+        if !matches!(domain, "youtube.com" | "www.youtube.com" | "music.youtube.com")
             || !"/youtubei/v1/player".starts_with(path)
         {
             continue;
@@ -445,26 +445,13 @@ fn parse_cookies(data: &str) -> Result<HeaderMap, String> {
         })
         .ok_or("В cookies.txt нет действующего входа в YouTube")?;
     let origin = "https://www.youtube.com";
-    let hash = |value: &str| {
-        let input = format!("{timestamp} {value} {origin}");
-        let digest =
-            ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, input.as_bytes());
-        format!("{timestamp}_{}", hex::encode(digest.as_ref()))
-    };
-    let mut auth = format!("SAPISIDHASH {}", hash(sid));
-    for (name, prefix) in [
-        ("__Secure-1PAPISID", "SAPISID1PHASH"),
-        ("__Secure-3PAPISID", "SAPISID3PHASH"),
-    ] {
-        if let Some(value) = cookies.get(name) {
-            auth += &format!(" {prefix} {}", hash(value));
-        }
-    }
     let header = cookies
         .iter()
         .map(|(k, v)| format!("{k}={v}"))
         .collect::<Vec<_>>()
         .join("; ");
+    let auth = sapisid_auth_from_cookie_header(&header, origin)
+        .ok_or("В cookies.txt нет действующего входа в YouTube")?;
     let mut out = HeaderMap::new();
     for (name, value) in [(AUTHORIZATION, auth), (COOKIE, header)] {
         let mut value = HeaderValue::from_str(&value).map_err(|_| "Неверный формат кук YouTube")?;
@@ -480,4 +467,66 @@ fn parse_cookies(data: &str) -> Result<HeaderMap, String> {
         HeaderValue::from_static(WEB_VERSION),
     );
     Ok(out)
+}
+
+pub(crate) fn sapisid_auth_from_cookie_header(cookie_header: &str, origin: &str) -> Option<String> {
+    let mut cookies = std::collections::BTreeMap::new();
+    for part in cookie_header.split(';') {
+        let Some((name, value)) = part.trim().split_once('=') else {
+            continue;
+        };
+        let name = name.trim();
+        let value = value.trim();
+        if !name.is_empty() && !value.is_empty() {
+            cookies.insert(name, value);
+        }
+    }
+    let sid = cookies
+        .get("SAPISID")
+        .or_else(|| cookies.get("__Secure-3PAPISID"))
+        .copied()?;
+    let timestamp = now() / 1000;
+    let hash = |value: &str| {
+        let input = format!("{timestamp} {value} {origin}");
+        let digest =
+            ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, input.as_bytes());
+        format!("{timestamp}_{}", hex::encode(digest.as_ref()))
+    };
+    let mut auth = format!("SAPISIDHASH {}", hash(sid));
+    for (name, prefix) in [
+        ("__Secure-1PAPISID", "SAPISID1PHASH"),
+        ("__Secure-3PAPISID", "SAPISID3PHASH"),
+    ] {
+        if let Some(value) = cookies.get(name) {
+            auth += &format!(" {prefix} {}", hash(value));
+        }
+    }
+    Some(auth)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sapisid_auth_from_cookie_header_computes_all_hashes() {
+        let cookie = "SID=sid_val; SAPISID=sapi_val; __Secure-1PAPISID=p1_val; __Secure-3PAPISID=p3_val";
+        let auth = sapisid_auth_from_cookie_header(cookie, "https://music.youtube.com")
+            .expect("should produce SAPISIDHASH");
+        assert!(auth.contains("SAPISIDHASH "));
+        assert!(auth.contains("SAPISID1PHASH "));
+        assert!(auth.contains("SAPISID3PHASH "));
+    }
+
+    #[test]
+    fn parse_cookies_accepts_music_youtube_domain() {
+        let data = [
+            ".music.youtube.com\tTRUE\t/\tTRUE\t0\tSID\ttest_sid",
+            ".music.youtube.com\tTRUE\t/\tTRUE\t0\tSAPISID\ttest_sapisid",
+        ]
+        .join("\n");
+        let headers = parse_cookies(&data).expect("music.youtube.com cookies should parse");
+        assert!(headers.contains_key(AUTHORIZATION));
+        assert!(headers.contains_key(COOKIE));
+    }
 }

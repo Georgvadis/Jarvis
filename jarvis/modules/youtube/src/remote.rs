@@ -1,6 +1,6 @@
 use crate::player_script::{Prepared, Scripts};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use jarvis_home_common::{Host, json as response_json};
+use jarvis_home_common::{Host, json as response_json, now};
 use reqwest::{Client, Url, header::HeaderMap};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -733,29 +733,118 @@ impl Remote {
 
     async fn ytm_liked_tracks(
         &self,
-        mut headers: HeaderMap,
+        headers: HeaderMap,
         max_tracks: usize,
     ) -> Result<Vec<Track>, String> {
-        strip_bearer(&mut headers);
-        let body = json!({
-            "context": {
-                "client": {
-                    "clientName": "WEB_REMIX",
-                    "clientVersion": YTM_VERSION,
-                    "hl": "ru",
-                    "gl": "RU"
-                }
-            },
-            "browseId": "VLLM"
-        });
+        let limit = max_tracks.clamp(1, 100);
+        let bearer = has_bearer(&headers);
         let client = self.host.client().await?;
-        let data = post_ytm_auth(&client, "browse", &body, headers).await?;
-        self.note_visitor(&data);
-        Ok(parse_ytm_playlist_tracks(
-            &data,
-            max_tracks.clamp(1, 100),
-            true,
-        ))
+        let mut last_err: Option<String> = None;
+
+        // 1. Try WEB_REMIX on music.youtube.com (preserves Bearer or re-signs SAPISIDHASH for music.youtube.com)
+        for bid in ["VLLM", "FEmusic_liked_videos"] {
+            let body = json!({
+                "context": {
+                    "client": {
+                        "clientName": "WEB_REMIX",
+                        "clientVersion": YTM_VERSION,
+                        "hl": "ru",
+                        "gl": "RU"
+                    }
+                },
+                "browseId": bid
+            });
+            match post_ytm_auth(
+                &client,
+                "browse",
+                &body,
+                headers.clone(),
+                "67",
+                YTM_VERSION,
+                WEB_AGENT,
+            )
+            .await
+            {
+                Ok(data) => {
+                    self.note_visitor(&data);
+                    let tracks = parse_ytm_playlist_tracks(&data, limit, true);
+                    if !tracks.is_empty() {
+                        log::info!(
+                            "YouTube: ytm_liked_tracks via WEB_REMIX/{bid} -> {} tracks",
+                            tracks.len()
+                        );
+                        return Ok(tracks);
+                    }
+                }
+                Err(e) if e.contains("войти заново") => return Err(e),
+                Err(e) => {
+                    log::warn!("YouTube: ytm_liked_tracks WEB_REMIX/{bid} failed: {e}");
+                    last_err = Some(e);
+                }
+            }
+        }
+
+        // 2. If OAuth Bearer is used and WEB_REMIX failed or was empty, try TVHTML5 on music.youtube.com
+        if bearer {
+            for bid in ["VLLM", "FEmusic_liked_videos"] {
+                let body = json!({
+                    "context": {
+                        "client": {
+                            "clientName": "TVHTML5",
+                            "clientVersion": TV_BROWSE_VERSION,
+                            "hl": "ru",
+                            "gl": "RU",
+                            "platform": "TV",
+                            "deviceMake": "Samsung",
+                            "deviceModel": "SmartTV"
+                        }
+                    },
+                    "browseId": bid
+                });
+                match post_ytm_auth(
+                    &client,
+                    "browse",
+                    &body,
+                    headers.clone(),
+                    "7",
+                    TV_BROWSE_VERSION,
+                    TV_AGENT,
+                )
+                .await
+                {
+                    Ok(data) => {
+                        self.note_visitor(&data);
+                        let mut tracks = parse_ytm_playlist_tracks(&data, limit, true);
+                        if tracks.is_empty() {
+                            organic_limit(
+                                browse_contents(&data),
+                                &mut tracks,
+                                &mut HashSet::new(),
+                                0,
+                                limit,
+                            );
+                        }
+                        if !tracks.is_empty() {
+                            log::info!(
+                                "YouTube: ytm_liked_tracks via TVHTML5/{bid} -> {} tracks",
+                                tracks.len()
+                            );
+                            return Ok(tracks);
+                        }
+                    }
+                    Err(e) if e.contains("войти заново") => return Err(e),
+                    Err(e) => {
+                        log::warn!("YouTube: ytm_liked_tracks TVHTML5/{bid} failed: {e}");
+                        last_err = last_err.or(Some(e));
+                    }
+                }
+            }
+        }
+
+        if let Some(err) = last_err {
+            return Err(err);
+        }
+        Ok(Vec::new())
     }
 
     pub async fn liked_tracks(
@@ -776,7 +865,13 @@ impl Remote {
         }
         for id in ["LM", "LL"] {
             match self.playlist_tracks(id, headers.clone(), max_tracks).await {
-                Ok(tracks) if !tracks.is_empty() => return Ok(tracks),
+                Ok(tracks) if !tracks.is_empty() => {
+                    log::info!(
+                        "YouTube: liked_tracks via playlist/{id} -> {}",
+                        tracks.len()
+                    );
+                    return Ok(tracks);
+                }
                 Ok(_) => {}
                 Err(e) if e.contains("войти заново") => return Err(e),
                 Err(e) => last_err = last_err.or(Some(e)),
@@ -784,7 +879,10 @@ impl Remote {
         }
         if bearer {
             match self.data_api_liked(&headers, max_tracks).await {
-                Ok(tracks) => return Ok(tracks),
+                Ok(tracks) => {
+                    log::info!("YouTube: liked_tracks via data_api -> {}", tracks.len());
+                    return Ok(tracks);
+                }
                 Err(e) if e.contains("войти заново") => return Err(e),
                 Err(e) => last_err = last_err.or(Some(e)),
             }
@@ -1141,24 +1239,66 @@ async fn post_ytm_auth(
     path: &str,
     body: &Value,
     headers: HeaderMap,
+    client_name_id: &str,
+    client_version: &str,
+    user_agent: &str,
 ) -> Result<Value, String> {
+    let bearer = has_bearer(&headers);
+    let resigned_auth = if !bearer {
+        headers
+            .get(reqwest::header::COOKIE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|c| {
+                crate::account::sapisid_auth_from_cookie_header(c, "https://music.youtube.com")
+            })
+    } else {
+        None
+    };
+
     let mut req = client
         .post(format!(
             "https://music.youtube.com/youtubei/v1/{path}?prettyPrint=false"
         ))
         .timeout(Duration::from_secs(8))
         .json(body);
+
     for (name, value) in &headers {
         let lower = name.as_str().to_ascii_lowercase();
-        if matches!(lower.as_str(), "origin" | "referer" | "user-agent" | "host") {
+        if matches!(
+            lower.as_str(),
+            "origin"
+                | "referer"
+                | "x-origin"
+                | "user-agent"
+                | "host"
+                | "x-youtube-client-name"
+                | "x-youtube-client-version"
+        ) {
+            continue;
+        }
+        if resigned_auth.is_some() && lower == "authorization" {
             continue;
         }
         req = req.header(name, value);
     }
+
+    if let Some(auth_val) = resigned_auth {
+        if let Ok(mut hv) = reqwest::header::HeaderValue::from_str(&auth_val) {
+            hv.set_sensitive(true);
+            req = req.header(reqwest::header::AUTHORIZATION, hv);
+        }
+    }
+    if bearer {
+        req = req.header("X-Goog-Request-Time", (now() / 1000).to_string());
+    }
+
     let response = req
         .header("Origin", "https://music.youtube.com")
         .header("Referer", "https://music.youtube.com/")
-        .header("User-Agent", WEB_AGENT)
+        .header("X-Origin", "https://music.youtube.com")
+        .header("X-YouTube-Client-Name", client_name_id)
+        .header("X-YouTube-Client-Version", client_version)
+        .header("User-Agent", user_agent)
         .send()
         .await
         .map_err(|_| "Нет соединения с YouTube Music")?;
