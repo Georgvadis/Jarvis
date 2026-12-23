@@ -639,346 +639,371 @@
   <div class="canvas-body canvas-flow">
     {#if tab === "general"}
       <div class="canvas-kicker">Среда</div>
-      <div class="canvas-s-row">
-        <div class="canvas-s-label">
-          <b>Город</b>
-          <small>Для прогноза погоды и утреннего брифинга</small>
+      <div class="canvas-group">
+        <div class="canvas-s-row">
+          <span class="canvas-s-ic" aria-hidden="true">{@html icon("globe")}</span>
+          <div class="canvas-s-label">
+            <b>Город</b>
+            <small>Для прогноза погоды и утреннего брифинга</small>
+          </div>
+          <input id="s-city" class="canvas-inline-input" type="text" autocomplete="off" value={settings.city || ""} disabled={pending.has("city")}
+            aria-label="Город" placeholder="Например, Москва" onchange={(event) => saveText(event, "city")}>
         </div>
-        <input id="s-city" class="canvas-inline-input" type="text" autocomplete="off" value={settings.city || ""} disabled={pending.has("city")}
-          aria-label="Город" placeholder="Например, Москва" onchange={(event) => saveText(event, "city")}>
-      </div>
-      <div class="canvas-s-row">
-        <div class="canvas-s-label">
-          <b>Часовой пояс</b>
-          <small>Время в журнале и на табло колонки</small>
+        <div class="canvas-s-row">
+          <span class="canvas-s-ic" aria-hidden="true">{@html icon("clock")}</span>
+          <div class="canvas-s-label">
+            <b>Часовой пояс</b>
+            <small>Время в журнале и на табло колонки</small>
+          </div>
+          <select id="s-tz" class="canvas-inline-input" aria-label="Часовой пояс" value={timezone} disabled={pending.has("timezone")} onchange={saveTimezone}>
+            {#if !timezones.some(([id]) => id === timezone)}
+              <option value={timezone}>{timezone}</option>
+            {/if}
+            {#each timezones as [id, label] (id)}<option value={id}>{label}</option>{/each}
+          </select>
         </div>
-        <select id="s-tz" class="canvas-inline-input" aria-label="Часовой пояс" value={timezone} disabled={pending.has("timezone")} onchange={saveTimezone}>
-          {#if !timezones.some(([id]) => id === timezone)}
-            <option value={timezone}>{timezone}</option>
-          {/if}
-          {#each timezones as [id, label] (id)}<option value={id}>{label}</option>{/each}
-        </select>
-      </div>
-      <div class="canvas-s-row">
-        <div class="canvas-s-label"><b>Язык общения</b></div>
-        <div class="seg" role="group" aria-label="Язык общения">
-          {#each languages as [id, label] (id)}
-            <button type="button" class:on={language === id} aria-pressed={language === id}
-              disabled={pending.has("language")} onclick={() => saveLanguage(id, label)}>{id ? label : "Авто"}</button>
-          {/each}
+        <div class="canvas-s-row">
+          <span class="canvas-s-ic" aria-hidden="true">{@html icon("voice")}</span>
+          <div class="canvas-s-label"><b>Язык общения</b></div>
+          <div class="seg" role="group" aria-label="Язык общения">
+            {#each languages as [id, label] (id)}
+              <button type="button" class:on={language === id} aria-pressed={language === id}
+                disabled={pending.has("language")} onclick={() => saveLanguage(id, label)}>{id ? label : "Авто"}</button>
+            {/each}
+          </div>
         </div>
       </div>
 
       <div class="canvas-kicker">Устройство и Алиса</div>
-      <div class="canvas-s-row">
-        <div class="canvas-s-label">
-          <b>Свои часы на табло</b>
-          <small>Рисовать время силами Jarvis вместо часов Алисы</small>
+      <div class="canvas-group">
+        <div class="canvas-s-row">
+          <span class="canvas-s-ic" aria-hidden="true">{@html icon("clock")}</span>
+          <div class="canvas-s-label">
+            <b>Свои часы на табло</b>
+            <small>Рисовать время силами Jarvis вместо часов Алисы</small>
+          </div>
+          {@render switchOnly("own_clock", !!settings.own_clock,
+            (value) => saveToggle("own_clock", value, "Свои часы на табло включены", "Свои часы на табло выключены"),
+            "Свои часы на табло")}
         </div>
-        {@render switchOnly("own_clock", !!settings.own_clock,
-          (value) => saveToggle("own_clock", value, "Свои часы на табло включены", "Свои часы на табло выключены"),
-          "Свои часы на табло")}
-      </div>
-      <div class="canvas-s-row">
-        <div class="canvas-s-label">
-          <b>Яндекс Музыка через Алису</b>
-          <small>Выключено — вся музыка играет через YouTube</small>
+        <div class="canvas-s-row">
+          <span class="canvas-s-ic" aria-hidden="true">{@html icon("music")}</span>
+          <div class="canvas-s-label">
+            <b>Яндекс Музыка через Алису</b>
+            <small>Выключено — вся музыка играет через YouTube</small>
+          </div>
+          {@render switchOnly("yandexmusic", yandexOn,
+            (value) => saveService("yandexmusic", "Яндекс Музыка", value),
+            "Яндекс Музыка через Алису")}
         </div>
-        {@render switchOnly("yandexmusic", yandexOn,
-          (value) => saveService("yandexmusic", "Яндекс Музыка", value),
-          "Яндекс Музыка через Алису")}
-      </div>
-      <div class="canvas-s-row">
-        <div class="canvas-s-label">
-          <b>Отключить микрофон Алисы</b>
-          <small>Алиса не перехватывает голос и быстрые команды</small>
+        <div class="canvas-s-row">
+          <span class="canvas-s-ic" aria-hidden="true">{@html icon("mic")}</span>
+          <div class="canvas-s-label">
+            <b>Отключить микрофон Алисы</b>
+            <small>Алиса не перехватывает голос и быстрые команды</small>
+          </div>
+          {@render switchOnly("mute_alice_mic", !!settings.mute_alice_mic,
+            (value) => saveToggle("mute_alice_mic", value, "Алиса больше не перехватывает голос", "Микрофон Алисы снова включён"),
+            "Отключить микрофон Алисы")}
         </div>
-        {@render switchOnly("mute_alice_mic", !!settings.mute_alice_mic,
-          (value) => saveToggle("mute_alice_mic", value, "Алиса больше не перехватывает голос", "Микрофон Алисы снова включён"),
-          "Отключить микрофон Алисы")}
       </div>
     {:else if tab === "voice"}
       <div class="canvas-kicker">Активация</div>
-      {#if settings.wake_training}
+      <div class="canvas-group">
+        {#if settings.wake_training}
+          <div class="canvas-s-row">
+            <span class="canvas-s-ic" aria-hidden="true">{@html icon("mic")}</span>
+            <div class="canvas-s-label">
+              <b>Слово активации</b>
+              <small>Активный профиль распознавания</small>
+            </div>
+            <div class="canvas-s-ctl">
+              <select id="s-wake-profile" aria-label="Слово активации" value={selected} disabled={!profiles || pending.has("wake_profile")} onchange={changeProfile}>
+                {#each profiles || [] as profile (profile.id)}
+                  <option value={profile.id}>{modelLabel(profile)}</option>
+                {:else}
+                  <option value={selected}>{word}</option>
+                {/each}
+              </select>
+              <a class="canvas-text-link" href="/training">Обучить →</a>
+            </div>
+          </div>
+          {#if profileError}<p class="err" role="alert">{profileError}</p>{/if}
+        {/if}
         <div class="canvas-s-row">
+          <span class="canvas-s-ic" aria-hidden="true">{@html icon("voice")}</span>
           <div class="canvas-s-label">
-            <b>Слово активации</b>
-            <small>Активный профиль распознавания</small>
+            <b>Откликаться на «{word}»</b>
+            <small>Выключите, если нужен только запуск кнопкой</small>
           </div>
-          <div class="canvas-s-ctl">
-            <select id="s-wake-profile" aria-label="Слово активации" value={selected} disabled={!profiles || pending.has("wake_profile")} onchange={changeProfile}>
-              {#each profiles || [] as profile (profile.id)}
-                <option value={profile.id}>{modelLabel(profile)}</option>
-              {:else}
-                <option value={selected}>{word}</option>
-              {/each}
-            </select>
-            <a class="canvas-text-link" href="/training">Обучить →</a>
-          </div>
+          {@render switchOnly("wake_enabled", !!settings.wake_enabled,
+            (value) => saveToggle("wake_enabled", value, "Джарвис снова слушает", "Джарвис больше не откликается на слово"),
+            `Откликаться на «${word}»`)}
         </div>
-        {#if profileError}<p class="err" role="alert">{profileError}</p>{/if}
-      {/if}
-      <div class="canvas-s-row">
-        <div class="canvas-s-label">
-          <b>Откликаться на «{word}»</b>
-          <small>Выключите, если нужен только запуск кнопкой</small>
-        </div>
-        {@render switchOnly("wake_enabled", !!settings.wake_enabled,
-          (value) => saveToggle("wake_enabled", value, "Джарвис снова слушает", "Джарвис больше не откликается на слово"),
-          `Откликаться на «${word}»`)}
       </div>
 
       <div class="canvas-kicker">Характер и звук</div>
-      <div class="canvas-s-row">
-        <div class="canvas-s-label">
-          <b>Авто-режим «Шёпот»</b>
-          <small>Приглушает ответ, если говорить тихо</small>
+      <div class="canvas-group">
+        <div class="canvas-s-row">
+          <span class="canvas-s-ic" aria-hidden="true">{@html icon("moon")}</span>
+          <div class="canvas-s-label">
+            <b>Авто-режим «Шёпот»</b>
+            <small>Приглушает ответ, если говорить тихо</small>
+          </div>
+          {@render switchOnly("whisper_mode", settings.whisper_mode !== false,
+            (value) => saveToggle("whisper_mode", value, "Авто-режим «Шёпот» включён", "Авто-режим «Шёпот» выключен"),
+            "Авто-режим «Шёпот»")}
         </div>
-        {@render switchOnly("whisper_mode", settings.whisper_mode !== false,
-          (value) => saveToggle("whisper_mode", value, "Авто-режим «Шёпот» включён", "Авто-режим «Шёпот» выключен"),
-          "Авто-режим «Шёпот»")}
-      </div>
-      <div class="canvas-s-row">
-        <div class="canvas-s-label">
-          <b>Живые эмоции и SFX</b>
-          <small>Интонации и короткие звуковые эффекты</small>
+        <div class="canvas-s-row">
+          <span class="canvas-s-ic" aria-hidden="true">{@html icon("sparkles")}</span>
+          <div class="canvas-s-label">
+            <b>Живые эмоции и SFX</b>
+            <small>Интонации и короткие звуковые эффекты</small>
+          </div>
+          {@render switchOnly("expressive_mode", settings.expressive_mode !== false,
+            (value) => saveToggle("expressive_mode", value, "Эмоции и эффекты включены", "Эмоции и эффекты выключены"),
+            "Живые эмоции и SFX")}
         </div>
-        {@render switchOnly("expressive_mode", settings.expressive_mode !== false,
-          (value) => saveToggle("expressive_mode", value, "Эмоции и эффекты включены", "Эмоции и эффекты выключены"),
-          "Живые эмоции и SFX")}
-      </div>
-      <div class="canvas-s-row">
-        <div class="canvas-s-label">
-          <b>Звук отклика</b>
-          <small>Сигнал сразу после окончания вашей фразы</small>
-        </div>
-        <div class="canvas-s-ctl">
-          {#if settings.thinking_sound !== false}
-            <div class="seg" role="group" aria-label="Звуковая тема отклика">
-              {#each soundThemes as [id, label] (id)}
-                {@const currentTheme = settings.sound_theme || "scifi"}
-                <button type="button" class:on={currentTheme === id} aria-pressed={currentTheme === id}
-                  disabled={pending.has("sound_theme")}
-                  onclick={() => {
-                    void save("sound_theme", () => ({ sound_theme: id }), `Звук: ${label}`);
-                    void api("POST", "/api/sound-preview", { theme: id }, { signal }).catch(() => {});
-                  }}>{id === "scifi" ? "Sci-Fi" : id === "minimal" ? "Мин." : label}</button>
-              {/each}
-            </div>
-          {/if}
-          {@render switchOnly("thinking_sound", settings.thinking_sound !== false,
-            (value) => saveToggle("thinking_sound", value, "Звук отклика включён", "Звук отклика выключен"),
-            "Звук отклика")}
+        <div class="canvas-s-row">
+          <span class="canvas-s-ic" aria-hidden="true">{@html icon("music")}</span>
+          <div class="canvas-s-label">
+            <b>Звук отклика</b>
+            <small>Сигнал после окончания фразы</small>
+          </div>
+          <div class="canvas-s-ctl">
+            {#if settings.thinking_sound !== false}
+              <div class="seg" role="group" aria-label="Звуковая тема отклика">
+                {#each soundThemes as [id, label] (id)}
+                  {@const currentTheme = settings.sound_theme || "scifi"}
+                  <button type="button" class:on={currentTheme === id} aria-pressed={currentTheme === id}
+                    disabled={pending.has("sound_theme")}
+                    onclick={() => {
+                      void save("sound_theme", () => ({ sound_theme: id }), `Звук: ${label}`);
+                      void api("POST", "/api/sound-preview", { theme: id }, { signal }).catch(() => {});
+                    }}>{id === "scifi" ? "Sci-Fi" : id === "minimal" ? "Мин." : label}</button>
+                {/each}
+              </div>
+            {/if}
+            {@render switchOnly("thinking_sound", settings.thinking_sound !== false,
+              (value) => saveToggle("thinking_sound", value, "Звук отклика включён", "Звук отклика выключен"),
+              "Звук отклика")}
+          </div>
         </div>
       </div>
 
       <div class="canvas-kicker">Инженерное</div>
-      <details class="canvas-disc">
-        <summary>
-          <span class="canvas-disc-title"><span class="canvas-disc-chev" aria-hidden="true">▸</span>Калибровка и диагностика</span>
-          <span class="station-acc-status">+{settings.mic_gain_db ?? 0} дБ · VAD {vadThreshold} · {vadSilenceSec} с</span>
-        </summary>
-        <div class="canvas-disc-body">
-          <div class="canvas-row-block">
-            <div class={styles.vuHead}>
-              <span>Живой уровень микрофона</span>
-              <b class="val">{micPeak} / порог {vadThreshold}</b>
-            </div>
-            <progress class="station-vu-prog" class:hot={micPeak > vadThreshold} max="3000" value={Math.min(3000, micPeak)}></progress>
-          </div>
-          {#each ranges as range (range.key)}
-            {@const value = rangesInEdit[range.key] ?? settings[range.key] ?? range.min}
+      <div class="canvas-group">
+        <details class="canvas-disc">
+          <summary>
+            <span class="canvas-disc-title"><span class="canvas-disc-chev" aria-hidden="true">▸</span>{@html icon("sliders")} Калибровка и диагностика</span>
+            <span class="station-acc-status">+{settings.mic_gain_db ?? 0} дБ · VAD {vadThreshold} · {vadSilenceSec} с</span>
+          </summary>
+          <div class="canvas-disc-body">
             <div class="canvas-row-block">
-              <span class="lbl">
-                <span id={"label-" + range.key}>{range.label}</span>
-                {@html tip(range.hint)}
-                <b class="val" aria-hidden="true">{range.format(value)}</b>
-              </span>
-              <div use:mountRange={range} role="slider" aria-labelledby={"label-" + range.key}
-                aria-valuemin={range.min} aria-valuemax={range.max} aria-valuenow={value}
-                aria-disabled={pending.has(range.key)}></div>
-              <div class={styles.scale}><span>{range.low}</span><span>{range.high}</span></div>
-            </div>
-          {/each}
-          {#if !state.speaker.wake_model}
-            <p class="note">Модель слова ещё не установлена — пока Джарвиса можно позвать кнопкой «Поговорить».</p>
-          {/if}
-
-          <div class="canvas-row-block">
-            <div class="canvas-s-row canvas-s-row-tight">
-              <div class="canvas-s-label">
-                <b>Быстрый голосовой отклик</b>
-                <small>Короткая фраза из локального кеша после слова активации</small>
+              <div class={styles.vuHead}>
+                <span>Живой уровень микрофона</span>
+                <b class="val">{micPeak} / порог {vadThreshold}</b>
               </div>
-              {@render switchOnly("wake_reply_enabled", settings.wake_reply_enabled !== false,
-                (value) => void toggleWakeReply(value),
-                "Быстрый голосовой отклик")}
+              <progress class="station-vu-prog" class:hot={micPeak > vadThreshold} max="3000" value={Math.min(3000, micPeak)}></progress>
             </div>
-            {#if wakeReplies && (settings.wake_reply_enabled !== false || wakeReplies.ready > 0 || wakeReplies.running)}
-              {@const missingCount = Math.max(0, (wakeReplies.total || 12) - (wakeReplies.ready || 0))}
-              {@const voiceLbl = cleanVoiceLabel(wakeReplies.voice)}
-              <div class="wr-box">
-                <div class="wr-head">
-                  <span>
-                    {#if wakeReplies.running}
-                      Генерирую отклики: <b>{wakeReplies.done} из {wakeReplies.total}</b> · {voiceLbl}
-                    {:else}
-                      В кеше: <b>{wakeReplies.ready} из {wakeReplies.total}</b> фраз · {voiceLbl}
-                    {/if}
-                  </span>
-                </div>
-                {#if wakeReplies.error}
-                  <p class="err" role="alert">{wakeReplies.error}</p>
-                {/if}
-                {#if !wakeReplies.can_generate && wakeReplies.missing}
-                  <p class="note">{wakeReplies.missing}</p>
-                {:else if wakeReplies.running}
-                  <div class="row">
-                    <button type="button" class="btn sm ghost" disabled={wakeBusy} onclick={cancelWakeGenerate}>{@html icon("stop", "solid")}Остановить</button>
-                  </div>
-                {:else if showWakeConfirm && missingCount > 0}
-                  <div class="wr-warn">
-                    <p>
-                      Будет сгенерировано <b>{missingCount}</b> коротких фраз голосом «{voiceLbl}» через <b>{wakeReplies.engine_name}</b>.
-                    </p>
-                    <div class="row">
-                      <button type="button" class="btn sm primary" disabled={wakeBusy} onclick={startWakeGenerate}>{@html icon("sparkles")}Сгенерировать</button>
-                      <button type="button" class="btn sm ghost" disabled={wakeBusy} onclick={() => { showWakeConfirm = false; }}>{@html icon("x")}Не сейчас</button>
-                    </div>
-                  </div>
-                {:else}
-                  <div class="row">
-                    {#if missingCount > 0}
-                      <button type="button" class="btn sm" disabled={wakeBusy} onclick={() => { showWakeConfirm = true; }}>
-                        {@html icon("sparkles")}{wakeReplies.ready > 0 ? `Догенерировать (${missingCount})` : `Сгенерировать (${missingCount})`}
-                      </button>
-                    {/if}
-                    {#if wakeReplies.ready > 0}
-                      {#if confirmWakeClear}
-                        <div class="inline-confirm" role="alert">
-                          <span>Очистить кеш?</span>
-                          <button type="button" class="btn sm danger" disabled={wakeBusy} onclick={clearWakeCache}>{@html icon("check")}Очистить</button>
-                          <button type="button" class="btn sm ghost" disabled={wakeBusy} onclick={() => { confirmWakeClear = false; }}>{@html icon("x")}Отмена</button>
-                        </div>
-                      {:else}
-                        <button type="button" class="btn sm ghost danger" disabled={wakeBusy} onclick={() => { confirmWakeClear = true; }}>{@html icon("trash")}Очистить</button>
-                      {/if}
-                    {/if}
-                  </div>
-                {/if}
+            {#each ranges as range (range.key)}
+              {@const value = rangesInEdit[range.key] ?? settings[range.key] ?? range.min}
+              <div class="canvas-row-block">
+                <span class="lbl">
+                  <span id={"label-" + range.key}>{range.label}</span>
+                  {@html tip(range.hint)}
+                  <b class="val" aria-hidden="true">{range.format(value)}</b>
+                </span>
+                <div use:mountRange={range} role="slider" aria-labelledby={"label-" + range.key}
+                  aria-valuemin={range.min} aria-valuemax={range.max} aria-valuenow={value}
+                  aria-disabled={pending.has(range.key)}></div>
+                <div class={styles.scale}><span>{range.low}</span><span>{range.high}</span></div>
               </div>
+            {/each}
+            {#if !state.speaker.wake_model}
+              <p class="note">Модель слова ещё не установлена — пока Джарвиса можно позвать кнопкой «Поговорить».</p>
             {/if}
-          </div>
 
-          <div class="canvas-s-row canvas-s-row-tight">
-            <div class="canvas-s-label"><b>Перебивать ответ словом «{word}»</b></div>
-            {@render switchOnly("wake_interrupt", settings.wake_interrupt !== false,
-              (value) => saveToggle("wake_interrupt", value, "Слово активации перебивает ответ", "Слово активации не перебивает ответ"),
-              `Перебивать ответ словом «${word}»`)}
+            <div class="canvas-row-block">
+              <div class="canvas-s-row canvas-s-row-tight">
+                <div class="canvas-s-label">
+                  <b>Быстрый голосовой отклик</b>
+                  <small>Короткая фраза из локального кеша после слова активации</small>
+                </div>
+                {@render switchOnly("wake_reply_enabled", settings.wake_reply_enabled !== false,
+                  (value) => void toggleWakeReply(value),
+                  "Быстрый голосовой отклик")}
+              </div>
+              {#if wakeReplies && (settings.wake_reply_enabled !== false || wakeReplies.ready > 0 || wakeReplies.running)}
+                {@const missingCount = Math.max(0, (wakeReplies.total || 12) - (wakeReplies.ready || 0))}
+                {@const voiceLbl = cleanVoiceLabel(wakeReplies.voice)}
+                <div class="wr-box">
+                  <div class="wr-head">
+                    <span>
+                      {#if wakeReplies.running}
+                        Генерирую отклики: <b>{wakeReplies.done} из {wakeReplies.total}</b> · {voiceLbl}
+                      {:else}
+                        В кеше: <b>{wakeReplies.ready} из {wakeReplies.total}</b> фраз · {voiceLbl}
+                      {/if}
+                    </span>
+                  </div>
+                  {#if wakeReplies.error}
+                    <p class="err" role="alert">{wakeReplies.error}</p>
+                  {/if}
+                  {#if !wakeReplies.can_generate && wakeReplies.missing}
+                    <p class="note">{wakeReplies.missing}</p>
+                  {:else if wakeReplies.running}
+                    <div class="row">
+                      <button type="button" class="btn sm ghost" disabled={wakeBusy} onclick={cancelWakeGenerate}>{@html icon("stop", "solid")}Остановить</button>
+                    </div>
+                  {:else if showWakeConfirm && missingCount > 0}
+                    <div class="wr-warn">
+                      <p>
+                        Будет сгенерировано <b>{missingCount}</b> коротких фраз голосом «{voiceLbl}» через <b>{wakeReplies.engine_name}</b>.
+                      </p>
+                      <div class="row">
+                        <button type="button" class="btn sm primary" disabled={wakeBusy} onclick={startWakeGenerate}>{@html icon("sparkles")}Сгенерировать</button>
+                        <button type="button" class="btn sm ghost" disabled={wakeBusy} onclick={() => { showWakeConfirm = false; }}>{@html icon("x")}Не сейчас</button>
+                      </div>
+                    </div>
+                  {:else}
+                    <div class="row">
+                      {#if missingCount > 0}
+                        <button type="button" class="btn sm" disabled={wakeBusy} onclick={() => { showWakeConfirm = true; }}>
+                          {@html icon("sparkles")}{wakeReplies.ready > 0 ? `Догенерировать (${missingCount})` : `Сгенерировать (${missingCount})`}
+                        </button>
+                      {/if}
+                      {#if wakeReplies.ready > 0}
+                        {#if confirmWakeClear}
+                          <div class="inline-confirm" role="alert">
+                            <span>Очистить кеш?</span>
+                            <button type="button" class="btn sm danger" disabled={wakeBusy} onclick={clearWakeCache}>{@html icon("check")}Очистить</button>
+                            <button type="button" class="btn sm ghost" disabled={wakeBusy} onclick={() => { confirmWakeClear = false; }}>{@html icon("x")}Отмена</button>
+                          </div>
+                        {:else}
+                          <button type="button" class="btn sm ghost danger" disabled={wakeBusy} onclick={() => { confirmWakeClear = true; }}>{@html icon("trash")}Очистить</button>
+                        {/if}
+                      {/if}
+                    </div>
+                  {/if}
+                </div>
+              {/if}
+            </div>
+
+            <div class="canvas-s-row canvas-s-row-tight">
+              <div class="canvas-s-label"><b>Перебивать ответ словом «{word}»</b></div>
+              {@render switchOnly("wake_interrupt", settings.wake_interrupt !== false,
+                (value) => saveToggle("wake_interrupt", value, "Слово активации перебивает ответ", "Слово активации не перебивает ответ"),
+                `Перебивать ответ словом «${word}»`)}
+            </div>
+            <div class="canvas-s-row canvas-s-row-tight">
+              <div class="canvas-s-label"><b>Проверять имя перед ответом (STT)</b></div>
+              {@render switchOnly("wake_check", settings.wake_check !== false,
+                (value) => saveToggle("wake_check", value, "Проверка имени перед ответом включена", "Проверка имени отключена"),
+                "Проверять имя перед ответом")}
+            </div>
+            <div class="canvas-s-row canvas-s-row-tight">
+              <div class="canvas-s-label"><b>Озвучивать ошибки Алисой</b></div>
+              {@render switchOnly("voice_error_alice", settings.voice_error_alice !== false,
+                (value) => saveToggle("voice_error_alice", value, "Алиса сообщит, если голосовой ИИ не ответит", "Голосовые уведомления об ошибках выключены"),
+                "Озвучивать ошибки Алисой")}
+            </div>
           </div>
-          <div class="canvas-s-row canvas-s-row-tight">
-            <div class="canvas-s-label"><b>Проверять имя перед ответом (STT)</b></div>
-            {@render switchOnly("wake_check", settings.wake_check !== false,
-              (value) => saveToggle("wake_check", value, "Проверка имени перед ответом включена", "Проверка имени отключена"),
-              "Проверять имя перед ответом")}
-          </div>
-          <div class="canvas-s-row canvas-s-row-tight">
-            <div class="canvas-s-label"><b>Озвучивать ошибки Алисой</b></div>
-            {@render switchOnly("voice_error_alice", settings.voice_error_alice !== false,
-              (value) => saveToggle("voice_error_alice", value, "Алиса сообщит, если голосовой ИИ не ответит", "Голосовые уведомления об ошибках выключены"),
-              "Озвучивать ошибки Алисой")}
-          </div>
-        </div>
-      </details>
+        </details>
+      </div>
     {:else if tab === "light"}
       <div class="canvas-kicker">Ночной режим</div>
-      <div class="canvas-row-block">
+      <div class="canvas-group canvas-group-pad">
         <NightMode {night} now={settings.night_now} leds={state.speaker.leds} {pending} save={saveNight} embedded={true} />
       </div>
 
       <div class="canvas-kicker">Подсветка кольца</div>
-      <div class="canvas-s-row">
-        <div class="canvas-s-label">
-          <b>Быстрые оттенки</b>
-          <small>Мгновенное превью на кольце сверху</small>
+      <div class="canvas-group">
+        <div class="canvas-s-row">
+          <span class="canvas-s-ic" aria-hidden="true">{@html icon("sun")}</span>
+          <div class="canvas-s-label">
+            <b>Быстрые оттенки</b>
+            <small>Мгновенное превью на кольце сверху</small>
+          </div>
+          <div class="station-swatches">
+            {#each RING_PRESETS as preset (preset.id)}
+              <button
+                type="button"
+                class={["station-swatch", `swatch-${preset.id}`, { on: ringPreset === preset.id }]}
+                aria-label={preset.label}
+                aria-pressed={ringPreset === preset.id}
+                title={preset.label}
+                onclick={() => selectRing(preset)}
+              ></button>
+            {/each}
+          </div>
         </div>
-        <div class="station-swatches">
-          {#each RING_PRESETS as preset (preset.id)}
-            <button
-              type="button"
-              class={["station-swatch", `swatch-${preset.id}`, { on: ringPreset === preset.id }]}
-              aria-label={preset.label}
-              aria-pressed={ringPreset === preset.id}
-              title={preset.label}
-              onclick={() => selectRing(preset)}
-            ></button>
-          {/each}
-        </div>
-      </div>
 
-      <details class="canvas-disc">
-        <summary>
-          <span class="canvas-disc-title"><span class="canvas-disc-chev" aria-hidden="true">▸</span>Свой цвет, яркость и эффект</span>
-          <span class="station-acc-status">Расширенные</span>
-        </summary>
-        <div class="canvas-disc-body studio-stack"><Lighting /></div>
-      </details>
+        <details class="canvas-disc">
+          <summary>
+            <span class="canvas-disc-title"><span class="canvas-disc-chev" aria-hidden="true">▸</span>Свой цвет, яркость и эффект</span>
+            <span class="station-acc-status">Расширенные</span>
+          </summary>
+          <div class="canvas-disc-body studio-stack"><Lighting /></div>
+        </details>
+      </div>
     {:else if tab === "integrations"}
       <div class="canvas-kicker">Подключённые модули</div>
+      <div class="canvas-group">
+        <details class="canvas-disc">
+          <summary>
+            <span class="canvas-disc-title"><span class="canvas-disc-chev" aria-hidden="true">▸</span>{@html icon("monitor")} ПК-компаньон</span>
+            <span class="station-acc-status" class:on={!!settings.pc_agent_url}>
+              {settings.pc_agent_url ? "Настроен" : "Не задан"}
+            </span>
+          </summary>
+          <div class="canvas-disc-body studio-stack">{@render pcFields()}</div>
+        </details>
 
-      <details class="canvas-disc">
-        <summary>
-          <span class="canvas-disc-title"><span class="canvas-disc-chev" aria-hidden="true">▸</span>{@html icon("monitor")} ПК-компаньон</span>
-          <span class="station-acc-status" class:on={!!settings.pc_agent_url}>
-            {settings.pc_agent_url ? "Настроен" : "Не задан"}
-          </span>
-        </summary>
-        <div class="canvas-disc-body studio-stack">{@render pcFields()}</div>
-      </details>
+        <details class="canvas-disc">
+          <summary>
+            <span class="canvas-disc-title"><span class="canvas-disc-chev" aria-hidden="true">▸</span>{@html icon("radar")} Присутствие дома</span>
+            <span class="station-acc-status" class:on={presenceInfo.state === "home"}>
+              {presenceInfo.configured ? (presenceInfo.state === "home" ? "Дома" : presenceInfo.state === "away" ? "Не дома" : "Проверка") : "Не задано"}
+            </span>
+          </summary>
+          <div class="canvas-disc-body studio-stack">{@render presenceFields()}</div>
+        </details>
 
-      <details class="canvas-disc">
-        <summary>
-          <span class="canvas-disc-title"><span class="canvas-disc-chev" aria-hidden="true">▸</span>{@html icon("radar")} Присутствие дома</span>
-          <span class="station-acc-status" class:on={presenceInfo.state === "home"}>
-            {presenceInfo.configured ? (presenceInfo.state === "home" ? "Дома" : presenceInfo.state === "away" ? "Не дома" : "Проверка") : "Не задано"}
-          </span>
-        </summary>
-        <div class="canvas-disc-body studio-stack">{@render presenceFields()}</div>
-      </details>
+        <details class="canvas-disc">
+          <summary>
+            <span class="canvas-disc-title"><span class="canvas-disc-chev" aria-hidden="true">▸</span>{@html icon("sparkles")} Персональный брифинг</span>
+            <span class="station-acc-status">
+              {[briefingWeather, briefingSchedule, briefingBooks, briefingNotes].filter(Boolean).length} из 4
+            </span>
+          </summary>
+          <div class="canvas-disc-body studio-stack">{@render briefingFields()}</div>
+        </details>
 
-      <details class="canvas-disc">
-        <summary>
-          <span class="canvas-disc-title"><span class="canvas-disc-chev" aria-hidden="true">▸</span>{@html icon("sparkles")} Персональный брифинг</span>
-          <span class="station-acc-status">
-            {[briefingWeather, briefingSchedule, briefingBooks, briefingNotes].filter(Boolean).length} из 4
-          </span>
-        </summary>
-        <div class="canvas-disc-body studio-stack">{@render briefingFields()}</div>
-      </details>
+        <details class="canvas-disc">
+          <summary>
+            <span class="canvas-disc-title"><span class="canvas-disc-chev" aria-hidden="true">▸</span>{@html icon("cpu")} Локальный ИИ</span>
+            <span class="station-acc-status" class:on={ollamaInfo.online}>
+              {ollamaInfo.online ? "Онлайн" : "Офлайн"}
+            </span>
+          </summary>
+          <div class="canvas-disc-body studio-stack">{@render ollamaFields()}</div>
+        </details>
 
-      <details class="canvas-disc">
-        <summary>
-          <span class="canvas-disc-title"><span class="canvas-disc-chev" aria-hidden="true">▸</span>{@html icon("cpu")} Локальный ИИ</span>
-          <span class="station-acc-status" class:on={ollamaInfo.online}>
-            {ollamaInfo.online ? "Онлайн" : "Офлайн"}
-          </span>
-        </summary>
-        <div class="canvas-disc-body studio-stack">{@render ollamaFields()}</div>
-      </details>
-
-      <details class="canvas-disc">
-        <summary>
-          <span class="canvas-disc-title"><span class="canvas-disc-chev" aria-hidden="true">▸</span>{@html icon("note")} CyberNotes и Webhook</span>
-          <span class="station-acc-status" class:on={notesInfo.available}>
-            {notesInfo.available ? `Заметок: ${notesInfo.total_notes}` : "Недоступно"}
-          </span>
-        </summary>
-        <div class="canvas-disc-body studio-stack">
-          {@render cybernotesFields()}
-          <div class="nav-sep"></div>
-          {@render notifyFields()}
-        </div>
-      </details>
+        <details class="canvas-disc">
+          <summary>
+            <span class="canvas-disc-title"><span class="canvas-disc-chev" aria-hidden="true">▸</span>{@html icon("note")} CyberNotes и Webhook</span>
+            <span class="station-acc-status" class:on={notesInfo.available}>
+              {notesInfo.available ? `Заметок: ${notesInfo.total_notes}` : "Недоступно"}
+            </span>
+          </summary>
+          <div class="canvas-disc-body studio-stack">
+            {@render cybernotesFields()}
+            <div class="nav-sep"></div>
+            {@render notifyFields()}
+          </div>
+        </details>
+      </div>
     {/if}
   </div>
 </section>

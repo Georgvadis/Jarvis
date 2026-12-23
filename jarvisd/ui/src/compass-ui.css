@@ -14663,3 +14663,54 @@ body.hearth-lit {
     min-height: 48px;
   }
 }
+
+/* =========================================================================
+   macOS-style tight 640px centered column + subtle smoked group plates
+   Overrides .stage-surface.view > * { max-width: 1120px }
+   ========================================================================= */
+
+.stage-surface.view > .canvas-stage,
+.canvas-stage {
+  max-width: 640px !important;
+  width: 100%;
+  margin-inline: auto;
+}
+
+.canvas-kicker {
+  padding-left: 6px;
+  margin: 20px 0 8px;
+}
+
+.canvas-group {
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.028);
+  border: 1px solid var(--glass-sep);
+  padding: 0 18px;
+}
+.canvas-group-pad {
+  padding: 16px 18px;
+}
+:root[data-theme="light"] .canvas-group {
+  background: rgba(255, 255, 255, 0.78);
+  border-color: rgba(15, 23, 42, 0.08);
+}
+
+.canvas-s-ic {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--glass-inset);
+  border: 1px solid var(--glass-sep);
+  display: grid;
+  place-items: center;
+  color: var(--fg-secondary);
+  flex: none;
+}
+.canvas-s-ic .ic {
+  width: 15px;
+  height: 15px;
+}
+:root[data-theme="light"] .canvas-s-ic {
+  background: rgba(15, 23, 42, 0.04);
+  border-color: rgba(15, 23, 42, 0.08);
+}
