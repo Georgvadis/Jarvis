@@ -526,9 +526,81 @@ export function youtubeVibe(prompt, { signal } = {}) {
   return api("POST", "/api/youtube/vibe", { prompt: String(prompt || "").trim() }, { signal });
 }
 
+const YTM_HOME_KEY = "ytm_home_v1";
+const YTM_EXPLORE_KEY = "ytm_explore_v1";
+const artistCache = new Map();
+
+export function readCachedHome() {
+  if (typeof localStorage === "undefined") return null;
+  try {
+    const p = JSON.parse(localStorage.getItem(YTM_HOME_KEY) || "null");
+    return p && Array.isArray(p.shelves) ? p : null;
+  } catch {
+    return null;
+  }
+}
+
+export function youtubeHome({ continuation = "", refresh = false } = {}) {
+  const params = new URLSearchParams();
+  if (continuation) params.set("continuation", continuation);
+  if (refresh) params.set("refresh", "1");
+  const qs = params.toString();
+  return api("GET", `/api/youtube/home${qs ? `?${qs}` : ""}`).then((data) => {
+    if (!continuation && data && Array.isArray(data.shelves) && data.shelves.length) {
+      try {
+        localStorage.setItem(YTM_HOME_KEY, JSON.stringify(data));
+      } catch {}
+    }
+    return data;
+  });
+}
+
+export function readCachedExplore() {
+  if (typeof localStorage === "undefined") return null;
+  try {
+    const p = JSON.parse(localStorage.getItem(YTM_EXPLORE_KEY) || "null");
+    return p && Array.isArray(p.shelves) ? p : null;
+  } catch {
+    return null;
+  }
+}
+
+export function youtubeExplore({ params = "", refresh = false } = {}) {
+  const sp = new URLSearchParams();
+  if (params) sp.set("params", params);
+  if (refresh) sp.set("refresh", "1");
+  const qs = sp.toString();
+  return api("GET", `/api/youtube/explore${qs ? `?${qs}` : ""}`).then((data) => {
+    if (!params && data && Array.isArray(data.shelves) && data.shelves.length) {
+      try {
+        localStorage.setItem(YTM_EXPLORE_KEY, JSON.stringify(data));
+      } catch {}
+    }
+    return data;
+  });
+}
+
+export function youtubeArtist(id, { signal } = {}) {
+  const key = String(id || "").trim();
+  if (!key) return Promise.reject(new Error("Пустой ID исполнителя"));
+  if (artistCache.has(key)) return Promise.resolve(artistCache.get(key));
+  return api("GET", `/api/youtube/artist/${encodeURIComponent(key)}`, undefined, { signal }).then((data) => {
+    if (data && data.id) {
+      if (artistCache.size >= 24) {
+        const oldest = artistCache.keys().next().value;
+        artistCache.delete(oldest);
+      }
+      artistCache.set(key, data);
+    }
+    return data;
+  });
+}
+
 export function youtubeSearch({
   q,
   type = "all",
+  params: customParams = "",
+  structured = true,
   sort = "relevance",
   date = "",
   duration = "",
@@ -537,6 +609,8 @@ export function youtubeSearch({
   const params = new URLSearchParams();
   params.set("q", String(q || "").trim());
   if (type) params.set("type", type);
+  if (customParams) params.set("params", customParams);
+  if (structured) params.set("structured", "1");
   if (sort) params.set("sort", sort);
   if (date) params.set("date", date);
   if (duration && type !== "playlist") params.set("duration", duration);

@@ -2,6 +2,7 @@ mod account;
 mod media;
 mod player_script;
 mod remote;
+mod ytm;
 
 use account::{Account, COOKIES};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -1547,6 +1548,68 @@ impl Youtube {
                 self.launch_query(op, args).await
             }
             "library" => self.load_library(args["refresh"] == true).await,
+            "home" => {
+                let cont = text(&args["continuation"]).trim().to_string();
+                let refresh = args["refresh"] == true;
+                if cont.is_empty() && !refresh {
+                    let cache = self.library_cache.lock().await;
+                    if let Some((at, val)) = cache.catalog.get("__ytm_home")
+                        && at.elapsed() < Duration::from_secs(300)
+                    {
+                        return Ok(val.clone());
+                    }
+                }
+                let headers = self.auth_headers().await.unwrap_or_default();
+                let val = self
+                    .remote
+                    .ytm_home((!cont.is_empty()).then_some(cont.as_str()), headers)
+                    .await?;
+                if cont.is_empty() {
+                    let mut cache = self.library_cache.lock().await;
+                    if cache.catalog.len() >= 32 {
+                        cache.catalog.clear();
+                    }
+                    cache
+                        .catalog
+                        .insert("__ytm_home".to_string(), (Instant::now(), val.clone()));
+                }
+                Ok(val)
+            }
+            "explore" => {
+                let params = text(&args["params"]).trim().to_string();
+                let refresh = args["refresh"] == true;
+                let cache_key = if params.is_empty() {
+                    "__ytm_explore".to_string()
+                } else {
+                    format!("__ytm_cat:{params}")
+                };
+                if !refresh {
+                    let cache = self.library_cache.lock().await;
+                    if let Some((at, val)) = cache.catalog.get(&cache_key)
+                        && at.elapsed() < Duration::from_secs(600)
+                    {
+                        return Ok(val.clone());
+                    }
+                }
+                let headers = self.auth_headers().await.unwrap_or_default();
+                let val = self
+                    .remote
+                    .ytm_explore((!params.is_empty()).then_some(params.as_str()), headers)
+                    .await?;
+                let mut cache = self.library_cache.lock().await;
+                if cache.catalog.len() >= 32 {
+                    cache.catalog.clear();
+                }
+                cache
+                    .catalog
+                    .insert(cache_key, (Instant::now(), val.clone()));
+                Ok(val)
+            }
+            "artist" => {
+                let id = text(&args["id"]).trim().to_string();
+                let headers = self.auth_headers().await.unwrap_or_default();
+                self.remote.ytm_artist(&id, headers).await
+            }
             "catalog" => {
                 let mood = text(&args["mood"]).trim().to_string();
                 self.load_catalog(&mood, args["refresh"] == true).await
@@ -1554,10 +1617,14 @@ impl Youtube {
             "suggest" => {
                 let q = text(&args["query"]).trim().to_string();
                 if q.chars().count() < 2 {
-                    return Ok(json!({"items": []}));
+                    return Ok(json!({"items": [], "entities": []}));
                 }
-                let items = self.remote.ytm_search_suggestions(&q).await.unwrap_or_default();
-                Ok(json!({"items": items}))
+                let headers = self.auth_headers().await.unwrap_or_default();
+                Ok(self
+                    .remote
+                    .ytm_suggest_rich(&q, headers)
+                    .await
+                    .unwrap_or_else(|_| json!({"items": [], "entities": []})))
             }
             "similar" => {
                 let id = text(&args["id"]).trim().to_string();
@@ -1669,7 +1736,32 @@ impl Youtube {
                 Ok(json!(track))
             }
             "like" => self.like_op(args).await,
-            "search" => self.search_op(args).await,
+            "search" => {
+                let structured = args["structured"] == true;
+                let has_video_only = !text(&args["date"]).trim().is_empty()
+                    || !text(&args["duration"]).trim().is_empty()
+                    || args["live"] == true
+                    || !matches!(text(&args["sort"]).trim(), "" | "relevance");
+                if structured && !has_video_only {
+                    let q = text(&args["query"]).trim().to_string();
+                    if q.is_empty() {
+                        return Ok(json!({"top_result": null, "chips": [], "shelves": [], "items": []}));
+                    }
+                    let kind = text(&args["type"]).trim().to_lowercase();
+                    let params = text(&args["params"]).trim().to_string();
+                    let headers = self.auth_headers().await.unwrap_or_default();
+                    return self
+                        .remote
+                        .ytm_search_structured(
+                            &q,
+                            &kind,
+                            (!params.is_empty()).then_some(params.as_str()),
+                            headers,
+                        )
+                        .await;
+                }
+                self.search_op(args).await
+            }
             "unqueue" => {
                 if let Some(index) = args["index"].as_u64().and_then(|v| usize::try_from(v).ok()) {
                     self.state.lock().unwrap().queue.remove(index);

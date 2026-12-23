@@ -175,6 +175,63 @@ pub async fn youtube_library(
     }
 }
 
+pub async fn youtube_home(
+    State(app): State<App>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let refresh = q.get("refresh").is_some_and(|v| v == "1" || v == "true");
+    let continuation = q.get("continuation").map(String::as_str).unwrap_or("");
+    match app
+        .engine
+        .music
+        .call(
+            &app.plugins,
+            "home",
+            json!({"continuation": continuation, "refresh": refresh}),
+        )
+        .await
+    {
+        Ok(value) => reply(StatusCode::OK, value),
+        Err(error) => bad(error),
+    }
+}
+
+pub async fn youtube_explore(
+    State(app): State<App>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let refresh = q.get("refresh").is_some_and(|v| v == "1" || v == "true");
+    let params = q.get("params").map(String::as_str).unwrap_or("");
+    match app
+        .engine
+        .music
+        .call(
+            &app.plugins,
+            "explore",
+            json!({"params": params, "refresh": refresh}),
+        )
+        .await
+    {
+        Ok(value) => reply(StatusCode::OK, value),
+        Err(error) => bad(error),
+    }
+}
+
+pub async fn youtube_artist(
+    State(app): State<App>,
+    Path(id): Path<String>,
+) -> Response {
+    match app
+        .engine
+        .music
+        .call(&app.plugins, "artist", json!({"id": id}))
+        .await
+    {
+        Ok(value) => reply(StatusCode::OK, value),
+        Err(error) => bad(error),
+    }
+}
+
 pub async fn youtube_catalog(
     State(app): State<App>,
     Query(q): Query<HashMap<String, String>>,
@@ -439,6 +496,8 @@ pub async fn youtube_search(
     let args = json!({
         "query": q.get("q").map(String::as_str).unwrap_or(""),
         "type": q.get("type").map(String::as_str).unwrap_or("video"),
+        "params": q.get("params").map(String::as_str).unwrap_or(""),
+        "structured": q.get("structured").is_some_and(|v| v == "1" || v == "true"),
         "sort": q.get("sort").map(String::as_str).unwrap_or("relevance"),
         "date": q.get("date").map(String::as_str).unwrap_or(""),
         "duration": q.get("duration").map(String::as_str).unwrap_or(""),

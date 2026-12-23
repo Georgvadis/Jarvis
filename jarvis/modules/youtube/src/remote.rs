@@ -15,7 +15,7 @@ pub const WEB_VERSION: &str = "2.20261112.01.00";
 pub const TV_AGENT: &str = "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1";
 const TV_VERSION: &str = "4.20240101";
 const TV_BROWSE_VERSION: &str = "7.20260114.12.00";
-const YTM_VERSION: &str = "1.20260101.01.00";
+pub(crate) const YTM_VERSION: &str = "1.20261201.01.00";
 const ANDROID_MUSIC_VERSION: &str = "7.21.50";
 const ANDROID_MUSIC_AGENT: &str = "com.google.android.apps.youtube.music/7.21.50 (Linux; U; Android 14) gzip";
 const VR_VERSION: &str = "1.65.10";
@@ -234,7 +234,7 @@ pub struct Stream {
     pub bitrate: u64,
 }
 pub struct Remote {
-    host: Arc<Host>,
+    pub(crate) host: Arc<Host>,
     scripts: Scripts,
     visitor: Mutex<Option<(Instant, String)>>,
 }
@@ -1669,7 +1669,7 @@ impl Remote {
         let _ = self.search("музыка", HeaderMap::new()).await;
         current().unwrap_or_default()
     }
-    fn note_visitor(&self, value: &Value) {
+    pub(crate) fn note_visitor(&self, value: &Value) {
         if let Some(visitor) = value["responseContext"]["visitorData"]
             .as_str()
             .filter(|s| !s.is_empty() && s.len() <= 1024)
@@ -1819,14 +1819,15 @@ async fn post(
     response_json(response).await
 }
 
-async fn post_ytm(client: &Client, path: &str, body: &Value) -> Result<Value, String> {
+pub(crate) async fn post_ytm(client: &Client, path: &str, body: &Value) -> Result<Value, String> {
+    let sep = if path.contains('?') { '&' } else { '?' };
     let response = client
         .post(format!(
-            "https://music.youtube.com/youtubei/v1/{path}?prettyPrint=false"
+            "https://music.youtube.com/youtubei/v1/{path}{sep}prettyPrint=false"
         ))
         .header("Origin", "https://music.youtube.com")
         .header("User-Agent", WEB_AGENT)
-        .timeout(Duration::from_secs(8))
+        .timeout(Duration::from_secs(10))
         .json(body)
         .send()
         .await
@@ -1834,7 +1835,7 @@ async fn post_ytm(client: &Client, path: &str, body: &Value) -> Result<Value, St
     response_json(response).await
 }
 
-async fn post_ytm_auth(
+pub(crate) async fn post_ytm_auth(
     client: &Client,
     path: &str,
     body: &Value,
@@ -1856,9 +1857,10 @@ async fn post_ytm_auth(
         None
     };
 
+    let sep = if path.contains('?') { '&' } else { '?' };
     let mut req = client
         .post(format!(
-            "https://music.youtube.com/youtubei/v1/{path}?prettyPrint=false"
+            "https://music.youtube.com/youtubei/v1/{path}{sep}prettyPrint=false"
         ))
         .timeout(Duration::from_secs(12))
         .json(body);
@@ -1909,7 +1911,7 @@ async fn post_ytm_auth(
     response_json(response).await
 }
 
-fn parse_duration_secs(s: &str) -> u32 {
+pub(crate) fn parse_duration_secs(s: &str) -> u32 {
     let parts: Vec<u32> = s
         .trim()
         .split(':')
@@ -2989,7 +2991,7 @@ pub(crate) fn parse_ytm_playlist_tracks(
         raw_out.into_iter().map(|(t, _)| t).collect()
     }
 }
-fn label(v: &Value) -> String {
+pub(crate) fn label(v: &Value) -> String {
     if let Some(s) = v.as_str().or_else(|| v["simpleText"].as_str()) {
         return s.chars().take(300).collect();
     }
