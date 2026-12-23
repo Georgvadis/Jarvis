@@ -503,7 +503,7 @@ pub async fn ask_with_history_detail_pool(host:&Host,s:&Settings,p:&Profile,inst
             }
         }
         if s.local_llm_fallback && cloud_candidate {
-            log::warn!("облачный ИИ недоступен ({primary_err}), переключаюсь на локальную Ollama");
+            log::warn!("облачный ИИ недоступен ({primary_err}), переключаюсь на локальный ИИ");
             if let Ok(local_reply) = ask_local_ollama(host, s, &s.local_llm_model, instructions, history, text, tools, &defs).await {
                 return Ok(local_reply);
             }
@@ -1096,11 +1096,11 @@ pub async fn ask_local_ollama(
             .timeout(Duration::from_secs(75))
             .send()
             .await
-            .map_err(|e| format!("Локальный ИИ (Ollama) недоступен: {e}"))?;
+            .map_err(|e| format!("Локальный ИИ недоступен: {e}"))?;
         let status = resp.status();
         let data: Value = resp.json().await.unwrap_or_default();
         if !status.is_success() {
-            let msg = data["detail"].as_str().unwrap_or("Ошибка локальной модели Ollama");
+            let msg = data["detail"].as_str().unwrap_or("Ошибка локального ИИ");
             return Err(msg.to_string());
         }
 
@@ -1115,7 +1115,7 @@ pub async fn ask_local_ollama(
                         final_streamed: false,
                     });
                 }
-                return Err("Локальная модель Ollama ничего не ответила".into());
+                return Err("Локальный ИИ ничего не ответил".into());
             }
             return Ok(AskReply {
                 text: answer.to_string(),
@@ -1124,7 +1124,7 @@ pub async fn ask_local_ollama(
             });
         };
         if calls.len() > 16 {
-            return Err("Ollama вернула слишком много вызовов инструментов".into());
+            return Err("Локальный ИИ вернул слишком много вызовов инструментов".into());
         }
 
         let mut parsed = Vec::with_capacity(calls.len());
@@ -1135,14 +1135,14 @@ pub async fn ask_local_ollama(
                 .filter(|s| !s.is_empty() && s.len() <= 128)
                 .map(str::to_string)
                 .unwrap_or_else(|| format!("ollama_{idx}"));
-            let name = call["name"].as_str().ok_or("Неверный вызов инструмента от Ollama")?;
+            let name = call["name"].as_str().ok_or("Неверный вызов инструмента от локального ИИ")?;
             let arguments = call["arguments"].as_str().unwrap_or("{}");
             if !ids.insert(id.clone())
                 || arguments.len() > 32 * 1024
                 || !serde_json::from_str::<Value>(arguments).is_ok_and(|v| v.is_object())
                 || !schemas.iter().any(|s| s["function"]["name"] == name)
             {
-                return Err("Ollama вызвала неверный или необъявленный инструмент".into());
+                return Err("Локальный ИИ вызвал неверный или необъявленный инструмент".into());
             }
             parsed.push(Call {
                 id,
@@ -1181,7 +1181,7 @@ pub async fn ask_local_ollama(
         }
     }
 
-    Err("Локальная модель Ollama не закончила за 4 шага".into())
+    Err("Локальный ИИ не закончил за 4 шага".into())
 }
 
 async fn ask_plugin(host: &Host, id: &str, model: &str, instructions: &str, history: &[Turn], text: &str, tools: &Tools, defs: &[Value]) -> Result<AskReply, String> {

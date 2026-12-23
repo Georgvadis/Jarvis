@@ -4379,3 +4379,265 @@ body.hearth-lit {
     transition: none !important;
   }
 }
+
+/* ==========================================================================
+   Orbital Forge — RPG Constellation Profile Editor (/profiles/[id])
+   ========================================================================== */
+.forge-layout {
+  position: relative;
+  margin-top: 18px;
+}
+.forge-orb-core {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+  z-index: 2;
+}
+.forge-sphere-wrap {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+.forge-astrolabe-svg {
+  position: absolute;
+  inset: -26px;
+  width: calc(100% + 52px);
+  height: calc(100% + 52px);
+  pointer-events: none;
+  overflow: visible;
+  z-index: 3;
+}
+.forge-astrolabe-text {
+  font-size: 11px;
+  font-weight: 620;
+  letter-spacing: 0.2em;
+  fill: rgba(var(--tint-rgb) / 0.86);
+}
+[data-theme="light"] .forge-astrolabe-text {
+  fill: rgba(122, 74, 42, 0.84);
+}
+.forge-identity h1 {
+  margin: 0;
+  font-size: clamp(24px, 2.6vw, 30px);
+  line-height: 1.1;
+  letter-spacing: -0.028em;
+}
+.forge-status {
+  margin: 4px 0 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--fg-secondary);
+}
+.forge-hint {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.forge-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.forge-node {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 12px 15px;
+  border-radius: 16px;
+  border: 1px solid var(--glass-border);
+  background: var(--bg-elevated);
+  color: var(--fg-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: transform 220ms var(--ease-spring), border-color 180ms ease, background 180ms ease, box-shadow 200ms ease;
+}
+.forge-node:hover {
+  border-color: rgba(var(--tint-rgb) / 0.42);
+  transform: translateY(-2px);
+  box-shadow: 0 14px 28px -18px rgba(var(--tint-rgb) / 0.45);
+}
+.forge-node.on {
+  border-color: rgba(var(--tint-rgb) / 0.56);
+  background: rgba(var(--tint-rgb) / 0.14);
+}
+.forge-node-ic {
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: rgba(var(--tint-rgb) / 0.12);
+  color: var(--acc-ink);
+  border: 1px solid rgba(var(--tint-rgb) / 0.22);
+}
+.forge-node-txt {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.forge-node-txt b {
+  font-size: 13px;
+  font-weight: 640;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.forge-node-txt small {
+  font-size: 12px;
+  color: var(--fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.forge-wing {
+  border-radius: 22px;
+  border: 1px solid var(--glass-border);
+  padding: 18px 22px 22px;
+  min-width: 0;
+  animation: forge-wing-in 240ms var(--ease-spring) both;
+}
+@keyframes forge-wing-in {
+  from { opacity: 0; transform: translate3d(12px, 0, 0); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+.forge-wing-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 14px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--glass-sep);
+}
+.forge-wing-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 680;
+}
+.forge-wing-body {
+  min-width: 0;
+}
+
+/* Desktop > 960px: Resting Constellation vs Editing Split */
+@media (min-width: 961px) {
+  .forge-layout:not(.editing) .forge-stage {
+    position: relative;
+    min-height: 520px;
+    max-width: 760px;
+    margin-inline: auto;
+    display: grid;
+    place-items: center;
+  }
+  .forge-layout:not(.editing) .forge-rays {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 0;
+  }
+  .forge-layout:not(.editing) .forge-orb-core .persona-orb-stage {
+    width: 172px;
+    height: 172px;
+  }
+  .forge-layout:not(.editing) .forge-orb-core .persona-orb-sphere {
+    width: 156px;
+    height: 156px;
+  }
+  .forge-layout:not(.editing) .forge-node {
+    position: absolute;
+    z-index: 2;
+    min-width: 204px;
+    max-width: 230px;
+  }
+  .forge-layout:not(.editing) .forge-node.n-tl { left: 0; top: 72px; }
+  .forge-layout:not(.editing) .forge-node.n-tr { right: 0; top: 72px; }
+  .forge-layout:not(.editing) .forge-node.n-bl { left: 0; bottom: 72px; }
+  .forge-layout:not(.editing) .forge-node.n-br { right: 0; bottom: 72px; }
+
+  .forge-layout.editing {
+    display: grid;
+    grid-template-columns: 300px minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+  }
+  .forge-layout.editing .forge-stage {
+    position: sticky;
+    top: 82px;
+    padding: 24px 18px;
+    border-radius: 22px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--glass-border);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+  }
+  .forge-layout.editing .forge-rays {
+    display: none;
+  }
+  .forge-layout.editing .forge-nodes-list {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .forge-layout.editing .forge-node {
+    padding: 9px 12px;
+    border-radius: 12px;
+    background: transparent;
+    border-color: transparent;
+  }
+  .forge-layout.editing .forge-node:hover {
+    background: rgba(128, 128, 128, 0.08);
+    transform: none;
+    box-shadow: none;
+  }
+  .forge-layout.editing .forge-node.on {
+    background: rgba(var(--tint-rgb) / 0.16);
+    border-color: rgba(var(--tint-rgb) / 0.34);
+  }
+}
+
+/* Mobile / Tablet <= 960px */
+@media (max-width: 960px) {
+  .forge-rays {
+    display: none;
+  }
+  .forge-stage {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+  }
+  .forge-nodes-list {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .forge-wing {
+    margin-top: 14px;
+    padding: 14px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .forge-node,
+  .forge-wing {
+    transition: none !important;
+    animation: none !important;
+  }
+}

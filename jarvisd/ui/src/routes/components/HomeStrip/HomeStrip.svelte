@@ -16,7 +16,7 @@
     if (!id) return "авто";
     const found = (list || []).find((p) => p.id === id);
     if (found?.name) return found.name;
-    const names = { openai: "OpenAI", chatgpt: "ChatGPT", gemini: "Gemini", grok: "Grok", elevenlabs: "ElevenLabs", eleven_realtime: "ElevenLabs Live" };
+    const names = { openai: "OpenAI", chatgpt: "ChatGPT", gemini: "Gemini", grok: "Grok", ollama: "Локальный ИИ", elevenlabs: "ElevenLabs", eleven_realtime: "ElevenLabs Live" };
     return names[id] || id;
   }
 

@@ -3,7 +3,7 @@
   import { goto } from "$app/navigation";
   import AssistantsNav from "#components/Shell/AssistantsNav.svelte";
   import { api, icon, setDirty, toast } from "#helpers/core.js";
-  import { avatar, refreshRoute, reload, S } from "#state/panelState.js";
+  import { refreshRoute, reload, S } from "#state/panelState.js";
   import { profilePath } from "#helpers/paths.js";
   import { createProfile, profilePayload } from "./profileDraft.js";
   import { availableEngines } from "./ProfileBrain/options.js";
@@ -25,13 +25,35 @@
   let dirty = $state(false);
   let working = $state("");
   let confirmDelete = $state(false);
-  let ptab = $state("persona");
+  let openNode = $state(isNew ? "persona" : "");
   let revision = 0;
   let basics = $state();
   let brain = $state();
   let voice = $state();
   let ttsProvider = $derived(profile.engine === "classic" ? profile.tts_engine : profile.engine === "eleven_realtime" ? "elevenlabs" : profile.engine);
   let engineReady = $derived(engines.some(({ id }) => id === profile.engine));
+  let initialLetter = $derived((profile.name || "?").trim()[0] || "?");
+  let arcTagline = $derived.by(() => {
+    const raw = (profile.tagline || "").trim();
+    if (!raw) return "";
+    return raw.length > 38 ? raw.slice(0, 37).trimEnd() + "…" : raw;
+  });
+  let llmSummary = $derived.by(() => {
+    if (profile.engine === "classic") {
+      const map = { ollama: "Локальный ИИ", openai: "OpenAI", chatgpt: "ChatGPT", gemini: "Google Gemini", grok: "xAI Grok" };
+      const k = profile.llm_engine || profile.llm_plugin || "";
+      return map[k] || k || "Авто";
+    }
+    return ({ openai: "GPT-Live", live: "GPT-Live", gemini: "Gemini Live", chatgpt: "ChatGPT Live", grok: "Grok Voice", eleven_realtime: "ElevenLabs Live" })[profile.engine] || "Голосовой движок";
+  });
+  let voiceSummary = $derived(`${profile.volume ?? 85}% · ${Number(profile.tts_speed || 1).toFixed(1)}x`);
+  let ledEnabled = $derived(S.settings.led?.enabled !== false);
+  const NODE_TITLES = {
+    persona: "Образ и характер",
+    brain: "Интеллект",
+    voice: "Голос",
+    lighting: "Подсветка",
+  };
 
   onMount(() => () => controller.abort());
 
@@ -162,72 +184,140 @@
   }
 </script>
 
+<svelte:window onkeydown={(e) => { if (e.key === "Escape" && openNode && !isNew) openNode = ""; }} />
+
 <AssistantsNav current={isNew ? "p:new" : "p:" + initial.id} />
 
-<header class="profile-head">
-  <div class="profile-head-who">
-    <span id="pav" class="ringbox">{@html avatar(profile, true)}</span>
-    <div>
-      <h1>{isNew ? "Новый ассистент" : savedName}</h1>
-      <p class="sub">{isNew ? "Профиль ассистента" : active ? "Активный" : "Не активен"}</p>
-    </div>
-  </div>
-  <div class="section-head-right">
-    {#if !isNew && !active}
-      <button class="btn sm" type="button" id="p-activate" disabled={Boolean(working)} onclick={activate}
-        data-tip="Этот ассистент будет отвечать на «Джарвис»">{@html icon("check")}Сделать активным</button>
-      {#if confirmDelete}
-        <div class="inline-confirm" role="alert">
-          <span>Удалить «{profile.name}»?</span>
-          <button class="btn danger sm" type="button" id="p-del-confirm" disabled={Boolean(working)} onclick={remove}>
-            {@html icon("check")}Удалить
-          </button>
-          <button class="btn ghost sm" type="button" disabled={Boolean(working)} onclick={() => { confirmDelete = false; }}>
-            {@html icon("x")}Отмена
-          </button>
-        </div>
-      {:else}
-        <button class="btn sm ghost danger" type="button" id="p-del" disabled={Boolean(working)} onclick={() => { confirmDelete = true; }}>{@html icon("trash")}Удалить</button>
-      {/if}
-    {/if}
-    <div class="seg asst-sub-seg" role="tablist" aria-label="Разделы профиля">
-      <button type="button" role="tab" aria-selected={ptab === "persona"} class:on={ptab === "persona"} onclick={() => { ptab = "persona"; }}>
-        {@html icon("sparkles")} Личность
-      </button>
-      <button type="button" role="tab" aria-selected={ptab === "brain"} class:on={ptab === "brain"} onclick={() => { ptab = "brain"; }}>
-        {@html icon("cpu")} Мозг
-      </button>
-      <button type="button" role="tab" aria-selected={ptab === "voice"} class:on={ptab === "voice"} onclick={() => { ptab = "voice"; }}>
-        {@html icon("voice")} Голос и свет
-      </button>
-    </div>
-  </div>
-</header>
+<div class="forge-layout" class:editing={Boolean(openNode)}>
+  <section class="forge-stage" aria-label="Сборка ассистента">
+    <svg class="forge-rays" viewBox="0 0 760 520" preserveAspectRatio="none" aria-hidden="true">
+      <line x1="380" y1="260" x2="128" y2="108" stroke="rgba(217,155,112,0.28)" stroke-dasharray="4 6" />
+      <line x1="380" y1="260" x2="632" y2="108" stroke="rgba(217,155,112,0.28)" stroke-dasharray="4 6" />
+      <line x1="380" y1="260" x2="128" y2="412" stroke="rgba(217,155,112,0.28)" stroke-dasharray="4 6" />
+      <line x1="380" y1="260" x2="632" y2="412" stroke="rgba(217,155,112,0.28)" stroke-dasharray="4 6" />
+    </svg>
 
-<div class="profile-persona-center" class:hidden={ptab !== "persona"}>
-  <ProfileBasics bind:this={basics} initial={{
-    name: initial.name,
-    tagline: initial.tagline,
-    avatar: initial.avatar,
-    color: initial.color,
-    prompt: initial.prompt,
-    wake_profile: initial.wake_profile || "",
-    reply_style: initial.reply_style || "",
-  }} {promptText} onedit={edit} onprompt={editPromptText} />
-</div>
-<div class="profile-tech-wrap" class:hidden={ptab !== "brain"}>
-  <ProfileBrain bind:this={brain} {initial} {profile} {engines} {ttsProvider} {engineReady}
-    onedit={edit} onchange={mark} onrefreshvoices={() => voice?.refreshEleven()} />
-</div>
-<div class="profile-bento-voice" class:hidden={ptab !== "voice"}>
-  <ProfileVoice bind:this={voice} initial={{
-    voice: initial.voice, ttsVoice: initial.tts_voice,
-    ttsProvider: initial.engine === "eleven_realtime" ? "elevenlabs" : initial.tts_engine,
-    volume: initial.volume,
-    ttsSpeed: initial.tts_speed || 1.0,
-  }} onedit={edit} {previewModels} />
-  <ProfileLighting initial={initial.led} previewAvailable={Boolean(S.speaker.leds)}
-    globallyEnabled={S.settings.led?.enabled !== false} onedit={editLighting} />
+    <div class="forge-orb-core">
+      <div class="forge-sphere-wrap">
+        {#if arcTagline}
+          <svg class="forge-astrolabe-svg" viewBox="0 0 232 232" aria-hidden="true">
+            <defs>
+              <path id="forge-tagline-arc" d="M 18,116 A 98,98 0 1,1 214,116" />
+            </defs>
+            <text class="forge-astrolabe-text">
+              <textPath href="#forge-tagline-arc" startOffset="50%" text-anchor="middle">{arcTagline.toUpperCase()}</textPath>
+            </text>
+          </svg>
+        {/if}
+        <span id="pav" class="persona-orb-stage" class:active={active}>
+          <span class="persona-orb-ring" aria-hidden="true"></span>
+          <span class={"persona-orb-sphere c" + (profile.color || 1)}>
+            {#if profile.avatar}
+              <img class="persona-cover-img" src={profile.avatar} alt={profile.name || savedName} />
+            {:else}
+              <span class="persona-monogram" aria-hidden="true">{initialLetter}</span>
+            {/if}
+            <span class="orb3d-glass-dome" aria-hidden="true"></span>
+          </span>
+        </span>
+      </div>
+
+      <div class="forge-identity">
+        <h1>{profile.name || (isNew ? "Новый ассистент" : savedName)}</h1>
+        <p class="forge-status">
+          {#if isNew}
+            <span>Профиль ассистента</span>
+          {:else if active}
+            <span class="sdot ok"></span><span>Активен</span>
+          {:else}
+            <span>Не активен</span>
+          {/if}
+        </p>
+        {#if !openNode && !isNew}
+          <span class="forge-hint">Нажми на любой узел вокруг сферы</span>
+        {/if}
+      </div>
+
+      {#if !isNew && !active}
+        <div class="forge-actions">
+          <button class="btn sm" type="button" id="p-activate" disabled={Boolean(working)} onclick={activate}
+            data-tip="Этот ассистент будет отвечать на «Джарвис»">{@html icon("check")}Сделать активным</button>
+          {#if confirmDelete}
+            <div class="inline-confirm" role="alert">
+              <span>Удалить «{profile.name}»?</span>
+              <button class="btn danger sm" type="button" id="p-del-confirm" disabled={Boolean(working)} onclick={remove}>
+                {@html icon("check")}Удалить
+              </button>
+              <button class="btn ghost sm" type="button" disabled={Boolean(working)} onclick={() => { confirmDelete = false; }}>
+                {@html icon("x")}Отмена
+              </button>
+            </div>
+          {:else}
+            <button class="btn sm ghost danger" type="button" id="p-del" disabled={Boolean(working)} onclick={() => { confirmDelete = true; }}>{@html icon("trash")}Удалить</button>
+          {/if}
+        </div>
+      {/if}
+    </div>
+
+    <div class="forge-nodes-list" role="tablist" aria-label="Аспекты ассистента">
+      <button type="button" role="tab" aria-selected={openNode === "persona"} class="forge-node n-tl" class:on={openNode === "persona"} onclick={() => { openNode = openNode === "persona" && !isNew ? "" : "persona"; }}>
+        <span class="forge-node-ic">{@html icon("sparkles")}</span>
+        <span class="forge-node-txt"><b>Образ и характер</b><small>{profile.tagline || "Имя, фото, промпт"}</small></span>
+      </button>
+      <button type="button" role="tab" aria-selected={openNode === "brain"} class="forge-node n-tr" class:on={openNode === "brain"} onclick={() => { openNode = openNode === "brain" && !isNew ? "" : "brain"; }}>
+        <span class="forge-node-ic">{@html icon("cpu")}</span>
+        <span class="forge-node-txt"><b>Интеллект</b><small>{llmSummary}</small></span>
+      </button>
+      <button type="button" role="tab" aria-selected={openNode === "voice"} class="forge-node n-bl" class:on={openNode === "voice"} onclick={() => { openNode = openNode === "voice" && !isNew ? "" : "voice"; }}>
+        <span class="forge-node-ic">{@html icon("voice")}</span>
+        <span class="forge-node-txt"><b>Голос</b><small>{voiceSummary}</small></span>
+      </button>
+      <button type="button" role="tab" aria-selected={openNode === "lighting"} class="forge-node n-br" class:on={openNode === "lighting"} onclick={() => { openNode = openNode === "lighting" && !isNew ? "" : "lighting"; }}>
+        <span class="forge-node-ic">{@html icon("sun")}</span>
+        <span class="forge-node-txt"><b>Подсветка</b><small>{ledEnabled ? "LED-кольцо" : "Выкл"}</small></span>
+      </button>
+    </div>
+  </section>
+
+  <aside class="forge-wing glass-over-media" class:hidden={!openNode} aria-label={NODE_TITLES[openNode] || "Редактор"}>
+    <header class="forge-wing-head">
+      <h2>{NODE_TITLES[openNode] || "Настройка"}</h2>
+      {#if !isNew}
+        <button type="button" class="ib" aria-label="Свернуть панель" onclick={() => { openNode = ""; }}>
+          {@html icon("x")}
+        </button>
+      {/if}
+    </header>
+    <div class="forge-wing-body">
+      <div class:hidden={openNode !== "persona"}>
+        <ProfileBasics bind:this={basics} initial={{
+          name: initial.name,
+          tagline: initial.tagline,
+          avatar: initial.avatar,
+          color: initial.color,
+          prompt: initial.prompt,
+          wake_profile: initial.wake_profile || "",
+          reply_style: initial.reply_style || "",
+        }} {promptText} onedit={edit} onprompt={editPromptText} />
+      </div>
+      <div class:hidden={openNode !== "brain"}>
+        <ProfileBrain bind:this={brain} {initial} {profile} {engines} {ttsProvider} {engineReady}
+          onedit={edit} onchange={mark} onrefreshvoices={() => voice?.refreshEleven()} />
+      </div>
+      <div class:hidden={openNode !== "voice"}>
+        <ProfileVoice bind:this={voice} initial={{
+          voice: initial.voice, ttsVoice: initial.tts_voice,
+          ttsProvider: initial.engine === "eleven_realtime" ? "elevenlabs" : initial.tts_engine,
+          volume: initial.volume,
+          ttsSpeed: initial.tts_speed || 1.0,
+        }} onedit={edit} {previewModels} />
+      </div>
+      <div class:hidden={openNode !== "lighting"}>
+        <ProfileLighting initial={initial.led} previewAvailable={Boolean(S.speaker.leds)}
+          globallyEnabled={S.settings.led?.enabled !== false} onedit={editLighting} />
+      </div>
+    </div>
+  </aside>
 </div>
 
 {#if dirty || isNew}
