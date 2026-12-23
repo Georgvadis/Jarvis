@@ -8887,5 +8887,554 @@ body.hearth-lit {
   border-top-color: rgba(15, 23, 42, 0.10);
 }
 
+/* ============================================================================
+   Unified Queue (.mq-*), Library (.ml-*), and Search (.ms-*) — smoked glass
+   ============================================================================ */
+.mq-stage,
+.ml-stage,
+.ms-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  max-width: 580px;
+}
+
+.mq-add-row,
+.ms-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.mq-field {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.045);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--fg-muted, rgba(244, 239, 232, 0.50));
+  transition: border-color 0.16s ease;
+}
+
+.mq-field:focus-within {
+  border-color: rgba(var(--tint-rgb) / 0.50);
+}
+
+.mq-field .ic {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.mq-field input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg, #f4efe8);
+  font-size: 13px;
+  outline: none;
+}
+
+.mq-icon-btn {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--fg-secondary, rgba(244, 239, 232, 0.74));
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.mq-icon-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--fg, #f4efe8);
+}
+
+.mq-icon-btn:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.mq-icon-btn.primary,
+.mq-icon-btn.on {
+  background: rgba(var(--tint-rgb) / 0.20);
+  border-color: rgba(var(--tint-rgb) / 0.46);
+  color: var(--fg, #f4efe8);
+}
+
+.mq-icon-btn .ic {
+  width: 16px;
+  height: 16px;
+}
+
+.mq-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mq-status {
+  font-size: 12px;
+  color: var(--fg-muted, rgba(244, 239, 232, 0.52));
+  font-variant-numeric: tabular-nums;
+}
+
+.mq-empty {
+  margin: 4px 0;
+  font-size: 13px;
+  color: var(--fg-muted, rgba(244, 239, 232, 0.52));
+}
+
+.mq-shelf-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.mq-shelf-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.mq-shelf-title {
+  font-size: 13px;
+  font-weight: 620;
+  color: var(--fg-secondary, rgba(244, 239, 232, 0.80));
+}
+
+.mq-mini-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--fg-secondary, rgba(244, 239, 232, 0.68));
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.mq-mini-btn.on {
+  background: rgba(var(--tint-rgb) / 0.18);
+  border-color: rgba(var(--tint-rgb) / 0.44);
+  color: var(--fg, #f4efe8);
+}
+
+.mq-mini-btn .ic {
+  width: 14px;
+  height: 14px;
+}
+
+.mq-hist-in {
+  height: 36px;
+}
+
+.mq-shelf {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+}
+
+.mq-sleeve {
+  position: relative;
+  width: 112px;
+  flex-shrink: 0;
+}
+
+.mq-sleeve-hit {
+  width: 100%;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--fg, #f4efe8);
+}
+
+.mq-sleeve-art {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  border-radius: 12px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  color: var(--fg-muted, rgba(244, 239, 232, 0.48));
+}
+
+.mq-sleeve-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.mq-sleeve-play {
+  position: absolute;
+  inset: 0;
+  background: rgba(12, 10, 8, 0.44);
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  color: #f4efe8;
+  transition: opacity 0.16s ease;
+}
+
+.mq-sleeve-hit:hover .mq-sleeve-play {
+  opacity: 1;
+}
+
+.mq-sleeve-play .ic {
+  width: 22px;
+  height: 22px;
+}
+
+.mq-sleeve-name {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mq-sleeve-author {
+  font-size: 11px;
+  color: var(--fg-secondary, rgba(244, 239, 232, 0.58));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mq-sleeve-add {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(20, 17, 14, 0.72);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  color: #f4efe8;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.mq-sleeve:hover .mq-sleeve-add,
+.mq-sleeve:focus-within .mq-sleeve-add {
+  opacity: 1;
+}
+
+.mq-sleeve-add .ic {
+  width: 13px;
+  height: 13px;
+}
+
+/* Library */
+.ml-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ml-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ml-cnt {
+  margin-left: 4px;
+  opacity: 0.65;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ml-filter-row {
+  display: flex;
+  width: 100%;
+}
+
+.ml-pl-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ml-pl-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 640;
+  color: var(--fg, #f4efe8);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ml-pl-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.ml-pl-card {
+  position: relative;
+}
+
+.ml-pl-hit {
+  width: 100%;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--fg, #f4efe8);
+}
+
+.ml-pl-art {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 12px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  color: var(--fg-muted, rgba(244, 239, 232, 0.48));
+}
+
+.ml-pl-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.ml-pl-name {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ml-pl-count {
+  font-size: 11px;
+  color: var(--fg-secondary, rgba(244, 239, 232, 0.58));
+}
+
+.ml-pl-play {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid rgba(var(--tint-rgb) / 0.50);
+  background: rgba(20, 17, 14, 0.78);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  color: #f4efe8;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 0.16s ease;
+}
+
+.ml-pl-card:hover .ml-pl-play,
+.ml-pl-card:focus-within .ml-pl-play {
+  opacity: 1;
+}
+
+.ml-pl-play .ic {
+  width: 13px;
+  height: 13px;
+}
+
+/* Search */
+.ms-clear {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted, rgba(244, 239, 232, 0.56));
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ms-clear .ic {
+  width: 14px;
+  height: 14px;
+}
+
+.ms-filter-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgb(var(--tint-rgb));
+}
+
+.ms-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.ms-select {
+  height: 32px;
+  line-height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--fg, #f4efe8);
+  font-size: 12px;
+  outline: none;
+}
+
+.ms-waves {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.ms-wave-main {
+  height: 32px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(var(--tint-rgb) / 0.48);
+  background: rgba(var(--tint-rgb) / 0.20);
+  color: var(--fg, #f4efe8);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ms-wave-main:hover:not(:disabled) {
+  background: rgba(var(--tint-rgb) / 0.28);
+}
+
+.ms-wave-main .ic {
+  width: 14px;
+  height: 14px;
+}
+
+.ms-chip {
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--fg-secondary, rgba(244, 239, 232, 0.78));
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.ms-chip:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--fg, #f4efe8);
+}
+
+.ms-chip.on {
+  background: rgba(var(--tint-rgb) / 0.20);
+  border-color: rgba(var(--tint-rgb) / 0.44);
+  color: var(--fg, #f4efe8);
+}
+
+.ms-chip .ic {
+  width: 13px;
+  height: 13px;
+}
+
+/* Light theme (Claude Paper) */
+:root[data-theme="light"] .mq-field,
+:root[data-theme="light"] .mq-icon-btn,
+:root[data-theme="light"] .mq-mini-btn,
+:root[data-theme="light"] .ms-filters,
+:root[data-theme="light"] .ms-select,
+:root[data-theme="light"] .ms-chip {
+  border-color: rgba(15, 23, 42, 0.11);
+  background: rgba(15, 23, 42, 0.04);
+  color: #1c1917;
+}
+
+:root[data-theme="light"] .mq-field input {
+  color: #1c1917;
+}
+
+:root[data-theme="light"] .mq-icon-btn.primary,
+:root[data-theme="light"] .mq-icon-btn.on,
+:root[data-theme="light"] .ms-wave-main,
+:root[data-theme="light"] .ms-chip.on {
+  background: rgba(var(--tint-rgb) / 0.22);
+  border-color: rgba(var(--tint-rgb) / 0.50);
+  color: #1c1917;
+}
+
+:root[data-theme="light"] .mq-shelf-block {
+  border-top-color: rgba(15, 23, 42, 0.10);
+}
+
+:root[data-theme="light"] .mq-sleeve-art,
+:root[data-theme="light"] .ml-pl-art {
+  border-color: rgba(15, 23, 42, 0.11);
+  background: rgba(15, 23, 42, 0.04);
+}
+
+
 
 

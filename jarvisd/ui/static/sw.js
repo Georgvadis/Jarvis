@@ -1,4 +1,4 @@
-const CACHE = "jarvis-shell-v82";
+const CACHE = "jarvis-shell-v83";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(self.skipWaiting());

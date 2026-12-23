@@ -8,6 +8,7 @@
   let state = $state.raw(null);
   let query = $state("");
   let histFilter = $state("");
+  let showHistFilter = $state(false);
   let busy = $state(false);
   let likedSet = $state.raw(new Set());
   let disposed = false;
@@ -139,65 +140,96 @@
   </li>
 {/snippet}
 
-<section class="card" aria-labelledby="player-queue-title">
-  <div class="card-head">
-    <h2 id="player-queue-title">Очередь</h2>
-    {#if state}
-      <span class="meta">{yandex ? "Яндекс Музыка" : `${queued} в очереди${state.repeat ? " · повтор" : state.radio ? " · дальше похожее" : ""}`}</span>
-    {/if}
-  </div>
-  <form class={styles.form} onsubmit={submit}>
-    <label class={styles.field}>
+<div class="mq-stage">
+  <form class="mq-add-row" onsubmit={submit}>
+    <label class="mq-field">
       {@html icon("search")}
       <input type="text" placeholder="Название или ссылка на YouTube" autocomplete="off"
         aria-label="Что включить" bind:value={query} readonly={busy}>
     </label>
-    <button class="cbtn" type="submit" value="play" disabled={busy || !query.trim()}
+    <button class="mq-icon-btn primary" type="submit" value="play" disabled={busy || !query.trim()}
       data-tip="Включить сейчас" aria-label="Включить сейчас">{@html icon("play", "solid")}</button>
-    <button class="cbtn" type="submit" value="queue" disabled={busy || !query.trim()}
+    <button class="mq-icon-btn" type="submit" value="queue" disabled={busy || !query.trim()}
       data-tip="В очередь" aria-label="В очередь">{@html icon("plus")}</button>
   </form>
-  {#if playing || next.length}
-    <ul class={styles.list}>
-      {#if playing}
-        <li class={[styles.row, styles.current]} aria-current="true">
-          <div class={styles.track}>{@render trackInfo(current, (yandex && state.cover) || thumbnail(current), "", true)}</div>
-          {#if youtubeSigned && !yandex && isYoutubeTrack(current)}
-            {@const curLiked = likedSet.has(current.ID)}
-            <button class={["ib", styles.remove, { [styles.keepVisible]: curLiked, liked: curLiked }]} type="button"
-              disabled={busy} aria-label={curLiked ? "Убрать лайк" : "Поставить лайк"} aria-pressed={curLiked}
-              data-tip={curLiked ? "Убрать лайк" : "Поставить лайк"}
-              onclick={(event) => toggleLike(current, event)}>
-              {@html icon("heart")}
-            </button>
-          {/if}
-        </li>
-      {/if}
-      {#each next as track, index}
-        {@render row(track, index < queued ? String(index + 1) : state.radio ? "похожее" : "дальше", index < queued ? index : null)}
-      {/each}
-    </ul>
-  {/if}
-  {#if playing && yandex}
-    <p class="empty">Очередью Яндекс Музыки управляет Алиса: «Алиса, следующий трек», «Алиса, включи похожее».</p>
-  {:else if !playing && !next.length}
-    <p class="empty">{state ? "Очередь пуста. Найдите трек выше и нажмите «+» или скажите «Джарвис, добавь в очередь …»" : "Загружаю очередь…"}</p>
-  {/if}
-</section>
 
-<section class="card" aria-labelledby="player-history-title">
-  <div class="card-head">
-    <h2 id="player-history-title">Недавно играло</h2>
-    <span class="meta">YouTube · нажмите, чтобы включить</span>
+  <div class="mq-block" aria-label="Текущая очередь">
+    {#if state}
+      <div class="mq-status">
+        <span>{yandex ? "Яндекс Музыка" : `${queued} в очереди${state.repeat ? " · повтор" : state.radio ? " · дальше похожее" : ""}`}</span>
+      </div>
+    {/if}
+    {#if playing || next.length}
+      <ul class={styles.list}>
+        {#if playing}
+          <li class={[styles.row, styles.current]} aria-current="true">
+            <div class={styles.track}>{@render trackInfo(current, (yandex && state.cover) || thumbnail(current), "", true)}</div>
+            {#if youtubeSigned && !yandex && isYoutubeTrack(current)}
+              {@const curLiked = likedSet.has(current.ID)}
+              <button class={["ib", styles.remove, { [styles.keepVisible]: curLiked, liked: curLiked }]} type="button"
+                disabled={busy} aria-label={curLiked ? "Убрать лайк" : "Поставить лайк"} aria-pressed={curLiked}
+                data-tip={curLiked ? "Убрать лайк" : "Поставить лайк"}
+                onclick={(event) => toggleLike(current, event)}>
+                {@html icon("heart")}
+              </button>
+            {/if}
+          </li>
+        {/if}
+        {#each next as track, index}
+          {@render row(track, index < queued ? String(index + 1) : state.radio ? "похожее" : "дальше", index < queued ? index : null)}
+        {/each}
+      </ul>
+    {/if}
+    {#if playing && yandex}
+      <p class="mq-empty">Очередью Яндекс Музыки управляет Алиса.</p>
+    {:else if !playing && !next.length}
+      <p class="mq-empty">{state ? "Очередь пуста — добавьте трек выше" : "Загружаю очередь…"}</p>
+    {/if}
   </div>
-  {#if allHistory.length > 4}
-    <input class="hist-filter" type="search" maxlength="80" placeholder="Фильтр по истории…" aria-label="Фильтр по истории" bind:value={histFilter}>
-  {/if}
-  {#if history.length}
-    <ul class={styles.list}>
-      {#each history as track}{@render row(track, "", null, true)}{/each}
-    </ul>
-  {:else if state}
-    <p class="empty">{histFilter.trim() ? "Совпадений нет" : "Здесь появится то, что включали с YouTube"}</p>
-  {/if}
-</section>
+
+  <div class="mq-shelf-block" aria-label="Недавно играло">
+    <div class="mq-shelf-head">
+      <span class="mq-shelf-title">Недавно играло</span>
+      {#if allHistory.length > 4}
+        <button type="button" class="mq-mini-btn" class:on={showHistFilter || Boolean(histFilter)}
+          aria-label="Фильтр по истории" onclick={() => { showHistFilter = !showHistFilter; }}>
+          {@html icon(showHistFilter ? "x" : "search")}
+        </button>
+      {/if}
+    </div>
+    {#if showHistFilter || histFilter}
+      <input class="dj-input mq-hist-in" type="search" maxlength="80" placeholder="Фильтр по истории…" aria-label="Фильтр по истории" bind:value={histFilter}>
+    {/if}
+    {#if history.length}
+      <div class="mq-shelf thin-scroll">
+        {#each history as track (track.ID)}
+          {@const img = thumbnail(track)}
+          <div class="mq-sleeve">
+            <button type="button" class="mq-sleeve-hit" disabled={busy || !track.ID}
+              aria-label={`Включить «${track.Title || "…"}»`} onclick={() => play(track, null)}>
+              <span class="mq-sleeve-art">
+                {#if img}
+                  <img src={img} alt="" loading="lazy">
+                {:else}
+                  {@html icon("music")}
+                {/if}
+                <span class="mq-sleeve-play" aria-hidden="true">{@html icon("play", "solid")}</span>
+              </span>
+              <span class="mq-sleeve-name">{track.Title || "…"}</span>
+              <span class="mq-sleeve-author">{track.Author || ""}</span>
+            </button>
+            {#if track.ID}
+              <button type="button" class="mq-sleeve-add" disabled={busy}
+                aria-label={`Добавить в очередь «${track.Title || "…"}»`} data-tip="В очередь"
+                onclick={() => queueHistory(track)}>
+                {@html icon("plus")}
+              </button>
+            {/if}
+          </div>
+        {/each}
+      </div>
+    {:else if state}
+      <p class="mq-empty">{histFilter.trim() ? "Совпадений нет" : "Здесь появятся недавние треки"}</p>
+    {/if}
+  </div>
+</div>

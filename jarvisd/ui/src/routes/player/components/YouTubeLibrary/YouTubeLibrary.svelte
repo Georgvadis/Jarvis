@@ -19,6 +19,7 @@
   let loading = $state(false);
   let loadError = $state("");
   let filterText = $state("");
+  let showFilter = $state(false);
   let selectedPlaylist = $state.raw(null);
   let playlistTracks = $state.raw([]);
   let playlistLoading = $state(false);
@@ -203,47 +204,68 @@
 </script>
 
 {#if signedIn}
-  <section class={["card", styles.section]} aria-labelledby="yt-library-title">
-    <div class="card-head">
-      <div>
-        <h2 id="yt-library-title">Медиатека YouTube</h2>
-        <span class="meta">{accountLabel ? `${accountLabel} · ` : ""}лайки и сохранённые плейлисты</span>
-      </div>
-      <div class={styles.headRight}>
-        <div class="seg sm" role="tablist" aria-label="Разделы медиатеки YouTube">
-          <button
-            type="button"
-            role="tab"
-            class={{ on: tab === "liked" }}
-            aria-selected={tab === "liked"}
-            onclick={() => {
-              tab = "liked";
-            }}
-          >
-            Лайки{#if liked.length}<small>{liked.length}</small>{/if}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            class={{ on: tab === "playlists" }}
-            aria-selected={tab === "playlists"}
-            onclick={() => {
-              tab = "playlists";
-            }}
-          >
-            Плейлисты{#if playlists.length}<small>{playlists.length}</small>{/if}
-          </button>
-        </div>
+  <div class="ml-stage" aria-label="Медиатека YouTube">
+    <div class="ml-bar">
+      <div class="dj-sleep-seg" role="tablist" aria-label="Разделы медиатеки">
         <button
-          class={["cbtn", styles.refreshBtn]}
+          type="button"
+          role="tab"
+          class="dj-sbtn"
+          class:on={tab === "liked"}
+          aria-selected={tab === "liked"}
+          onclick={() => { tab = "liked"; }}
+        >
+          Лайки{#if liked.length} <span class="ml-cnt">{liked.length}</span>{/if}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="dj-sbtn"
+          class:on={tab === "playlists"}
+          aria-selected={tab === "playlists"}
+          onclick={() => { tab = "playlists"; }}
+        >
+          Плейлисты{#if playlists.length} <span class="ml-cnt">{playlists.length}</span>{/if}
+        </button>
+      </div>
+
+      <div class="ml-bar-actions">
+        {#if tab === "liked" && liked.length}
+          <button
+            class="mq-icon-btn primary"
+            type="button"
+            disabled={busy}
+            data-tip="Слушать всё"
+            aria-label="Слушать всё"
+            onclick={() => playAction({ action: "liked" })}
+          >{@html icon("play", "solid")}</button>
+          <button
+            class="mq-icon-btn"
+            type="button"
+            disabled={busy}
+            data-tip="Вперемешку"
+            aria-label="Вперемешку"
+            onclick={() => playAction({ action: "liked", shuffle: true })}
+          >{@html icon("shuffle")}</button>
+        {/if}
+        {#if liked.length || playlists.length || playlistTracks.length}
+          <button
+            class="mq-icon-btn"
+            class:on={showFilter || Boolean(filterText)}
+            type="button"
+            data-tip="Фильтр"
+            aria-label="Фильтр в медиатеке"
+            onclick={() => { showFilter = !showFilter; }}
+          >{@html icon(showFilter ? "x" : "search")}</button>
+        {/if}
+        <button
+          class="mq-icon-btn"
           type="button"
           disabled={loading || playlistLoading}
-          data-tip="Обновить медиатеку"
+          data-tip="Обновить"
           aria-label="Обновить медиатеку"
           onclick={() => fetchLibrary(true)}
-        >
-          {@html icon("refresh")}
-        </button>
+        >{@html icon("refresh")}</button>
       </div>
     </div>
 
@@ -251,55 +273,23 @@
       <p class={styles.errorNote}>{loadError}</p>
     {/if}
 
-    {#if liked.length || playlists.length || playlistTracks.length}
-      <div class={styles.filterRow}>
-        <label class={styles.filterField}>
-          {@html icon("search")}
-          <input
-            type="text"
-            placeholder={tab === "liked" ? "Фильтр по лайкам…" : selectedPlaylist ? "Фильтр по трекам плейлиста…" : "Фильтр по плейлистам…"}
-            autocomplete="off"
-            aria-label="Фильтр в медиатеке"
-            bind:value={filterText}
-          />
-          {#if filterText}
-            <button
-              class={["ib", styles.filterClear]}
-              type="button"
-              aria-label="Сбросить фильтр"
-              onclick={() => {
-                filterText = "";
-              }}
-            >
-              {@html icon("x")}
-            </button>
-          {/if}
-        </label>
+    {#if showFilter || filterText}
+      <div class="ml-filter-row">
+        <input
+          type="search"
+          class="dj-input"
+          placeholder={tab === "liked" ? "Фильтр по лайкам…" : selectedPlaylist ? "Фильтр по трекам…" : "Фильтр по плейлистам…"}
+          autocomplete="off"
+          aria-label="Фильтр в медиатеке"
+          bind:value={filterText}
+        />
       </div>
     {/if}
 
     {#if tab === "liked"}
       {#if loading && !library}
-        <p class="empty">Загружаю лайки…</p>
+        <p class="mq-empty">Загружаю лайки…</p>
       {:else if liked.length}
-        <div class={styles.toolbar}>
-          <button
-            class={[styles.actionBtn, styles.actionPrimary]}
-            type="button"
-            disabled={busy}
-            onclick={() => playAction({ action: "liked" })}
-          >
-            {@html icon("play", "solid")}<span>Слушать всё</span>
-          </button>
-          <button
-            class={styles.actionBtn}
-            type="button"
-            disabled={busy}
-            onclick={() => playAction({ action: "liked", shuffle: true })}
-          >
-            {@html icon("shuffle")}<span>Вперемешку</span>
-          </button>
-        </div>
         {#if filteredLiked.length}
           <ul class={[qStyles.list, styles.scrollList]}>
             {#each filteredLiked as { track, index } (track.ID)}
@@ -342,51 +332,46 @@
             {/each}
           </ul>
         {:else}
-          <p class="empty">По фильтру «{filterText}» в лайках ничего не найдено</p>
+          <p class="mq-empty">По фильтру «{filterText}» ничего не найдено</p>
         {/if}
       {:else}
-        <p class="empty">Понравившиеся видео пока не найдены в аккаунте YouTube</p>
+        <p class="mq-empty">Понравившиеся треки пока не найдены</p>
       {/if}
     {:else if selectedPlaylist}
-      <div class={styles.toolbar}>
+      <div class="ml-pl-head">
         <button
-          class={styles.actionBtn}
+          class="mq-icon-btn"
           type="button"
+          aria-label="Все плейлисты"
+          data-tip="Все плейлисты"
           onclick={() => {
             selectedPlaylist = null;
             playlistTracks = [];
             playlistError = "";
           }}
-        >
-          {@html icon("left")}<span>Все плейлисты</span>
-        </button>
-        <span class={styles.playlistTitle} title={selectedPlaylist.Title}>
-          {selectedPlaylist.Title}
-        </span>
-        <button
-          class={[styles.actionBtn, styles.actionPrimary]}
-          type="button"
-          disabled={busy}
-          onclick={() => playAction({ action: "playlist", id: selectedPlaylist.ID })}
-        >
-          {@html icon("play", "solid")}<span>Слушать всё</span>
-        </button>
-        <button
-          class={styles.actionBtn}
-          type="button"
-          disabled={busy}
-          onclick={() =>
-            playAction({
-              action: "playlist",
-              id: selectedPlaylist.ID,
-              shuffle: true,
-            })}
-        >
-          {@html icon("shuffle")}<span>Вперемешку</span>
-        </button>
+        >{@html icon("left")}</button>
+        <span class="ml-pl-title" title={selectedPlaylist.Title}>{selectedPlaylist.Title}</span>
+        <div class="ml-bar-actions">
+          <button
+            class="mq-icon-btn primary"
+            type="button"
+            disabled={busy}
+            data-tip="Слушать всё"
+            aria-label="Слушать всё"
+            onclick={() => playAction({ action: "playlist", id: selectedPlaylist.ID })}
+          >{@html icon("play", "solid")}</button>
+          <button
+            class="mq-icon-btn"
+            type="button"
+            disabled={busy}
+            data-tip="Вперемешку"
+            aria-label="Вперемешку"
+            onclick={() => playAction({ action: "playlist", id: selectedPlaylist.ID, shuffle: true })}
+          >{@html icon("shuffle")}</button>
+        </div>
       </div>
       {#if playlistLoading}
-        <p class="empty">Загружаю треки плейлиста…</p>
+        <p class="mq-empty">Загружаю треки плейлиста…</p>
       {:else if playlistError}
         <p class={styles.errorNote}>{playlistError}</p>
       {:else if filteredPlaylistTracks.length}
@@ -399,12 +384,7 @@
                 type="button"
                 aria-label={`Включить «${track.Title || "…"}»`}
                 disabled={busy || !track.ID}
-                onclick={() =>
-                  playAction({
-                    action: "playlist",
-                    id: selectedPlaylist.ID,
-                    index,
-                  })}
+                onclick={() => playAction({ action: "playlist", id: selectedPlaylist.ID, index })}
               >
                 <img class={qStyles.image} src={thumbnail(track)} alt="" loading="lazy" />
                 <span class={qStyles.description}>
@@ -437,56 +417,52 @@
           {/each}
         </ul>
       {:else if playlistTracks.length}
-        <p class="empty">По фильтру «{filterText}» в плейлисте ничего не найдено</p>
+        <p class="mq-empty">По фильтру «{filterText}» ничего не найдено</p>
       {:else}
-        <p class="empty">В этом плейлисте нет доступных видео</p>
+        <p class="mq-empty">В этом плейлисте нет доступных видео</p>
       {/if}
     {:else if loading && !library}
-      <p class="empty">Загружаю плейлисты…</p>
+      <p class="mq-empty">Загружаю плейлисты…</p>
     {:else if filteredPlaylists.length}
-      <ul class={[qStyles.list, styles.scrollList]}>
+      <div class="ml-pl-grid">
         {#each filteredPlaylists as pl (pl.ID)}
-          <li class={qStyles.row}>
+          <div class="ml-pl-card">
             <button
-              class={qStyles.track}
+              class="ml-pl-hit"
               type="button"
               aria-label={`Открыть плейлист «${pl.Title}»`}
               onclick={() => openPlaylist(pl)}
             >
-              {#if pl.Thumb}
-                <img class={qStyles.image} src={pl.Thumb} alt="" loading="lazy" />
-              {:else}
-                <span class={[qStyles.image, styles.thumbFallback]}>
+              <span class="ml-pl-art">
+                {#if pl.Thumb}
+                  <img src={pl.Thumb} alt="" loading="lazy" />
+                {:else}
                   {@html icon("music")}
-                </span>
-              {/if}
-              <span class={qStyles.description}>
-                <b>{pl.Title}</b>
-                <span>{pl.Count || "Плейлист YouTube"}</span>
+                {/if}
               </span>
+              <span class="ml-pl-name">{pl.Title}</span>
+              <span class="ml-pl-count">{pl.Count || "Плейлист"}</span>
             </button>
             <button
-              class={["cbtn", styles.playlistPlay]}
+              class="ml-pl-play"
               type="button"
               disabled={busy}
               aria-label={`Включить плейлист «${pl.Title}»`}
-              data-tip="Включить плейлист"
+              data-tip="Включить"
               onclick={() => playAction({ action: "playlist", id: pl.ID })}
-            >
-              {@html icon("play", "solid")}
-            </button>
-          </li>
+            >{@html icon("play", "solid")}</button>
+          </div>
         {/each}
-      </ul>
+      </div>
     {:else if playlists.length}
-      <p class="empty">По фильтру «{filterText}» плейлисты не найдены</p>
+      <p class="mq-empty">По фильтру «{filterText}» плейлисты не найдены</p>
     {:else}
-      <p class="empty">Сохранённых плейлистов в аккаунте YouTube пока нет</p>
+      <p class="mq-empty">Сохранённых плейлистов пока нет</p>
     {/if}
-  </section>
+  </div>
 {:else}
-  <section class="card plg-empty">
-    <p class="muted">Войдите в аккаунт YouTube, чтобы видеть лайки и сохранённые плейлисты.</p>
-    <a class="btn sm primary" href="/connections/youtube">{@html icon("music")} Войти в YouTube</a>
+  <section class="plg-empty">
+    <p class="muted">Войдите в аккаунт YouTube, чтобы видеть лайки и плейлисты.</p>
+    <a class="dj-btn-go" href="/connections/youtube">{@html icon("music")} <span>Войти в YouTube</span></a>
   </section>
 {/if}

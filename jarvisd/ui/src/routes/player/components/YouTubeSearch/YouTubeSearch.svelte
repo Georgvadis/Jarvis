@@ -19,6 +19,7 @@
   let date = $state("");
   let duration = $state("");
   let live = $state(false);
+  let showFilters = $state(false);
   let items = $state.raw([]);
   let loading = $state(false);
   let error = $state("");
@@ -184,52 +185,20 @@
 </script>
 
 {#if pluginReady}
-  <section class={["card", styles.section]} aria-labelledby="yt-search-title">
-    <div class={styles.waveBar} role="group" aria-label="Радиоволна YouTube Music">
-      <button
-        type="button"
-        class={["btn primary", styles.waveMain]}
-        disabled={busy}
-        onclick={() => startWave("", false)}
-      >
-        {@html icon("radio")}
-        <span>Моя волна</span>
-      </button>
-      <div class={styles.waveMoods}>
-        {#each WAVE_MOODS as item (item.mood)}
-          <button
-            type="button"
-            class={["btn sm ghost", styles.waveMood]}
-            disabled={busy}
-            onclick={() => startWave(item.mood, Boolean(item.fresh))}
-          >
-            {@html icon(item.ic)}
-            <span>{item.label}</span>
-          </button>
-        {/each}
-      </div>
-    </div>
-
-    <div class="card-head">
-      <div>
-        <h2 id="yt-search-title">Поиск на YouTube</h2>
-        <span class="meta">отдельный поиск с фильтрами по типу, дате, длительности и эфирам</span>
-      </div>
-    </div>
-
-    <form class={styles.form} onsubmit={submit}>
-      <label class={styles.field}>
+  <div class="ms-stage" aria-label="Поиск на YouTube">
+    <form class="ms-search-row" onsubmit={submit}>
+      <label class="mq-field">
         {@html icon("search")}
         <input
           type="text"
-          placeholder="Запрос на YouTube или ссылка на видео/плейлист…"
+          placeholder="Запрос на YouTube или ссылка…"
           autocomplete="off"
           aria-label="Поиск на YouTube"
           bind:value={query}
         />
         {#if query || lastQuery}
           <button
-            class={["ib", styles.clearBtn]}
+            class="ms-clear"
             type="button"
             aria-label="Очистить поиск"
             onclick={clearSearch}
@@ -238,98 +207,122 @@
           </button>
         {/if}
       </label>
+
       <button
-        class={["btn primary", styles.searchBtn]}
+        type="button"
+        class="mq-icon-btn ms-filter-btn"
+        class:on={showFilters || hasFilters}
+        aria-label="Фильтры поиска"
+        aria-expanded={showFilters}
+        data-tip="Фильтры"
+        onclick={() => { showFilters = !showFilters; }}
+      >
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <path d="M4 7h10M18 7h2M4 17h4M12 17h8" />
+          <circle cx="16" cy="7" r="2" />
+          <circle cx="10" cy="17" r="2" />
+        </svg>
+        {#if hasFilters}<span class="ms-filter-dot" aria-hidden="true"></span>{/if}
+      </button>
+
+      <button
+        class="dj-btn-go"
         type="submit"
         disabled={loading || !query.trim()}
       >
-        {loading ? "Ищу…" : "Найти"}
+        <span>{loading ? "Ищу…" : "Найти"}</span>
       </button>
     </form>
 
-    <div class={styles.filters}>
-      <div class="seg sm" role="group" aria-label="Тип результатов">
-        {#each [["video", "Видео"], ["playlist", "Плейлисты"], ["all", "Всё"]] as [value, label] (value)}
+    {#if showFilters}
+      <div class="ms-filters">
+        <div class="dj-sleep-seg" role="group" aria-label="Тип результатов">
+          {#each [["video", "Видео"], ["playlist", "Плейлисты"], ["all", "Всё"]] as [value, label] (value)}
+            <button
+              type="button"
+              class="dj-sbtn"
+              class:on={kind === value}
+              aria-pressed={kind === value}
+              onclick={() => {
+                if (kind === value) return;
+                kind = value;
+                if (kind === "playlist") {
+                  duration = "";
+                  live = false;
+                }
+                onFilterChange();
+              }}
+            >
+              {label}
+            </button>
+          {/each}
+        </div>
+
+        <select class="ms-select" aria-label="Сортировка" bind:value={sort} onchange={onFilterChange}>
+          <option value="relevance">По релевантности</option>
+          <option value="date">По дате</option>
+          <option value="views">По просмотрам</option>
+          <option value="rating">По рейтингу</option>
+        </select>
+
+        <select class="ms-select" aria-label="Дата загрузки" bind:value={date} onchange={onFilterChange}>
+          <option value="">За всё время</option>
+          <option value="hour">За час</option>
+          <option value="today">Сегодня</option>
+          <option value="week">За неделю</option>
+          <option value="month">За месяц</option>
+          <option value="year">За год</option>
+        </select>
+
+        {#if kind !== "playlist"}
+          <select class="ms-select" aria-label="Длительность" bind:value={duration} onchange={onFilterChange}>
+            <option value="">Любая длина</option>
+            <option value="short">До 4 мин</option>
+            <option value="medium">4–20 мин</option>
+            <option value="long">Более 20 мин</option>
+          </select>
+
           <button
             type="button"
-            class={{ on: kind === value }}
-            aria-pressed={kind === value}
+            class="ms-chip"
+            class:on={live}
+            aria-pressed={live}
             onclick={() => {
-              if (kind === value) return;
-              kind = value;
-              if (kind === "playlist") {
-                duration = "";
-                live = false;
-              }
+              live = !live;
               onFilterChange();
             }}
           >
-            {label}
+            {@html icon("radio")}<span>Эфиры</span>
           </button>
-        {/each}
+        {/if}
+
+        {#if hasFilters}
+          <button type="button" class="ms-chip" onclick={resetFilters}>Сбросить</button>
+        {/if}
       </div>
+    {/if}
 
-      <select
-        class={styles.select}
-        aria-label="Сортировка"
-        bind:value={sort}
-        onchange={onFilterChange}
+    <div class="ms-waves" role="group" aria-label="Радиоволна YouTube Music">
+      <button
+        type="button"
+        class="ms-wave-main"
+        disabled={busy}
+        onclick={() => startWave("", false)}
       >
-        <option value="relevance">По релевантности</option>
-        <option value="date">По дате</option>
-        <option value="views">По просмотрам</option>
-        <option value="rating">По рейтингу</option>
-      </select>
-
-      <select
-        class={styles.select}
-        aria-label="Дата загрузки"
-        bind:value={date}
-        onchange={onFilterChange}
-      >
-        <option value="">За всё время</option>
-        <option value="hour">За час</option>
-        <option value="today">Сегодня</option>
-        <option value="week">За неделю</option>
-        <option value="month">За месяц</option>
-        <option value="year">За год</option>
-      </select>
-
-      {#if kind !== "playlist"}
-        <select
-          class={styles.select}
-          aria-label="Длительность"
-          bind:value={duration}
-          onchange={onFilterChange}
-        >
-          <option value="">Любая длина</option>
-          <option value="short">До 4 мин</option>
-          <option value="medium">4–20 мин</option>
-          <option value="long">Более 20 мин</option>
-        </select>
-
+        {@html icon("radio")}
+        <span>Моя волна</span>
+      </button>
+      {#each WAVE_MOODS as item (item.mood)}
         <button
           type="button"
-          class={[styles.toggleChip, { [styles.on]: live }]}
-          aria-pressed={live}
-          onclick={() => {
-            live = !live;
-            onFilterChange();
-          }}
+          class="ms-chip"
+          disabled={busy}
+          onclick={() => startWave(item.mood, Boolean(item.fresh))}
         >
-          {@html icon("radio")}<span>Эфиры</span>
+          {@html icon(item.ic)}
+          <span>{item.label}</span>
         </button>
-      {/if}
-
-      {#if hasFilters}
-        <button
-          type="button"
-          class={["btn sm ghost", styles.resetBtn]}
-          onclick={resetFilters}
-        >
-          Сбросить
-        </button>
-      {/if}
+      {/each}
     </div>
 
     {#if error}
@@ -337,7 +330,7 @@
     {/if}
 
     {#if loading && !items.length}
-      <p class="empty">Ищу на YouTube…</p>
+      <p class="mq-empty">Ищу на YouTube…</p>
     {:else if items.length}
       <ul class={[qStyles.list, styles.scrollList]}>
         {#each items as item (`${item.kind}:${item.ID}`)}
@@ -418,12 +411,12 @@
         {/each}
       </ul>
     {:else if lastQuery && !loading && !error}
-      <p class="empty">По запросу «{lastQuery}» ничего не найдено</p>
+      <p class="mq-empty">По запросу «{lastQuery}» ничего не найдено</p>
     {/if}
-  </section>
+  </div>
 {:else}
-  <section class="card plg-empty">
+  <section class="plg-empty">
     <p class="muted">Плагин YouTube не подключён или выключен.</p>
-    <a class="btn sm primary" href="/connections/youtube">{@html icon("music")} Подключить YouTube</a>
+    <a class="dj-btn-go" href="/connections/youtube">{@html icon("music")} <span>Подключить YouTube</span></a>
   </section>
 {/if}
