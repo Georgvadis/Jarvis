@@ -64,35 +64,42 @@
   ]);
 </script>
 
-<header class="ph ph-row">
-  <div>
+<header class="studio-masthead">
+  <div class="studio-masthead-title">
     <h1>Студия</h1>
+    {#if anyActive}
+      <span class="studio-onair" aria-live="polite">
+        <span class="studio-eq live" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span>В эфире</span>
+      </span>
+    {/if}
   </div>
+
+  <div class="hub-tabs studio-nav-tabs" role="tablist" aria-label="Разделы студии">
+    {#each tabs as t (t.id)}
+      <button
+        type="button"
+        role="tab"
+        aria-selected={tab === t.id}
+        class="hub-tab"
+        class:on={tab === t.id}
+        onclick={() => switchTab(t.id)}
+      >
+        {@html icon(t.ic)}
+        <span>{t.label}</span>
+        {#if t.live}<span class="sdot"></span>{/if}
+      </button>
+    {/each}
+  </div>
+
   {#if anyActive}
-    <div class="actions">
-      <button type="button" class="btn danger" disabled={busy} onclick={stopAll}>
+    <div class="studio-masthead-acts">
+      <button type="button" class="btn sm danger" disabled={busy} onclick={stopAll}>
         {@html icon("stop", "solid")} Остановить всё
       </button>
     </div>
   {/if}
 </header>
-
-<div class="hub-tabs" role="tablist" aria-label="Разделы студии">
-  {#each tabs as t (t.id)}
-    <button
-      type="button"
-      role="tab"
-      aria-selected={tab === t.id}
-      class="hub-tab"
-      class:on={tab === t.id}
-      onclick={() => switchTab(t.id)}
-    >
-      {@html icon(t.ic)}
-      <span>{t.label}</span>
-      {#if t.live}<span class="sdot"></span>{/if}
-    </button>
-  {/each}
-</div>
 
 {#if tab === "podcast"}
   <StudioPodcast />

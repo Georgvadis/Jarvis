@@ -225,28 +225,29 @@
   }
 </script>
 
-<div class="studio-stack">
-  <div class="scene-ribbon" role="tablist" aria-label="Выбор игры">
+<div class="studio-games-deck">
+  <div class="studio-game-rail" role="tablist" aria-label="Выбор игры">
     {#each GAME_CARDS as card (card.id)}
       <button
         type="button"
         role="tab"
         aria-selected={selectedGame === card.id}
-        class="scene-tile game-pick"
+        class="studio-game-item"
         class:on={selectedGame === card.id}
         onclick={() => { selectedGame = card.id; }}
       >
-        <span class="scene-badge">{@html icon(card.ic)}</span>
-        <span class="scene-copy">
+        <span class="studio-game-item-ic">{@html icon(card.ic)}</span>
+        <span class="studio-game-item-copy">
           <b>{card.title}</b>
           <small>{isLive(card.id) ? "Идёт сейчас" : card.hint}</small>
         </span>
+        {#if isLive(card.id)}<span class="sdot" aria-hidden="true"></span>{/if}
       </button>
     {/each}
   </div>
 
   {#if selectedGame === "melody"}
-    <section class="card">
+    <section class="studio-game-stage">
       <div class="card-head">
         <h2>{@html icon("music")} Угадай мелодию</h2>
         {#if games.active_game === "melody"}
@@ -308,7 +309,7 @@
     </section>
 
   {:else if selectedGame === "rpg"}
-    <section class="card">
+    <section class="studio-game-stage">
       <div class="card-head">
         <h2>{@html icon("shield")} RPG-квест</h2>
         {#if mode === "rpg"}
@@ -336,7 +337,7 @@
     </section>
 
   {:else if selectedGame === "quiz"}
-    <section class="card">
+    <section class="studio-game-stage">
       <div class="card-head">
         <h2>{@html icon("sparkles")} Викторина</h2>
         {#if mode === "quiz"}
@@ -364,7 +365,7 @@
     </section>
 
   {:else if selectedGame === "detective"}
-    <section class="card">
+    <section class="studio-game-stage">
       <div class="card-head">
         <h2>{@html icon("eye")} Нуарный детектив</h2>
         {#if games.active_game === "detective"}
@@ -405,7 +406,7 @@
     </section>
 
   {:else if selectedGame === "custom"}
-    <section class="card">
+    <section class="studio-game-stage">
       <div class="card-head">
         <h2>{@html icon("wand")} Конструктор своей игры</h2>
         {#if mode === "custom"}
@@ -441,7 +442,7 @@
     </section>
 
   {:else if selectedGame === "party"}
-    <section class="card">
+    <section class="studio-game-stage">
       <div class="card-head">
         <h2>{@html icon("users")} Мафия / Бункер</h2>
         {#if games.active_game === "party"}

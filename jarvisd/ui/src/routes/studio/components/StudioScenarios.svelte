@@ -430,6 +430,7 @@
         <div class="sched-list">
           {#each steps as step, idx (idx)}
             <div class="step-row">
+              <span class="studio-step-idx" aria-hidden="true">{idx + 1}</span>
               <div class="step-fields">
                 <select
                   aria-label={"Тип шага " + (idx + 1)}

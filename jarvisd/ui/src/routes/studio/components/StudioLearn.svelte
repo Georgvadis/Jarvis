@@ -355,11 +355,11 @@
 
       <div class="learn-bar"><span style:width={`${progressPct}%`}></span></div>
 
-      <div class="hub-tabs learn-mt">
-        <button type="button" class="hub-tab" class:on={subTab === "lessons"} onclick={() => { subTab = "lessons"; }}>
+      <div class="studio-subtabs learn-mt" role="tablist" aria-label="Содержимое курса">
+        <button type="button" role="tab" aria-selected={subTab === "lessons"} class="studio-subtab" class:on={subTab === "lessons"} onclick={() => { subTab = "lessons"; }}>
           {@html icon("list")} Программа ({totalLessons})
         </button>
-        <button type="button" class="hub-tab" class:on={subTab === "cards"} onclick={() => { subTab = "cards"; }}>
+        <button type="button" role="tab" aria-selected={subTab === "cards"} class="studio-subtab" class:on={subTab === "cards"} onclick={() => { subTab = "cards"; }}>
           {@html icon("layers")} Карточки ({selected.cards?.length || 0})
         </button>
       </div>
@@ -501,20 +501,27 @@
   }
   .learn-list {
     display: grid;
-    gap: 8px;
-    margin-top: 12px;
+    margin-top: 8px;
   }
   .learn-row {
     display: flex;
     align-items: flex-start;
     gap: 12px;
-    padding: 12px;
-    border-radius: 14px;
-    background: var(--glass-inset, var(--raise));
-    border: 1px solid var(--glass-border, var(--line));
+    padding: 12px 10px;
+    margin: 0 -10px;
+    border-radius: 11px;
+    border-bottom: 1px solid var(--glass-sep);
+    background: transparent;
+    transition: background 140ms ease;
+  }
+  .learn-row:last-child {
+    border-bottom-color: transparent;
+  }
+  .learn-row:hover {
+    background: var(--glass-inset);
   }
   .learn-row.live {
-    border-color: color-mix(in srgb, var(--acc) 60%, var(--line));
+    background: rgba(var(--tint-rgb) / 0.08);
   }
   .learn-row.done {
     opacity: .88;
@@ -522,11 +529,13 @@
   .learn-num {
     width: 28px;
     height: 28px;
-    border-radius: 9px;
-    background: var(--glass-inset-hover, var(--card));
+    border-radius: 8px;
+    background: var(--glass-inset);
+    border: 1px solid var(--glass-sep);
     display: grid;
     place-items: center;
-    font: 700 12.5px/1 var(--mono);
+    font: 680 12px/1 var(--mono);
+    font-variant-numeric: tabular-nums;
     color: var(--fg2);
     flex: none;
   }

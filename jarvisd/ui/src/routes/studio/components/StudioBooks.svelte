@@ -215,10 +215,12 @@
 
 <div class="studio-stack">
   {#if reader.running || featuredBook}
-    <section class="card book-hero" class:live={reader.running}>
-      <div class="book-hero-top">
-        <span class="book-hero-cover" aria-hidden="true">{@html icon("book")}</span>
-        <div class="book-hero-meta">
+    <section class="book-stage" class:live={reader.running}>
+      <div class="book-stage-top">
+        <span class="book-spine-cover" aria-hidden="true">
+          {((reader.running ? reader.title : featuredBook.title) || "К").trim()[0].toUpperCase()}
+        </span>
+        <div class="book-stage-meta">
           <span class="hearth-now-kicker">{reader.running ? "Читаю сейчас" : "Продолжить чтение"}</span>
           <h2>{reader.running ? reader.title : featuredBook.title}</h2>
           <small>
@@ -264,13 +266,17 @@
     </section>
   {/if}
 
-  <section class="card">
-    <div class="card-head">
-      <h2>{@html icon("book")} Книжная полка {#if books.length}<span class="badge">{books.length}</span>{/if}</h2>
+  <section class="studio-desk">
+    <div class="studio-desk-head">
+      <h2>{@html icon("book")} Книжная полка {#if books.length}<span class="studio-count">{books.length}</span>{/if}</h2>
       <div class="actions">
-        <button type="button" class="btn sm" class:primary={multiVoice} onclick={() => { multiVoice = !multiVoice; }}>
-          {@html icon("users")} Многоголосие
-        </button>
+        <label class="studio-sw-label">
+          <span class="sw">
+            <input type="checkbox" bind:checked={multiVoice}>
+            <span class="tr"></span>
+          </span>
+          <span>Многоголосие</span>
+        </label>
         <button type="button" class="btn sm" class:primary={showAdd} onclick={() => { showUrl = false; showAdd = !showAdd; }}>
           {@html icon(showAdd ? "x" : "plus")} Файл
         </button>
@@ -321,7 +327,7 @@
       <div class="book-grid">
         {#each books as b (b.id)}
           {@const active = reader.running && reader.book_id === b.id}
-          <article class="book-card" class:on={active}>
+          <article class="book-shelf-card" class:on={active}>
             <div class="book-card-h">
               <b>{b.title}</b>
               <div class="dj-actions">

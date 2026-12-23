@@ -283,15 +283,15 @@
   }
 </script>
 
-<div class="seg sched-sub-seg" role="tablist" aria-label="Автоматизации">
-  <button type="button" role="tab" aria-selected={sub === "timers"} class:on={sub === "timers"} onclick={() => { sub = "timers"; }}>
-    {@html icon("clock")} Таймеры {#if timers.length}<span class="sdot"></span>{/if}
+<div class="studio-subtabs" role="tablist" aria-label="Автоматизации">
+  <button type="button" role="tab" aria-selected={sub === "timers"} class="studio-subtab" class:on={sub === "timers"} onclick={() => { sub = "timers"; }}>
+    {@html icon("clock")} <span>Таймеры</span> {#if timers.length}<span class="sdot"></span>{/if}
   </button>
-  <button type="button" role="tab" aria-selected={sub === "routines"} class:on={sub === "routines"} onclick={() => { sub = "routines"; }}>
-    {@html icon("bell")} Расписание
+  <button type="button" role="tab" aria-selected={sub === "routines"} class="studio-subtab" class:on={sub === "routines"} onclick={() => { sub = "routines"; }}>
+    {@html icon("bell")} <span>Расписание</span>
   </button>
-  <button type="button" role="tab" aria-selected={sub === "scenarios"} class:on={sub === "scenarios"} onclick={() => { sub = "scenarios"; }}>
-    {@html icon("sparkles")} Сценарии
+  <button type="button" role="tab" aria-selected={sub === "scenarios"} class="studio-subtab" class:on={sub === "scenarios"} onclick={() => { sub = "scenarios"; }}>
+    {@html icon("sparkles")} <span>Сценарии</span>
   </button>
 </div>
 
