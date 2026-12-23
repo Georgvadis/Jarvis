@@ -18,9 +18,10 @@
   let busy = $state(false);
   let genBusy = $state(false);
   let selectedId = $state("");
-  let showCreator = $state(false);
+  let stageMode = $state("lesson"); // "lesson" | "cards"
+  let wingOpen = $state(false);
+  let wingTab = $state("lessons"); // "lessons" | "cards" | "new"
   let confirmDelete = $state(false);
-  let subTab = $state("lessons"); // "lessons" | "cards"
 
   let newTopic = $state("");
   let newLevel = $state("A2 → B1");
@@ -28,17 +29,33 @@
 
   let cardFront = $state("");
   let cardBack = $state("");
-  let revealed = $state({});
+  let cardIdx = $state(0);
+  let cardFlipped = $state(false);
 
   let activeMode = $derived($activity.modes || {});
   let tutorLive = $derived(activeMode.mode === "tutor");
   let selected = $derived(courses.find((c) => c.id === selectedId) || courses[0] || null);
-  let doneCount = $derived(selected ? (selected.lessons || []).filter((l) => l.status === "done").length : 0);
-  let totalLessons = $derived(selected ? (selected.lessons || []).length : 0);
+  let lessons = $derived(selected?.lessons || []);
+  let cards = $derived(selected?.cards || []);
+  let doneCount = $derived(lessons.filter((l) => l.status === "done").length);
+  let totalLessons = $derived(lessons.length);
   let progressPct = $derived(totalLessons ? Math.round((doneCount / totalLessons) * 100) : 0);
-  let dueCount = $derived(
-    selected ? (selected.cards || []).filter((c) => !c.next_review || c.next_review <= (nowTs || Date.now() / 1000)).length : 0
+  let currentLessonIdx = $derived(
+    selected ? (tutorLive && activeMode.course_id === selected.id ? Number(activeMode.lesson_idx ?? selected.current_lesson ?? 0) : Number(selected.current_lesson ?? 0)) : 0
   );
+  let currentLesson = $derived(lessons[currentLessonIdx] || lessons[0] || null);
+  let isCurrentCourseLive = $derived(Boolean(selected && tutorLive && activeMode.course_id === selected.id));
+  let dueCount = $derived(
+    cards.filter((c) => !c.next_review || c.next_review <= (nowTs || Date.now() / 1000)).length
+  );
+  let safeCardIdx = $derived(cards.length ? cardIdx % cards.length : 0);
+  let activeCard = $derived(cards.length ? cards[safeCardIdx] : null);
+
+  function handleWindowKeydown(event) {
+    if (event.key === "Escape" && wingOpen) {
+      wingOpen = false;
+    }
+  }
 
   onMount(() => {
     const ac = new AbortController();
@@ -51,8 +68,6 @@
           selectedId = activeMode.course_id && courses.some((c) => c.id === activeMode.course_id)
             ? activeMode.course_id
             : courses[0].id;
-        } else {
-          showCreator = true;
         }
       } catch (err) {
         if (!ac.signal.aborted) toast(err.message || "Не удалось загрузить курсы", true);
@@ -63,11 +78,23 @@
     return () => ac.abort();
   });
 
+  function selectCourse(id) {
+    selectedId = id;
+    confirmDelete = false;
+    cardIdx = 0;
+    cardFlipped = false;
+    stageMode = "lesson";
+  }
+
+  function openWing(tab) {
+    wingTab = tab;
+    wingOpen = true;
+  }
+
   function applyStarter(s) {
     newTopic = s.topic;
     newLevel = s.level;
     newGoal = s.goal;
-    showCreator = true;
   }
 
   async function generateCourse(event) {
@@ -85,10 +112,10 @@
         goal: newGoal.trim(),
       });
       if (Array.isArray(res?.courses)) courses = res.courses;
-      if (res?.course?.id) selectedId = res.course.id;
+      if (res?.course?.id) selectCourse(res.course.id);
       newTopic = "";
       newGoal = "";
-      showCreator = false;
+      wingOpen = false;
       toast("Программа курса готова");
     } catch (err) {
       toast(err.message || "Не удалось составить курс", true);
@@ -98,7 +125,7 @@
   }
 
   async function startLesson(course, lessonIdx) {
-    if (busy) return;
+    if (busy || !course) return;
     busy = true;
     try {
       const res = await api("POST", `/api/courses/${encodeURIComponent(course.id)}/start`, {
@@ -107,6 +134,7 @@
       if (res?.course) {
         courses = courses.map((c) => (c.id === res.course.id ? res.course : c));
       }
+      wingOpen = false;
       await refreshActivity();
       toast(`Урок ${lessonIdx + 1} запущен на колонке`);
     } catch (err) {
@@ -117,7 +145,7 @@
   }
 
   async function finishLesson(course, sendTelegram = false) {
-    if (busy) return;
+    if (busy || !course) return;
     busy = true;
     try {
       const idx = tutorLive && activeMode.course_id === course.id
@@ -138,7 +166,7 @@
   }
 
   async function exportTelegram(course) {
-    if (busy) return;
+    if (busy || !course) return;
     busy = true;
     try {
       await api("POST", `/api/courses/${encodeURIComponent(course.id)}/export`, {
@@ -153,7 +181,7 @@
   }
 
   async function startBlitz(course) {
-    if (busy) return;
+    if (busy || !course) return;
     busy = true;
     try {
       await api("POST", `/api/courses/${encodeURIComponent(course.id)}/blitz`, {});
@@ -167,14 +195,14 @@
   }
 
   async function deleteCourse(course) {
-    if (busy) return;
+    if (busy || !course) return;
     busy = true;
     try {
       const res = await api("DELETE", `/api/courses/${encodeURIComponent(course.id)}`);
       courses = Array.isArray(res?.courses) ? res.courses : [];
       confirmDelete = false;
       selectedId = courses[0]?.id || "";
-      if (!courses.length) showCreator = true;
+      wingOpen = false;
       toast("Курс удалён");
     } catch (err) {
       toast(err.message, true);
@@ -215,7 +243,8 @@
       });
       if (Array.isArray(res?.courses)) courses = res.courses;
       nowTs = Math.floor(Date.now() / 1000);
-      revealed = { ...revealed, [idx]: false };
+      cardFlipped = false;
+      cardIdx += 1;
     } catch (err) {
       toast(err.message, true);
     } finally {
@@ -232,6 +261,7 @@
         index: idx,
       });
       if (Array.isArray(res?.courses)) courses = res.courses;
+      cardFlipped = false;
     } catch (err) {
       toast(err.message, true);
     } finally {
@@ -240,339 +270,286 @@
   }
 </script>
 
-<div class="studio-stack">
-  <section class="card">
-    <div class="card-head">
-      <h2>{@html icon("graduation")} Курсы</h2>
-      <button type="button" class="btn sm ghost" onclick={() => { showCreator = !showCreator; }}>
-        {@html icon(showCreator ? "x" : "plus")} {showCreator ? "Скрыть" : "Новый курс"}
-      </button>
+<svelte:window onkeydown={handleWindowKeydown} />
+
+{#snippet creatorForm()}
+  <form class="learn-empty-creator" onsubmit={generateCourse}>
+    <div class="studio-sparks" aria-label="Готовые программы">
+      {#each STARTER_COURSES as st (st.label)}
+        <button type="button" class="studio-spark" disabled={genBusy} onclick={() => applyStarter(st)}>
+          {st.label}
+        </button>
+      {/each}
     </div>
 
-    {#if courses.length}
-      <div class="chip-row" class:learn-chips-gap={showCreator}>
+    <div class="learn-creator-fields">
+      <div class="learn-creator-row">
+        <input type="text" maxlength="120" placeholder="Что изучаем (напр.: Английский, Rust)" bind:value={newTopic} disabled={genBusy}>
+        <select bind:value={newLevel} disabled={genBusy} aria-label="Уровень">
+          {#each LEVELS as lv (lv)}
+            <option value={lv}>{lv}</option>
+          {/each}
+        </select>
+      </div>
+      <input type="text" maxlength="200" placeholder="Цель (необяз.)" bind:value={newGoal} disabled={genBusy}>
+    </div>
+
+    <button type="submit" class="btn primary" disabled={genBusy}>
+      {@html icon("wand")} {genBusy ? "Составляю программу…" : "Создать курс с ИИ"}
+    </button>
+  </form>
+{/snippet}
+
+<section class="orbital-air-stage" aria-label="Орбита знаний">
+  <div class="orbital-air-ring" aria-hidden="true"></div>
+
+  <!-- Top Bar -->
+  <div class="book-stage-top-bar">
+    <div class="learn-course-pills">
+      {#if courses.length}
         {#each courses as c (c.id)}
           {@const isLive = tutorLive && activeMode.course_id === c.id}
           <button
             type="button"
-            class="chip"
+            class="learn-course-pill"
             class:on={selected?.id === c.id}
-            onclick={() => { selectedId = c.id; confirmDelete = false; revealed = {}; }}
+            onclick={() => selectCourse(c.id)}
           >
-            {#if isLive}<span class="sdot"></span>{/if}
-            {c.title}
+            {#if isLive}<span class="sdot" aria-hidden="true"></span>{/if}
+            <span>{c.title}</span>
           </button>
         {/each}
+      {:else}
+        <span class="meta">Орбита знаний</span>
+      {/if}
+    </div>
+
+    <div class="book-stage-controls">
+      <button type="button" class="btn sm ghost" onclick={() => openWing("new")}>
+        {@html icon("plus")} Курс
+      </button>
+      {#if selected}
+        <button
+          type="button"
+          class="orbital-archive-trigger"
+          class:on={wingOpen}
+          aria-expanded={wingOpen}
+          onclick={() => { if (wingOpen) wingOpen = false; else openWing("lessons"); }}
+        >
+          {@html icon("list")}
+          <span>Программа</span>
+          <span class="studio-count">{totalLessons}</span>
+        </button>
+      {/if}
+    </div>
+  </div>
+
+  <!-- Center Stage -->
+  <div class="orbital-air-center">
+    {#if loading}
+      <div class="studio-archive-empty">
+        <span class="spin" aria-hidden="true"></span>
+        <small>Загружаю курсы…</small>
       </div>
-    {/if}
-
-    {#if showCreator}
-      <form class="studio-stack learn-create" onsubmit={generateCourse}>
-        <div class="chip-row">
-          {#each STARTER_COURSES as st (st.label)}
-            <button type="button" class="chip" disabled={genBusy} onclick={() => applyStarter(st)}>
-              {@html icon("sparkles")} {st.label}
-            </button>
-          {/each}
-        </div>
-
-        <div class="row sched-row-fields">
-          <div class="f">
-            <label for="crs-topic">Что изучаем</label>
-            <input id="crs-topic" type="text" maxlength="120" placeholder="Напр.: Английский язык, Rust, История" bind:value={newTopic} disabled={genBusy}>
+    {:else if !selected}
+      <div class="learn-hero">
+        <h2>Создайте первый курс</h2>
+        <p class="learn-hero-goal">ИИ соберёт пошаговую программу уроков и карточки для голосовых тренировок.</p>
+      </div>
+      <div class="game-center-sparks">{@render creatorForm()}</div>
+    {:else if stageMode === "cards"}
+      {#if activeCard}
+        <div class="learn-flashcard">
+          <div class="learn-fc-head">
+            <span>Карточка {safeCardIdx + 1} / {cards.length}</span>
+            <span class="badge">{activeCard.interval_days}д</span>
           </div>
-          <div class="f learn-level-field">
-            <label for="crs-level">Уровень</label>
-            <select id="crs-level" bind:value={newLevel} disabled={genBusy}>
-              {#each LEVELS as lv (lv)}
-                <option value={lv}>{lv}</option>
-              {/each}
-            </select>
+
+          <div class="learn-fc-body">
+            <div class="learn-fc-front">{activeCard.front}</div>
+            {#if cardFlipped}
+              <div class="learn-fc-back">{activeCard.back}</div>
+            {:else}
+              <div class="learn-fc-hint">Нажмите «Ответ», чтобы проверить себя</div>
+            {/if}
+          </div>
+
+          <div class="learn-fc-acts">
+            {#if !cardFlipped}
+              <button type="button" class="btn ghost" onclick={() => { cardFlipped = true; }}>
+                {@html icon("eye")} Ответ
+              </button>
+            {:else}
+              <button type="button" class="btn primary" disabled={busy} onclick={() => reviewCard(safeCardIdx, true)}>
+                {@html icon("check")} Знаю
+              </button>
+              <button type="button" class="btn ghost" disabled={busy} onclick={() => reviewCard(safeCardIdx, false)}>
+                {@html icon("refresh")} Ещё раз
+              </button>
+            {/if}
           </div>
         </div>
-
-        <div class="f">
-          <label for="crs-goal">Цель (необяз.)</label>
-          <input id="crs-goal" type="text" maxlength="200" placeholder="Напр.: уверенно говорить в поездках и на созвонах" bind:value={newGoal} disabled={genBusy}>
-        </div>
-
-        <div class="row">
-          <button type="submit" class="btn primary" disabled={genBusy}>
-            {@html icon("wand")} {genBusy ? "Составляю программу…" : "Создать курс с ИИ"}
+      {:else}
+        <div class="studio-archive-empty">
+          <b>Карточек пока нет</b>
+          <small>Они появятся после уроков или их можно добавить вручную в шторке «Программа».</small>
+          <button type="button" class="btn sm ghost" onclick={() => openWing("cards")}>
+            {@html icon("plus")} Добавить карточку
           </button>
         </div>
-      </form>
+      {/if}
+    {:else}
+      <div class="learn-hero">
+        <div class="learn-hero-kicker">
+          <span>Урок {currentLessonIdx + 1} из {totalLessons || 1}</span>
+          <span>· {selected.level}</span>
+          {#if selected.bilingual}<span>· Whisper RU+EN</span>{/if}
+          {#if dueCount > 0}<span>· {dueCount} на повтор</span>{/if}
+        </div>
+
+        <h2>{currentLesson?.title || selected.title}</h2>
+
+        {#if currentLesson?.goal}
+          <p class="learn-hero-goal">{currentLesson.goal}</p>
+        {/if}
+
+        {#if currentLesson?.key_points?.length}
+          <div class="learn-hero-pts">{currentLesson.key_points.join(" · ")}</div>
+        {/if}
+
+        {#if currentLesson?.notes}
+          <div class="learn-hero-notes">{currentLesson.notes}</div>
+        {/if}
+      </div>
+
+      <div class="book-action-row">
+        {#if isCurrentCourseLive}
+          <button type="button" class="btn primary" disabled={busy} onclick={() => finishLesson(selected, false)}>
+            {@html icon("check")} Завершить и сохранить
+          </button>
+          <button type="button" class="btn ghost" disabled={busy} onclick={() => finishLesson(selected, true)}>
+            {@html icon("send")} В Telegram
+          </button>
+        {:else}
+          <button type="button" class="btn primary" disabled={busy} onclick={() => startLesson(selected, currentLessonIdx)}>
+            {@html icon("play", "solid")} Начать урок {currentLessonIdx + 1}
+          </button>
+          <button type="button" class="btn ghost" disabled={busy} onclick={() => startBlitz(selected)}>
+            {@html icon("bolt")} Блиц
+          </button>
+          <button type="button" class="btn ghost" disabled={busy} onclick={() => exportTelegram(selected)}>
+            {@html icon("send")} Конспект
+          </button>
+        {/if}
+      </div>
     {/if}
-  </section>
+  </div>
 
-  {#if loading}
-    <div class="card plg-empty"><span class="spin"></span><p class="muted">Загружаю курсы…</p></div>
-  {:else if selected}
-    <section class="card">
-      <div class="card-head">
-        <div>
-          <h2>{selected.title}</h2>
-          <div class="chip-row learn-meta-chips">
-            <span class="badge">{selected.level}</span>
-            <span class="badge">{doneCount}/{totalLessons} уроков</span>
-            {#if selected.bilingual}
-              <span class="badge acc">Whisper RU+EN</span>
-            {/if}
-            {#if dueCount > 0}
-              <span class="badge warn">{dueCount} на повторение</span>
-            {/if}
-          </div>
+  <!-- Bottom Floating Progress & Mode Capsule -->
+  {#if selected}
+    <div class="book-bottom-dock">
+      <div class="book-dock-top">
+        <span>Пройдено {doneCount} из {totalLessons}</span>
+        <b>{progressPct}%</b>
+      </div>
+      <progress class="bar book-dock-bar" value={progressPct} max="100" aria-label="Прогресс курса"></progress>
+      <div class="book-dock-foot">
+        <div class="seg sm" role="group" aria-label="Режим сцены">
+          <button type="button" class:on={stageMode === "lesson"} onclick={() => { stageMode = "lesson"; }}>Урок</button>
+          <button type="button" class:on={stageMode === "cards"} onclick={() => { stageMode = "cards"; cardFlipped = false; }}>Карточки ({cards.length})</button>
         </div>
-        <div class="row learn-head-acts">
-          {#if tutorLive && activeMode.course_id === selected.id}
-            <button type="button" class="btn sm primary" disabled={busy} onclick={() => finishLesson(selected, false)}>
-              {@html icon("check")} Завершить и сохранить
-            </button>
-            <button type="button" class="btn sm ghost" disabled={busy} onclick={() => finishLesson(selected, true)} title="Сохранить и отправить конспект в Telegram">
-              {@html icon("send")} В Telegram
-            </button>
-          {:else}
-            <button type="button" class="btn sm primary" disabled={busy} onclick={() => startLesson(selected, selected.current_lesson)}>
-              {@html icon("play", "solid")} Продолжить (урок {selected.current_lesson + 1})
-            </button>
-            <button type="button" class="btn sm ghost" disabled={busy} onclick={() => startBlitz(selected)} title="Быстрая проверка карточек голосом">
-              {@html icon("bolt")} Блиц
-            </button>
-            <button type="button" class="btn sm ghost" disabled={busy} onclick={() => exportTelegram(selected)} title="Отправить конспект в Telegram">
-              {@html icon("send")} Конспект
-            </button>
-          {/if}
+
+        <div class="book-sleep-acts">
           {#if confirmDelete}
-            <button type="button" class="btn sm danger" disabled={busy} onclick={() => deleteCourse(selected)}>{@html icon("check")}</button>
-            <button type="button" class="btn sm ghost" disabled={busy} onclick={() => { confirmDelete = false; }}>{@html icon("x")}</button>
+            <button type="button" class="btn sm danger" disabled={busy} aria-label="Подтвердить удаление" onclick={() => deleteCourse(selected)}>{@html icon("check")}</button>
+            <button type="button" class="btn sm ghost" disabled={busy} aria-label="Отмена" onclick={() => { confirmDelete = false; }}>{@html icon("x")}</button>
           {:else}
-            <button type="button" class="ib danger" disabled={busy} title="Удалить курс" onclick={() => { confirmDelete = true; }}>
-              {@html icon("trash")}
-            </button>
+            <button type="button" class="ib danger" disabled={busy} title="Удалить курс" aria-label="Удалить курс" onclick={() => { confirmDelete = true; }}>{@html icon("trash")}</button>
           {/if}
+          <button type="button" class="btn sm ghost" onclick={() => openWing("lessons")}>Все уроки</button>
         </div>
       </div>
+    </div>
+  {:else}
+    <div></div>
+  {/if}
 
-      <div class="learn-bar"><span style:width={`${progressPct}%`}></span></div>
+  <!-- Slide-Out Frosted Wing (Lessons / Cards / New Course) -->
+  {#if wingOpen}
+    <button type="button" class="orbital-archive-scrim" aria-label="Закрыть панель курса" onclick={() => { wingOpen = false; }}></button>
+  {/if}
 
-      <div class="studio-subtabs learn-mt" role="tablist" aria-label="Содержимое курса">
-        <button type="button" role="tab" aria-selected={subTab === "lessons"} class="studio-subtab" class:on={subTab === "lessons"} onclick={() => { subTab = "lessons"; }}>
-          {@html icon("list")} Программа ({totalLessons})
+  <aside class="orbital-archive-wing" class:open={wingOpen} aria-label="Программа и карточки" aria-hidden={!wingOpen}>
+    <div class="book-wing-head">
+      <div class="studio-subtabs book-wing-tabs" role="tablist" aria-label="Разделы курса">
+        <button type="button" role="tab" aria-selected={wingTab === "lessons"} class="studio-subtab" class:on={wingTab === "lessons"} onclick={() => { wingTab = "lessons"; }}>
+          Программа
         </button>
-        <button type="button" role="tab" aria-selected={subTab === "cards"} class="studio-subtab" class:on={subTab === "cards"} onclick={() => { subTab = "cards"; }}>
-          {@html icon("layers")} Карточки ({selected.cards?.length || 0})
+        <button type="button" role="tab" aria-selected={wingTab === "cards"} class="studio-subtab" class:on={wingTab === "cards"} onclick={() => { wingTab = "cards"; }}>
+          Карточки
+        </button>
+        <button type="button" role="tab" aria-selected={wingTab === "new"} class="studio-subtab" class:on={wingTab === "new"} onclick={() => { wingTab = "new"; }}>
+          Новый
         </button>
       </div>
+      <button type="button" class="ib book-wing-close" title="Закрыть" aria-label="Закрыть" onclick={() => { wingOpen = false; }}>
+        {@html icon("x")}
+      </button>
+    </div>
 
-      {#if subTab === "lessons"}
-        <div class="learn-list">
-          {#each selected.lessons || [] as lesson, idx (idx)}
+    <div class="orbital-archive-body">
+      {#if wingTab === "new"}
+        {@render creatorForm()}
+      {:else if !selected}
+        <div class="studio-archive-empty"><small>Сначала создайте курс во вкладке «Новый».</small></div>
+      {:else if wingTab === "lessons"}
+        <div class="learn-wing-lessons">
+          {#each lessons as lesson, idx (idx)}
             {@const isRunning = tutorLive && activeMode.course_id === selected.id && Number(activeMode.lesson_idx) === idx}
-            <div class="learn-row" class:done={lesson.status === "done"} class:live={isRunning}>
-              <div class="learn-num">{idx + 1}</div>
-              <div class="learn-body">
-                <div class="learn-top">
-                  <strong>{lesson.title}</strong>
-                  {#if isRunning}
-                    <span class="badge acc">Идёт урок</span>
-                  {:else if lesson.status === "done"}
-                    <span class="badge ok">Пройден</span>
-                  {:else if idx === selected.current_lesson}
-                    <span class="badge">Текущий</span>
-                  {/if}
-                </div>
-                {#if lesson.goal}
-                  <div class="learn-meta">{lesson.goal}</div>
-                {/if}
-                {#if lesson.key_points?.length}
-                  <div class="learn-pts">{lesson.key_points.join(" · ")}</div>
-                {/if}
-                {#if lesson.notes}
-                  <div class="learn-notes">{lesson.notes}</div>
-                {/if}
+            <div class="learn-wing-lesson" class:done={lesson.status === "done"} class:on={isRunning || idx === selected.current_lesson}>
+              <span class="learn-wing-num">{lesson.status === "done" ? "✓" : idx + 1}</span>
+              <div class="learn-wing-copy">
+                <b>{lesson.title}</b>
+                {#if lesson.goal}<small>{lesson.goal}</small>{/if}
               </div>
-              <div class="learn-act">
-                <button
-                  type="button"
-                  class="btn sm {lesson.status === 'done' ? 'ghost' : 'primary'}"
-                  disabled={busy}
-                  onclick={() => startLesson(selected, idx)}
-                >
-                  {@html icon(lesson.status === "done" ? "refresh" : "play", lesson.status === "done" ? "" : "solid")}
-                  {lesson.status === "done" ? "Повторить" : "Начать"}
-                </button>
-              </div>
+              <button
+                type="button"
+                class="ib"
+                title={lesson.status === "done" ? "Повторить" : "Начать"}
+                aria-label={lesson.status === "done" ? "Повторить урок" : "Начать урок"}
+                disabled={busy}
+                onclick={() => startLesson(selected, idx)}
+              >
+                {@html icon(lesson.status === "done" ? "refresh" : "play", lesson.status === "done" ? "" : "solid")}
+              </button>
             </div>
           {/each}
         </div>
       {:else}
-        <div class="studio-stack learn-mt">
-          <form class="row" onsubmit={addCard}>
-            <input type="text" maxlength="120" placeholder="Слово / вопрос" bind:value={cardFront} disabled={busy}>
-            <input type="text" maxlength="200" placeholder="Перевод / ответ" bind:value={cardBack} disabled={busy}>
-            <button type="submit" class="btn sm primary" disabled={busy}>{@html icon("plus")} Добавить</button>
-          </form>
+        <form class="learn-wing-card-form" onsubmit={addCard}>
+          <input type="text" maxlength="120" placeholder="Слово / вопрос" bind:value={cardFront} disabled={busy}>
+          <input type="text" maxlength="200" placeholder="Перевод / ответ" bind:value={cardBack} disabled={busy}>
+          <button type="submit" class="btn sm primary" disabled={busy}>{@html icon("plus")} Добавить</button>
+        </form>
 
-          {#if selected.weak_spots?.length}
-            <div class="chip-row">
-              <span class="lbl">На закрепление:</span>
-              {#each selected.weak_spots as w (w)}
-                <span class="chip">{w}</span>
-              {/each}
-            </div>
-          {/if}
-
-          {#if selected.cards?.length}
-            <div class="learn-list">
-              {#each selected.cards as card, idx (`${selected.id}:${card.front}:${card.back}`)}
-                {@const cardKey = `${selected.id}:${card.front}:${card.back}`}
-                <div class="learn-row">
-                  <div class="learn-body">
-                    <div class="learn-top">
-                      <strong>{card.front}</strong>
-                      <span class="badge">{card.interval_days}д</span>
-                    </div>
-                    {#if revealed[cardKey]}
-                      <div class="learn-notes">{card.back}</div>
-                    {/if}
-                  </div>
-                  <div class="row">
-                    {#if !revealed[cardKey]}
-                      <button type="button" class="btn sm ghost" onclick={() => { revealed = { ...revealed, [cardKey]: true }; }}>
-                        {@html icon("eye")} Ответ
-                      </button>
-                    {:else}
-                      <button type="button" class="btn sm primary" disabled={busy} onclick={() => reviewCard(idx, true)}>
-                        {@html icon("check")} Знаю
-                      </button>
-                      <button type="button" class="btn sm ghost" disabled={busy} onclick={() => reviewCard(idx, false)}>
-                        {@html icon("refresh")} Ещё
-                      </button>
-                    {/if}
-                    <button type="button" class="ib danger" disabled={busy} aria-label="Удалить" onclick={() => deleteCard(idx)}>
-                      {@html icon("trash")}
-                    </button>
-                  </div>
+        {#if cards.length}
+          <div class="learn-wing-lessons">
+            {#each cards as card, idx (`${selected.id}:${card.front}:${card.back}`)}
+              <div class="learn-wing-card-row">
+                <div class="learn-wing-card-copy">
+                  <b>{card.front}</b>
+                  <small>{card.back} · {card.interval_days}д</small>
                 </div>
-              {/each}
-            </div>
-          {:else}
-            <p class="empty-msg">Карточки появятся после прохождения уроков или их можно добавить вручную.</p>
-          {/if}
-        </div>
+                <button type="button" class="ib danger" disabled={busy} aria-label="Удалить карточку" onclick={() => deleteCard(idx)}>
+                  {@html icon("trash")}
+                </button>
+              </div>
+            {/each}
+          </div>
+        {:else}
+          <div class="studio-archive-empty"><small>Карточек пока нет.</small></div>
+        {/if}
       {/if}
-    </section>
-  {/if}
-</div>
-
-<style>
-  .learn-chips-gap {
-    margin-bottom: 14px;
-  }
-  .learn-level-field {
-    max-width: 180px;
-  }
-  .learn-meta-chips {
-    margin-top: 6px;
-  }
-  .learn-head-acts {
-    flex-wrap: wrap;
-  }
-  .learn-mt {
-    margin-top: 12px;
-  }
-  .learn-create {
-    padding-top: 12px;
-    border-top: 1px solid var(--line);
-  }
-  .learn-bar {
-    height: 6px;
-    border-radius: 999px;
-    background: var(--glass-inset-hover, var(--raise));
-    overflow: hidden;
-    margin-top: 12px;
-  }
-  .learn-bar span {
-    display: block;
-    height: 100%;
-    background: var(--acc);
-    border-radius: 999px;
-    transition: width .25s ease;
-  }
-  .learn-list {
-    display: grid;
-    margin-top: 8px;
-  }
-  .learn-row {
-    display: flex;
-    align-items: flex-start;
-    gap: 12px;
-    padding: 12px 10px;
-    margin: 0 -10px;
-    border-radius: 11px;
-    border-bottom: 1px solid var(--glass-sep);
-    background: transparent;
-    transition: background 140ms ease;
-  }
-  .learn-row:last-child {
-    border-bottom-color: transparent;
-  }
-  .learn-row:hover {
-    background: var(--glass-inset);
-  }
-  .learn-row.live {
-    background: rgba(var(--tint-rgb) / 0.08);
-  }
-  .learn-row.done {
-    opacity: .88;
-  }
-  .learn-num {
-    width: 28px;
-    height: 28px;
-    border-radius: 8px;
-    background: var(--glass-inset);
-    border: 1px solid var(--glass-sep);
-    display: grid;
-    place-items: center;
-    font: 680 12px/1 var(--mono);
-    font-variant-numeric: tabular-nums;
-    color: var(--fg2);
-    flex: none;
-  }
-  .learn-body {
-    flex: 1;
-    min-width: 0;
-    display: grid;
-    gap: 4px;
-  }
-  .learn-top {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-  .learn-meta {
-    font-size: 13px;
-    color: var(--fg2);
-  }
-  .learn-pts {
-    font-size: 12px;
-    color: var(--fg3);
-  }
-  .learn-notes {
-    font-size: 12.5px;
-    color: var(--acc-ink, var(--fg));
-    padding: 6px 8px;
-    border-radius: 8px;
-    background: var(--acc-soft, var(--card));
-    margin-top: 2px;
-  }
-  .learn-act {
-    flex: none;
-  }
-  button.chip.on {
-    background: var(--acc-soft, var(--raise));
-    border-color: color-mix(in srgb, var(--acc) 55%, var(--line));
-    color: var(--acc-ink, var(--fg));
-  }
-</style>
+    </div>
+  </aside>
+</section>
