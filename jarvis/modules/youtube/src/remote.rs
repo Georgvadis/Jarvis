@@ -1559,13 +1559,7 @@ impl Remote {
                 .await
                 .unwrap_or_default();
         }
-        let quick_picks = if let Some(first) = cols.first() {
-            self.ytm_playlist_tracks(&first.id, 6, slug == "sleep")
-                .await
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        let quick_picks: Vec<Track> = Vec::new();
         Ok(json!({
             "mood": slug,
             "quick_picks": map_tracks(quick_picks),
@@ -2181,7 +2175,11 @@ pub(crate) fn parse_ytm_playlists(root: &Value) -> Vec<Playlist> {
                         .unwrap_or("")
                         .trim();
                     let pid = raw_id.strip_prefix("VL").unwrap_or(raw_id);
-                    if valid_playlist_id(pid) && !seen.contains(pid) {
+                    let is_playable = pid.starts_with("MPREb_")
+                        || pid.starts_with("OLAK5uy_")
+                        || pid.starts_with("PL")
+                        || pid.starts_with("RDCLAK");
+                    if valid_playlist_id(pid) && is_playable && !seen.contains(pid) {
                         let cols = it["flexColumns"].as_array();
                         let title = cols
                             .and_then(|c| c.first())
@@ -2239,7 +2237,11 @@ pub(crate) fn parse_ytm_mood_playlists(root: &Value) -> Vec<Playlist> {
                         .unwrap_or("")
                         .trim();
                     let pid = raw_id.strip_prefix("VL").unwrap_or(raw_id);
-                    if valid_playlist_id(pid) && !seen.contains(pid) {
+                    let is_playable = pid.starts_with("MPREb_")
+                        || pid.starts_with("OLAK5uy_")
+                        || pid.starts_with("PL")
+                        || pid.starts_with("RDCLAK");
+                    if valid_playlist_id(pid) && is_playable && !seen.contains(pid) {
                         let title = label(&it["title"]).trim().to_string();
                         let count = label(&it["subtitle"]).trim().to_string();
                         let thumb = it["thumbnailRenderer"]["musicThumbnailRenderer"]["thumbnail"]
@@ -2299,10 +2301,12 @@ pub(crate) fn parse_ytm_catalog(root: &Value) -> (Vec<Track>, Vec<Playlist>) {
         thumb: String,
     ) {
         let pid = raw_id.trim().strip_prefix("VL").unwrap_or(raw_id.trim());
-        let is_curated_rd = pid.starts_with("RDCLAK");
+        let is_playable = pid.starts_with("MPREb_")
+            || pid.starts_with("OLAK5uy_")
+            || pid.starts_with("PL")
+            || pid.starts_with("RDCLAK");
         if !valid_playlist_id(pid)
-            || matches!(pid, "LM" | "LL" | "SE")
-            || (pid.starts_with("RD") && !is_curated_rd)
+            || !is_playable
             || title.is_empty()
             || !seen.insert(pid.to_string())
         {
@@ -4396,6 +4400,13 @@ mod tests {
                             {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Never Gonna Give You Up"}]}}},
                             {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Rick Astley"}]}}}
                         ]
+                    }
+                },
+                {
+                    "musicTwoRowItemRenderer": {
+                        "title": {"runs": [{"text": "Some Artist"}]},
+                        "subtitle": {"runs": [{"text": "Исполнитель"}]},
+                        "navigationEndpoint": {"browseEndpoint": {"browseId": "UC_artist_channel_123"}}
                     }
                 },
                 {

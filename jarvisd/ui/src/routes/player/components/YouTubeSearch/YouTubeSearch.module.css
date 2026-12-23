@@ -15,6 +15,9 @@
 }
 
 .searchForm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   flex: 1 1 260px;
   min-width: 0;
 }
@@ -23,6 +26,8 @@
   display: flex;
   align-items: center;
   gap: 10px;
+  flex: 1;
+  min-width: 0;
   height: 40px;
   padding: 0 12px;
   border-radius: 12px;
@@ -31,6 +36,30 @@
   color: var(--fg3);
   transition: border-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
     box-shadow 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.searchSubmit {
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(var(--tint-rgb) / 0.38);
+  background: rgba(var(--tint-rgb) / 0.16);
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex: none;
+  cursor: pointer;
+  transition: opacity 140ms ease, background-color 140ms ease;
+}
+
+.searchSubmit:hover:not(:disabled) {
+  background: rgba(var(--tint-rgb) / 0.24);
+}
+
+.searchSubmit:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .searchShell:focus-within {
@@ -125,11 +154,58 @@
 
 .moodStrip {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 7px;
-  overflow-x: auto;
   padding-bottom: 2px;
-  scrollbar-width: thin;
+}
+
+.recentRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.recentLabel {
+  font-size: 12px;
+  color: var(--fg3);
+}
+
+.recentChip {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255 255 255 / 0.10);
+  background: rgba(255 255 255 / 0.03);
+  color: var(--fg2);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.recentChip:hover {
+  color: var(--fg);
+  border-color: rgba(var(--tint-rgb) / 0.35);
+}
+
+.moreBtn {
+  border: 0;
+  background: transparent;
+  color: rgb(var(--tint-rgb));
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.moreBtn:hover {
+  background: rgba(var(--tint-rgb) / 0.12);
+}
+
+.dimmed {
+  opacity: 0.55;
+  transition: opacity 140ms ease;
 }
 
 .moodChip {
@@ -221,7 +297,7 @@
   flex-direction: column;
   gap: 18px;
   min-width: 0;
-  animation: fadeUp 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 140ms ease;
 }
 
 .block {

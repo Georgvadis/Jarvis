@@ -14,6 +14,8 @@
   } from "#state/player.js";
   import styles from "./YouTubeSearch.module.css";
 
+  const RECENT_KEY = "yt_recent_searches_v1";
+
   const MOODS = [
     { id: "wave", label: "Моя волна", iconName: "radio" },
     { id: "energy", label: "Энергия", iconName: "bolt" },
@@ -31,10 +33,34 @@
     { id: "playlists", label: "Плейлисты" },
   ];
 
+  function readRecent() {
+    if (typeof localStorage === "undefined") return [];
+    try {
+      const arr = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]");
+      return Array.isArray(arr) ? arr.filter((s) => typeof s === "string" && s.trim()).slice(0, 5) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveRecent(q) {
+    if (typeof localStorage === "undefined") return;
+    const clean = String(q || "").trim();
+    if (!clean) return;
+    const next = [clean, ...recent.filter((x) => x.toLowerCase() !== clean.toLowerCase())].slice(0, 5);
+    recent = next;
+    try {
+      localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+    } catch {}
+  }
+
   let query = $state("");
   let lastQuery = $state("");
   let kind = $state("all");
   let mood = $state("wave");
+  let showAllPicks = $state(false);
+  let recent = $state.raw(readRecent());
+
   let catalog = $state.raw(readCachedCatalog("wave"));
   let catalogLoading = $state(false);
   let catalogError = $state("");
@@ -54,6 +80,9 @@
   let catalogSeq = 0;
   let colSeq = 0;
   let searchCtrl = null;
+  let debounceTimer = null;
+  let prewarmTimers = [];
+
   let pluginReady = $derived(Boolean($speaker?.youtube?.plugin));
   let youtubeSigned = $derived(
     Boolean($speaker?.youtube?.plugin && ($speaker?.youtube?.account?.signed_in || $speaker?.youtube?.set)),
@@ -62,6 +91,20 @@
   let qActive = $derived(Boolean(lastQuery.trim()));
   let quickPicks = $derived(Array.isArray(catalog?.quick_picks) ? catalog.quick_picks : []);
   let collections = $derived(Array.isArray(catalog?.collections) ? catalog.collections : []);
+
+  let showIdlePicks = $derived(kind === "all" || kind === "songs");
+  let showIdleCols = $derived(kind === "all" || kind === "albums" || kind === "playlists");
+  let visibleQuickPicks = $derived(
+    kind === "songs" || showAllPicks ? quickPicks : quickPicks.slice(0, 6),
+  );
+  let visibleCollections = $derived(
+    collections.filter((col) => {
+      if (!col) return false;
+      if (kind === "albums") return col.Kind === "album";
+      if (kind === "playlists") return col.Kind !== "album";
+      return true;
+    }),
+  );
 
   let safeItems = $derived(Array.isArray(items) ? items : []);
   let resultTracks = $derived(safeItems.filter((it) => it && it.Kind !== "album" && it.Kind !== "playlist"));
@@ -72,10 +115,21 @@
       likedSet = new Set(ids);
     });
     if (pluginReady) {
-      void loadCatalog("wave", false);
+      void loadCatalog("wave", false).then(() => {
+        ["energy", "focus", "chill"].forEach((m, idx) => {
+          const t = setTimeout(() => {
+            if (!readCachedCatalog(m)) {
+              void youtubeCatalog(m, false).catch(() => {});
+            }
+          }, 1200 + idx * 900);
+          prewarmTimers.push(t);
+        });
+      });
     }
     return () => {
       searchCtrl?.abort();
+      clearTimeout(debounceTimer);
+      prewarmTimers.forEach(clearTimeout);
       unsubLikes();
     };
   });
@@ -83,12 +137,23 @@
   async function loadCatalog(targetMood = mood, refresh = false) {
     if (!pluginReady) return;
     mood = targetMood;
+    showAllPicks = false;
     const cached = readCachedCatalog(targetMood);
     if (cached && !refresh) {
       catalog = cached;
+      catalogLoading = false;
+      catalogError = "";
+      // Background refresh silently without flicker
+      const seq = ++catalogSeq;
+      youtubeCatalog(targetMood, false)
+        .then((data) => {
+          if (seq === catalogSeq && data) catalog = data;
+        })
+        .catch(() => {});
+      return;
     }
     const seq = ++catalogSeq;
-    catalogLoading = !cached || refresh;
+    catalogLoading = true;
     catalogError = "";
     try {
       const data = await youtubeCatalog(targetMood, refresh);
@@ -96,7 +161,7 @@
       catalog = data;
     } catch (failure) {
       if (seq !== catalogSeq) return;
-      if (!cached) {
+      if (!catalog) {
         catalogError = failure?.message || "Не удалось загрузить каталог YouTube Music";
       }
     } finally {
@@ -107,6 +172,7 @@
   async function runSearch(raw = query) {
     const q = String(raw || "").trim();
     if (!q || !pluginReady) return;
+    clearTimeout(debounceTimer);
     selectedCol = null;
     lastQuery = q;
     searchCtrl?.abort();
@@ -118,7 +184,8 @@
     try {
       const data = await youtubeSearch({ q, type: kind }, { signal: ctrl.signal });
       if (seq !== searchSeq) return;
-      items = data?.items || [];
+      items = Array.isArray(data?.items) ? data.items : [];
+      saveRecent(q);
     } catch (failure) {
       if (ctrl.signal.aborted || seq !== searchSeq) return;
       error = failure?.message || "Не удалось выполнить поиск";
@@ -127,9 +194,27 @@
     }
   }
 
+  function onQueryInput() {
+    clearTimeout(debounceTimer);
+    const q = query.trim();
+    if (!q) {
+      clearSearch();
+      return;
+    }
+    if (q.length < 2) return;
+    debounceTimer = setTimeout(() => {
+      void runSearch(q);
+    }, 350);
+  }
+
   function submit(event) {
     event.preventDefault();
     void runSearch(query);
+  }
+
+  function useRecent(q) {
+    query = q;
+    void runSearch(q);
   }
 
   function setTab(nextKind) {
@@ -141,6 +226,7 @@
   }
 
   function clearSearch() {
+    clearTimeout(debounceTimer);
     searchCtrl?.abort();
     query = "";
     lastQuery = "";
@@ -175,7 +261,7 @@
     try {
       const data = await youtubePlaylistItems(col.ID, false);
       if (seq !== colSeq) return;
-      colTracks = data?.tracks || [];
+      colTracks = Array.isArray(data?.tracks) ? data.tracks : [];
     } catch (failure) {
       if (seq !== colSeq) return;
       colError = failure?.message || "Не удалось загрузить треклист";
@@ -260,7 +346,7 @@
 </script>
 
 <section class={styles.showcase}>
-  <!-- Top Search + Segmented Music Filter -->
+  <!-- Top Search + Submit + Segmented Music Filter -->
   <div class={styles.topBar}>
     <form class={styles.searchForm} onsubmit={submit}>
       <label class={styles.searchShell}>
@@ -268,6 +354,7 @@
         <input
           type="text"
           bind:value={query}
+          oninput={onQueryInput}
           placeholder="Трек, исполнитель, альбом или плейлист..."
           aria-label="Поиск в каталоге YouTube Music"
         />
@@ -282,6 +369,9 @@
           </button>
         {/if}
       </label>
+      <button type="submit" class={styles.searchSubmit} disabled={!query.trim()}>
+        Найти
+      </button>
     </form>
 
     <div class={styles.segTrack} role="tablist" aria-label="Тип поиска">
@@ -399,19 +489,17 @@
     </div>
   {:else if qActive}
     <!-- Search Results View -->
-    {#if loading}
-      <p class={styles.emptyState}>Ищу в YouTube Music…</p>
-    {:else if error}
+    {#if error}
       <p class={styles.errState}>{error}</p>
-    {:else if !items.length}
+    {:else if !loading && !items.length}
       <p class={styles.emptyState}>По запросу «{lastQuery}» ничего не найдено.</p>
     {:else}
-      <div class={styles.sections}>
+      <div class={[styles.sections, { [styles.dimmed]: loading }]}>
         {#if resultTracks.length}
           <div class={styles.block}>
             <div class={styles.blockHead}>
               <h3 class={styles.blockTitle}>Найденные треки</h3>
-              <span class={styles.blockCount}>{resultTracks.length}</span>
+              <span class={styles.blockCount}>{loading ? "Поиск…" : resultTracks.length}</span>
             </div>
             <div class={styles.trackGrid}>
               {#each resultTracks as track, i (`${track?.ID || "r"}:${i}`)}
@@ -459,6 +547,8 @@
               {/each}
             </div>
           </div>
+        {:else if loading}
+          <p class={styles.emptyState}>Ищу в YouTube Music…</p>
         {/if}
 
         {#if resultCollections.length}
@@ -487,7 +577,7 @@
       </div>
     {/if}
   {:else}
-    <!-- Idle Showcase: Mood Strip + Quick Picks + Collections Shelf -->
+    <!-- Idle Showcase: Mood Strip + Recent Searches + Quick Picks + Collections Shelf -->
     <div class={styles.moodStrip}>
       {#each MOODS as m}
         <button
@@ -520,20 +610,41 @@
       </button>
     </div>
 
-    {#if catalogLoading && !quickPicks.length && !collections.length}
-      <p class={styles.emptyState}>Загружаю витрину YouTube Music…</p>
-    {:else if catalogError}
+    {#if recent.length}
+      <div class={styles.recentRow}>
+        <span class={styles.recentLabel}>Недавние:</span>
+        {#each recent as r}
+          <button type="button" class={styles.recentChip} onclick={() => useRecent(r)}>
+            {r}
+          </button>
+        {/each}
+      </div>
+    {/if}
+
+    {#if catalogError && !catalog}
       <p class={styles.errState}>{catalogError}</p>
+    {:else if !catalog && catalogLoading}
+      <p class={styles.emptyState}>Загружаю витрину YouTube Music…</p>
     {:else}
-      <div class={styles.sections}>
-        {#if quickPicks.length}
+      <div class={[styles.sections, { [styles.dimmed]: catalogLoading }]}>
+        {#if showIdlePicks && visibleQuickPicks.length}
           <div class={styles.block}>
             <div class={styles.blockHead}>
               <h3 class={styles.blockTitle}>Быстрый выбор</h3>
-              <span class={styles.blockCount}>{quickPicks.length}</span>
+              {#if kind === "all" && quickPicks.length > 6}
+                <button
+                  type="button"
+                  class={styles.moreBtn}
+                  onclick={() => { showAllPicks = !showAllPicks; }}
+                >
+                  {showAllPicks ? "Свернуть" : `Показать все (${quickPicks.length})`}
+                </button>
+              {:else}
+                <span class={styles.blockCount}>{visibleQuickPicks.length}</span>
+              {/if}
             </div>
             <div class={styles.trackGrid}>
-              {#each quickPicks.slice(0, 6) as track, i (`${track?.ID || "qp"}:${i}`)}
+              {#each visibleQuickPicks as track, i (`${track?.ID || "qp"}:${i}`)}
                 <div
                   class={[styles.trackRow, { [styles.playing]: $speaker?.music?.track?.ID === track.ID }]}
                   role="button"
@@ -577,14 +688,16 @@
           </div>
         {/if}
 
-        {#if collections.length}
-          <div class={[styles.block, quickPicks.length ? styles.blockDivider : ""]}>
+        {#if showIdleCols && visibleCollections.length}
+          <div class={[styles.block, showIdlePicks && visibleQuickPicks.length ? styles.blockDivider : ""]}>
             <div class={styles.blockHead}>
-              <h3 class={styles.blockTitle}>Подборки и альбомы</h3>
+              <h3 class={styles.blockTitle}>
+                {kind === "albums" ? "Альбомы" : kind === "playlists" ? "Плейлисты" : "Подборки и альбомы"}
+              </h3>
               <span class={styles.blockHint}>Нажмите, чтобы открыть треклист</span>
             </div>
             <div class={styles.shelfScroll}>
-              {#each collections as col, i (`${col?.ID || "c"}:${i}`)}
+              {#each visibleCollections as col, i (`${col?.ID || "c"}:${i}`)}
                 <button type="button" class={styles.coverTile} onclick={() => openCollection(col)}>
                   <div class={styles.tileCover}>
                     {#if col.Thumb}
@@ -601,8 +714,12 @@
           </div>
         {/if}
 
-        {#if !quickPicks.length && !collections.length}
-          <p class={styles.emptyState}>В этом разделе пока пусто. Попробуйте другое настроение или поиск.</p>
+        {#if (!showIdlePicks || !visibleQuickPicks.length) && (!showIdleCols || !visibleCollections.length)}
+          <p class={styles.emptyState}>
+            {kind === "albums"
+              ? "Альбомов в этой подборке нет — воспользуйтесь поиском выше."
+              : "В этом разделе пока пусто. Попробуйте другое настроение или поиск."}
+          </p>
         {/if}
       </div>
     {/if}
