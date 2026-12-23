@@ -3,6 +3,8 @@
   import { api, icon, toast } from "#helpers/core.js";
   import { activity, refreshActivity } from "#state/activity.js";
 
+  let { builderOpen = $bindable(false) } = $props();
+
   const ICON_CHOICES = [
     { id: "flame", label: "Камин" },
     { id: "sparkles", label: "Искра" },
@@ -43,6 +45,7 @@
 
   const VALID_KIND_SET = new Set(STEP_KINDS.map((k) => k.id));
   const VALID_ICON_SET = new Set(ICON_CHOICES.map((c) => c.id));
+  const KIND_LABEL_MAP = Object.fromEntries(STEP_KINDS.map((k) => [k.id, k.label]));
 
   const LED_PRESETS = [
     { id: "#ff9900", label: "Тёплый янтарь" },
@@ -156,7 +159,6 @@
   let genPrompt = $state("");
   let editingId = $state("");
   let confirmDeleteId = $state("");
-  let formEl = $state();
 
   let name = $state("");
   let phrase = $state("");
@@ -184,6 +186,13 @@
     return () => ac.abort();
   });
 
+  function stepLabel(step) {
+    const base = KIND_LABEL_MAP[step.kind] || step.kind;
+    if (step.kind === "volume" && step.number !== null && step.number !== undefined) return `${base} ${step.number}%`;
+    if (step.value) return step.value;
+    return base;
+  }
+
   function resetForm() {
     editingId = "";
     name = "";
@@ -192,13 +201,18 @@
     steps = [{ kind: "volume", value: "", number: 40 }];
   }
 
+  function closeBuilder() {
+    builderOpen = false;
+    resetForm();
+  }
+
   function applyTemplate(tpl) {
     editingId = "";
     name = tpl.label;
     phrase = tpl.phrase;
     ic = tpl.icon;
     steps = tpl.steps.map((s) => ({ ...s }));
-    formEl?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    builderOpen = true;
   }
 
   function startEdit(sc) {
@@ -210,7 +224,7 @@
     steps = Array.isArray(sc.steps) && sc.steps.length
       ? sc.steps.map((s) => ({ kind: s.kind, value: s.value || "", number: s.number ?? null }))
       : [{ kind: "stop_all", value: "", number: null }];
-    formEl?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    builderOpen = true;
   }
 
   function duplicateScenario(sc) {
@@ -221,7 +235,7 @@
     steps = Array.isArray(sc.steps) && sc.steps.length
       ? sc.steps.map((s) => ({ kind: s.kind, value: s.value || "", number: s.number ?? null }))
       : [{ kind: "stop_all", value: "", number: null }];
-    formEl?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    builderOpen = true;
   }
 
   function addStep() {
@@ -279,6 +293,8 @@
       phrase = String(res?.phrase || "").slice(0, 80);
       ic = VALID_ICON_SET.has(res?.icon) ? res.icon : "sparkles";
       steps = clean;
+      genPrompt = "";
+      builderOpen = true;
       toast("Сценарий собран — проверьте и сохраните");
     } catch (err) {
       toast(err.message || "Не удалось собрать сценарий", true);
@@ -313,7 +329,7 @@
         : await api("POST", "/api/scenarios", body);
       if (Array.isArray(res?.custom)) custom = res.custom;
       await refreshActivity();
-      resetForm();
+      closeBuilder();
       toast(wasEdit ? "Сценарий обновлён" : "Сценарий создан");
     } catch (err) {
       toast(err.message, true);
@@ -354,48 +370,105 @@
   }
 </script>
 
-<section class="card scen-builder">
-  <div class="card-head">
-    <h2>{@html icon("wand")} Конструктор сценариев</h2>
-    {#if custom.length}
-      <span class="badge">{custom.length}</span>
-    {/if}
+<!-- Center Scenarios Grid -->
+<div class="orbital-air-center">
+  {#if loading}
+    <div class="studio-archive-empty"><span class="spin" aria-hidden="true"></span><small>Загрузка…</small></div>
+  {:else if !custom.length}
+    <div class="studio-archive-empty">
+      <b>Собственных сценариев пока нет</b>
+      <small>Выберите шаблон ниже или опишите сценарий — ИИ соберёт шаги автоматически.</small>
+    </div>
+  {:else}
+    <div class="chrono-scen-grid">
+      {#each custom as sc (sc.id)}
+        <article class="chrono-scen-card">
+          <div class="chrono-scen-head">
+            <div class="chrono-scen-meta">
+              <span class="chrono-scen-ic">{@html icon(sc.icon || "sparkles")}</span>
+              <div class="chrono-scen-copy">
+                <b>{sc.name}</b>
+                <small>{sc.phrase ? `«${sc.phrase}» · ` : ""}{sc.steps?.length || 0} шаг.</small>
+              </div>
+            </div>
+            <div class="chrono-scen-acts">
+              {#if confirmDeleteId === sc.id}
+                <button type="button" class="ib danger" disabled={busy} aria-label="Подтвердить удаление" onclick={() => deleteScenario(sc.id)}>{@html icon("check")}</button>
+                <button type="button" class="ib" disabled={busy} aria-label="Отмена" onclick={() => { confirmDeleteId = ""; }}>{@html icon("x")}</button>
+              {:else}
+                <button type="button" class="ib" disabled={busy} title="Запустить" aria-label="Запустить" onclick={() => runCustom(sc)}>{@html icon("play", "solid")}</button>
+                <button type="button" class="ib" disabled={busy} title="Изменить" aria-label="Изменить" onclick={() => startEdit(sc)}>{@html icon("edit")}</button>
+                <button type="button" class="ib" disabled={busy} title="Дублировать" aria-label="Дублировать" onclick={() => duplicateScenario(sc)}>{@html icon("copy")}</button>
+                <button type="button" class="ib danger" disabled={busy} title="Удалить" aria-label="Удалить" onclick={() => { confirmDeleteId = sc.id; }}>{@html icon("trash")}</button>
+              {/if}
+            </div>
+          </div>
+
+          {#if sc.steps?.length}
+            <div class="chrono-scen-steps">
+              {#each sc.steps.slice(0, 4) as st, idx (idx)}
+                <span class="chrono-step-pill">{stepLabel(st)}</span>
+              {/each}
+              {#if sc.steps.length > 4}
+                <span class="chrono-step-pill">+{sc.steps.length - 4}</span>
+              {/if}
+            </div>
+          {/if}
+        </article>
+      {/each}
+    </div>
+  {/if}
+</div>
+
+<!-- Bottom Template Sparks & AI Composer Capsule -->
+<div class="orbital-composer-wrap">
+  <div class="studio-sparks" aria-label="Шаблоны сценариев">
+    {#each TEMPLATES as tpl (tpl.label)}
+      <button type="button" class="studio-spark" disabled={busy || genBusy} onclick={() => applyTemplate(tpl)}>
+        {tpl.label}
+      </button>
+    {/each}
   </div>
 
-  <div class="scen-assist">
-    <form class="row" onsubmit={(e) => { e.preventDefault(); generateScenario(); }}>
+  <form class="orbital-composer-capsule" onsubmit={(e) => { e.preventDefault(); generateScenario(); }}>
+    <div class="game-launch-row">
       <input
         type="text"
         maxlength="160"
-        placeholder="Опишите сценарий для ИИ (напр.: перед сном тихо, дождь на час и выключи свет)…"
+        class="game-launch-input"
+        placeholder="Опишите сценарий для ИИ (напр.: перед сном тихо, дождь и выключи свет)…"
         bind:value={genPrompt}
         disabled={busy || genBusy}
       >
-      <button type="submit" class="btn ghost" disabled={busy || genBusy}>
+      <button type="submit" class="btn primary" disabled={busy || genBusy}>
         {@html icon("sparkles")} {genBusy ? "Собираю…" : "Собрать ИИ"}
       </button>
-    </form>
-
-    <div class="chip-row">
-      {#each TEMPLATES as tpl (tpl.label)}
-        <button type="button" class="chip" disabled={busy || genBusy} onclick={() => applyTemplate(tpl)}>
-          {@html icon(tpl.icon)} {tpl.label}
-        </button>
-      {/each}
     </div>
+  </form>
+</div>
+
+<!-- Slide-Out Frosted Builder Wing -->
+{#if builderOpen}
+  <button type="button" class="orbital-archive-scrim" aria-label="Закрыть конструктор" onclick={closeBuilder}></button>
+{/if}
+
+<aside class="orbital-archive-wing wide" class:open={builderOpen} aria-label="Конструктор сценариев" aria-hidden={!builderOpen}>
+  <div class="orbital-archive-head">
+    <h2>{@html icon("wand")} {editingId ? "Изменить сценарий" : "Новый сценарий"}</h2>
+    <button type="button" class="ib" title="Закрыть" aria-label="Закрыть" onclick={closeBuilder}>
+      {@html icon("x")}
+    </button>
   </div>
 
-  <div class="studio-grid">
-    <form class="sched-form" bind:this={formEl} onsubmit={saveScenario}>
-      <div class="row sched-row-fields">
-        <div class="f">
-          <label for="sc-name">Название</label>
-          <input id="sc-name" type="text" maxlength="60" placeholder="Напр: Кинотеатр" bind:value={name} disabled={busy}>
-        </div>
-        <div class="f">
-          <label for="sc-phrase">Голосовая фраза (необяз.)</label>
-          <input id="sc-phrase" type="text" maxlength="80" placeholder="включи кинотеатр" bind:value={phrase} disabled={busy}>
-        </div>
+  <div class="orbital-archive-body">
+    <form class="chrono-wing-form" onsubmit={saveScenario}>
+      <div class="f">
+        <label for="sc-name">Название</label>
+        <input id="sc-name" type="text" maxlength="60" placeholder="Напр: Кинотеатр" bind:value={name} disabled={busy}>
+      </div>
+      <div class="f">
+        <label for="sc-phrase">Голосовая фраза (необяз.)</label>
+        <input id="sc-phrase" type="text" maxlength="80" placeholder="включи кинотеатр" bind:value={phrase} disabled={busy}>
       </div>
 
       <div class="f">
@@ -422,7 +495,7 @@
           <span class="lbl">Шаги ({steps.length}/10)</span>
           {#if steps.length < 10}
             <button type="button" class="btn sm ghost" disabled={busy} onclick={addStep}>
-              {@html icon("plus")} Добавить шаг
+              {@html icon("plus")} Шаг
             </button>
           {/if}
         </div>
@@ -466,11 +539,11 @@
                 {:else if step.kind === "say"}
                   <input type="text" maxlength="300" aria-label="Фраза" bind:value={step.value} disabled={busy} placeholder="Что сказать на колонке">
                 {:else if step.kind === "ai"}
-                  <input type="text" maxlength="300" aria-label="Запрос к ИИ" bind:value={step.value} disabled={busy} placeholder="Промпт для ИИ (ответ озвучится)">
+                  <input type="text" maxlength="300" aria-label="Запрос к ИИ" bind:value={step.value} disabled={busy} placeholder="Промпт для ИИ">
                 {:else if step.kind === "briefing"}
-                  <input type="text" maxlength="200" aria-label="Пожелание к сводке" bind:value={step.value} disabled={busy} placeholder="Акцент сводки (необяз.)">
+                  <input type="text" maxlength="200" aria-label="Пожелание к сводке" bind:value={step.value} disabled={busy} placeholder="Акцент (необяз.)">
                 {:else if step.kind === "alice"}
-                  <input type="text" maxlength="160" aria-label="Команда умному дому" bind:value={step.value} disabled={busy} placeholder="Напр: выключи свет в спальне">
+                  <input type="text" maxlength="160" aria-label="Команда умному дому" bind:value={step.value} disabled={busy} placeholder="Выключи свет в спальне">
                 {:else if step.kind === "telegram"}
                   <input type="text" maxlength="300" aria-label="Сообщение в Telegram" bind:value={step.value} disabled={busy} placeholder="Текст уведомления">
                 {:else if step.kind === "led"}
@@ -486,9 +559,9 @@
                     <input type="number" min="1" max="480" aria-label="Минуты подсветки" bind:value={step.number} disabled={busy} placeholder="Мин">
                   {/if}
                 {:else if step.kind === "sunrise"}
-                  <input type="number" min="1" max="30" aria-label="Минуты рассвета" bind:value={step.number} disabled={busy} placeholder="Мин рассвета (1..30)">
+                  <input type="number" min="1" max="30" aria-label="Минуты рассвета" bind:value={step.number} disabled={busy} placeholder="Мин (1..30)">
                 {:else if step.kind === "course"}
-                  <input type="text" maxlength="100" aria-label="Название курса" bind:value={step.value} disabled={busy} placeholder="Название курса (или пусто = активный)">
+                  <input type="text" maxlength="100" aria-label="Название курса" bind:value={step.value} disabled={busy} placeholder="Курс (пусто = активный)">
                 {:else if step.kind === "mode"}
                   <select aria-label="Режим" bind:value={step.value} disabled={busy}>
                     {#if step.value && !MODE_PRESETS.some((m) => m.id === step.value)}
@@ -510,35 +583,11 @@
                 {/if}
               </div>
 
-              <div class="step-ctl">
+              <div class="chrono-step-ctl">
                 {#if steps.length > 1}
-                  <button
-                    type="button"
-                    class="btn ghost sm"
-                    disabled={busy || idx === 0}
-                    aria-label="Выше"
-                    onclick={() => moveStep(idx, -1)}
-                  >
-                    {@html icon("chevronUp")}
-                  </button>
-                  <button
-                    type="button"
-                    class="btn ghost sm"
-                    disabled={busy || idx === steps.length - 1}
-                    aria-label="Ниже"
-                    onclick={() => moveStep(idx, 1)}
-                  >
-                    {@html icon("chevronDown")}
-                  </button>
-                  <button
-                    type="button"
-                    class="btn ghost sm"
-                    disabled={busy}
-                    aria-label="Удалить шаг"
-                    onclick={() => removeStep(idx)}
-                  >
-                    {@html icon("x")}
-                  </button>
+                  <button type="button" class="btn ghost sm" disabled={busy || idx === 0} aria-label="Выше" onclick={() => moveStep(idx, -1)}>{@html icon("chevronUp")}</button>
+                  <button type="button" class="btn ghost sm" disabled={busy || idx === steps.length - 1} aria-label="Ниже" onclick={() => moveStep(idx, 1)}>{@html icon("chevronDown")}</button>
+                  <button type="button" class="btn ghost sm" disabled={busy} aria-label="Удалить шаг" onclick={() => removeStep(idx)}>{@html icon("x")}</button>
                 {/if}
               </div>
             </div>
@@ -546,88 +595,9 @@
         </div>
       </div>
 
-      <div class="row">
-        <button type="submit" class="btn primary" disabled={busy}>
-          {@html icon(editingId ? "save" : "plus")} {editingId ? "Сохранить сценарий" : "Создать сценарий"}
-        </button>
-        {#if editingId}
-          <button type="button" class="btn ghost" disabled={busy} onclick={resetForm}>
-            {@html icon("x")} Отмена
-          </button>
-        {/if}
-      </div>
+      <button type="submit" class="btn primary" disabled={busy}>
+        {@html icon(editingId ? "save" : "plus")} {editingId ? "Сохранить сценарий" : "Создать сценарий"}
+      </button>
     </form>
-
-    <div>
-      {#if loading}
-        <p class="empty-msg">Загрузка…</p>
-      {:else if custom.length}
-        <div class="sched-list">
-          {#each custom as sc (sc.id)}
-            <div class="sched-row">
-              <span class="timer-ic">{@html icon(sc.icon || "sparkles")}</span>
-              <div class="sched-info">
-                <div class="sched-top">
-                  <strong>{sc.name}</strong>
-                  <span class="badge">{sc.steps?.length || 0} шаг.</span>
-                </div>
-                {#if sc.phrase}
-                  <div class="sched-meta"><span>«{sc.phrase}»</span></div>
-                {/if}
-              </div>
-              <div class="sched-actions">
-                {#if confirmDeleteId === sc.id}
-                  <button type="button" class="btn danger sm" disabled={busy} title="Подтвердить удаление" onclick={() => deleteScenario(sc.id)}>
-                    {@html icon("check")}
-                  </button>
-                  <button type="button" class="btn ghost sm" disabled={busy} title="Отмена" onclick={() => { confirmDeleteId = ""; }}>
-                    {@html icon("x")}
-                  </button>
-                {:else}
-                  <button type="button" class="btn ghost sm" disabled={busy} title="Запустить" onclick={() => runCustom(sc)}>
-                    {@html icon("play", "solid")}
-                  </button>
-                  <button type="button" class="btn ghost sm" disabled={busy} title="Изменить" onclick={() => startEdit(sc)}>
-                    {@html icon("edit")}
-                  </button>
-                  <button type="button" class="btn ghost sm" disabled={busy} title="Дублировать" onclick={() => duplicateScenario(sc)}>
-                    {@html icon("copy")}
-                  </button>
-                  <button type="button" class="btn ghost danger sm" disabled={busy} title="Удалить" onclick={() => { confirmDeleteId = sc.id; }}>
-                    {@html icon("trash")}
-                  </button>
-                {/if}
-              </div>
-            </div>
-          {/each}
-        </div>
-      {:else}
-        <p class="empty-msg">Собственных сценариев пока нет</p>
-      {/if}
-    </div>
   </div>
-</section>
-
-<style>
-  .scen-assist {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    margin-bottom: 14px;
-    padding-bottom: 14px;
-    border-bottom: 1px solid var(--line);
-  }
-  .scen-assist .row {
-    gap: 8px;
-  }
-  .scen-assist input {
-    flex: 1;
-    min-width: 0;
-  }
-  .step-ctl {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    flex-shrink: 0;
-  }
-</style>
+</aside>

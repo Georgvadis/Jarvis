@@ -12932,3 +12932,273 @@ body.hearth-lit {
   .learn-flashcard { padding: 18px; min-height: 184px; }
   .learn-fc-acts .btn { min-height: 36px; }
 }
+
+/* ==========================================================================
+   Studio — Orbital Chronometer & Automations (Concept A: «Орбита Времени»)
+   Completes the 5-of-5 unified orbital studio family.
+   Zero inline styles (strict CSP style-src 'self').
+   ========================================================================== */
+
+.orbital-archive-wing.wide {
+  width: min(440px, 100%);
+}
+.orbital-air-right {
+  justify-self: end;
+}
+
+.chrono-active-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+  max-width: 640px;
+}
+
+.chrono-card {
+  min-width: 200px;
+  padding: 16px 22px;
+  border-radius: 16px;
+  background: var(--glass-inset);
+  border: 1px solid rgba(var(--tint-rgb) / 0.30);
+  text-align: center;
+  display: grid;
+  gap: 6px;
+  justify-items: center;
+}
+.chrono-card-label {
+  font-size: 12px;
+  font-weight: 560;
+  color: var(--fg-muted);
+}
+.chrono-digits {
+  font-size: 40px;
+  font-weight: 720;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-primary);
+}
+
+.chrono-idle {
+  text-align: center;
+  display: grid;
+  gap: 6px;
+}
+.chrono-idle-digits {
+  font-size: 42px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-primary);
+  opacity: 0.38;
+}
+.chrono-idle small {
+  font-size: 12.5px;
+  color: var(--fg-muted);
+}
+
+.chrono-presets {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+  max-width: 580px;
+  margin-top: 20px;
+}
+.chrono-preset-btn {
+  height: 44px;
+  border-radius: 11px;
+  border: 1px solid var(--glass-sep);
+  background: var(--glass-inset);
+  color: var(--fg-primary);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, transform 80ms var(--ease-spring);
+}
+.chrono-preset-btn:hover:not(:disabled) {
+  background: var(--glass-inset-hover);
+  border-color: rgba(var(--tint-rgb) / 0.34);
+}
+.chrono-preset-btn:active:not(:disabled) { transform: scale(0.96); }
+.chrono-preset-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.chrono-timer-min {
+  width: 68px !important;
+  max-width: 68px !important;
+  height: 36px !important;
+  text-align: center;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+/* Borderless Routine Timeline */
+.chrono-routine-list {
+  width: 100%;
+  max-width: 640px;
+  display: grid;
+}
+.chrono-routine-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 13px 10px;
+  border-radius: 11px;
+  border-bottom: 1px solid var(--glass-sep);
+  transition: background 140ms ease, opacity 140ms ease;
+}
+.chrono-routine-row:last-child { border-bottom-color: transparent; }
+.chrono-routine-row:hover { background: var(--glass-inset); }
+.chrono-routine-row.dimmed { opacity: 0.56; }
+.chrono-routine-time {
+  font-size: 18px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-primary);
+  min-width: 56px;
+  flex: none;
+}
+.chrono-routine-info {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.chrono-routine-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.chrono-routine-title b {
+  font-size: 13.5px;
+  font-weight: 630;
+  color: var(--fg-primary);
+}
+.chrono-routine-meta {
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+/* Scenarios 2-Column Grid */
+.chrono-scen-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  width: 100%;
+  max-width: 680px;
+}
+.chrono-scen-card {
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--glass-border);
+  display: grid;
+  gap: 10px;
+  transition: border-color 140ms ease;
+}
+.chrono-scen-card:hover {
+  border-color: rgba(var(--tint-rgb) / 0.30);
+}
+.chrono-scen-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.chrono-scen-meta {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+.chrono-scen-ic {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--glass-inset);
+  border: 1px solid var(--glass-sep);
+  display: grid;
+  place-items: center;
+  color: var(--fg-secondary);
+  flex: none;
+}
+.chrono-scen-ic .ic { width: 15px; height: 15px; }
+.chrono-scen-copy {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.chrono-scen-copy b {
+  font-size: 13.5px;
+  font-weight: 640;
+  color: var(--fg-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chrono-scen-copy small {
+  font-size: 11.5px;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+.chrono-scen-acts {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.chrono-scen-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.chrono-step-pill {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background: var(--glass-inset);
+  border: 1px solid var(--glass-sep);
+  color: var(--fg-secondary);
+}
+
+.chrono-wing-form {
+  display: grid;
+  gap: 12px;
+  padding-top: 4px;
+}
+.chrono-step-ctl {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+:root[data-theme="light"] .chrono-scen-card {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.10);
+}
+:root[data-theme="light"] .chrono-preset-btn {
+  background: rgba(15, 23, 42, 0.035);
+  border-color: rgba(15, 23, 42, 0.09);
+}
+:root[data-theme="light"] .chrono-preset-btn:hover:not(:disabled) {
+  background: rgba(15, 23, 42, 0.07);
+}
+
+@media (max-width: 640px) {
+  .chrono-presets {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .chrono-scen-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .chrono-preset-btn { height: 42px; }
+  .chrono-routine-row { gap: 10px; flex-wrap: wrap; }
+  .chrono-routine-time { font-size: 16px; min-width: 48px; }
+}

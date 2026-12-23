@@ -53,6 +53,7 @@
   let busy = $state(false);
   let sub = $state("timers");
   let showRoutineForm = $state(false);
+  let scenWingOpen = $state(false);
   let confirmDeleteId = $state("");
   let editingId = $state("");
 
@@ -67,6 +68,7 @@
   let rVolume = $state("");
 
   let timers = $derived(Array.isArray($activity.timers) ? $activity.timers : []);
+  let activeRoutinesCount = $derived(routines.filter((r) => r.enabled).length);
   let scenarioOptions = $derived([
     ...SCENARIO_PRESETS,
     ...($activity.custom_scenarios || []).map((s) => ({ id: s.id, label: s.name })),
@@ -76,6 +78,12 @@
       ? $activity.ambient.presets
       : FALLBACK_AMBIENT_PRESETS
   );
+
+  function handleWindowKeydown(event) {
+    if (event.key !== "Escape") return;
+    if (showRoutineForm) resetRoutineForm();
+    if (scenWingOpen) scenWingOpen = false;
+  }
 
   function applyStatus(data) {
     if (Array.isArray(data?.routines)) {
@@ -281,78 +289,179 @@
       busy = false;
     }
   }
+
+  function switchSub(id) {
+    sub = id;
+    showRoutineForm = false;
+    scenWingOpen = false;
+  }
 </script>
 
-<div class="studio-subtabs" role="tablist" aria-label="Автоматизации">
-  <button type="button" role="tab" aria-selected={sub === "timers"} class="studio-subtab" class:on={sub === "timers"} onclick={() => { sub = "timers"; }}>
-    {@html icon("clock")} <span>Таймеры</span> {#if timers.length}<span class="sdot"></span>{/if}
-  </button>
-  <button type="button" role="tab" aria-selected={sub === "routines"} class="studio-subtab" class:on={sub === "routines"} onclick={() => { sub = "routines"; }}>
-    {@html icon("bell")} <span>Расписание</span>
-  </button>
-  <button type="button" role="tab" aria-selected={sub === "scenarios"} class="studio-subtab" class:on={sub === "scenarios"} onclick={() => { sub = "scenarios"; }}>
-    {@html icon("sparkles")} <span>Сценарии</span>
-  </button>
-</div>
+<svelte:window onkeydown={handleWindowKeydown} />
 
-{#if sub === "timers"}
-  <div class="studio-stack">
-    {#if timers.length}
-      <div class="timer-active-grid">
-        {#each timers as t (t.id)}
-          <div class="card timer-big-card">
-            <div class="timer-big-head">
-              <b>{t.label}</b>
-              <button type="button" class="ib" disabled={busy} aria-label="Снять таймер" onclick={() => cancelTimer(t.id)}>
-                {@html icon("x")}
-              </button>
-            </div>
-            <div class="timer-big-clock">{fmtClock(t.remaining_s)}</div>
-          </div>
-        {/each}
-      </div>
-    {/if}
+<section class="orbital-air-stage" aria-label="Орбита времени">
+  <div class="orbital-air-ring" aria-hidden="true"></div>
 
-    <section class="card">
-      <h2>{@html icon("clock")} Быстрый запуск</h2>
-      <div class="studio-stack">
-        <div class="timer-preset-grid">
-          {#each QUICK_TIMERS as qt (qt.minutes)}
-            <button type="button" class="scen-btn" disabled={busy} onclick={() => addQuickTimer(qt.minutes)}>
-              {@html icon("clock")}
-              <span>{qt.label}</span>
-            </button>
-          {/each}
-        </div>
-        <form class="mode-row" onsubmit={(e) => { e.preventDefault(); addCustomTimer(); }}>
-          <input type="number" min="1" max="1440" step="1" class="timer-min-in" aria-label="Минуты" bind:value={timerMinutes} disabled={busy}>
-          <input type="text" maxlength="80" placeholder="Подпись (например: Проверить духовку)" bind:value={timerLabel} disabled={busy}>
-          <button type="submit" class="btn primary" disabled={busy}>{@html icon("bell")} Старт</button>
-        </form>
-      </div>
-    </section>
-  </div>
-{:else if sub === "routines"}
-  <section class="card">
-    <div class="card-head">
-      <h2>{@html icon("bell")} Рутины по расписанию {#if routines.length}<span class="badge">{routines.length}</span>{/if}</h2>
-      <button type="button" class="btn sm" class:primary={!showRoutineForm} onclick={() => { if (showRoutineForm) resetRoutineForm(); else showRoutineForm = true; }}>
-        {@html icon(showRoutineForm ? "x" : "plus")} {showRoutineForm ? "Скрыть форму" : "Новая рутина"}
+  <!-- Top Bar -->
+  <div class="orbital-air-top">
+    <div class="orbital-air-status">
+      {#if timers.length}
+        <span class="studio-onair" aria-live="polite">
+          <span class="studio-eq live" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span>{fmtClock(timers[0].remaining_s)}</span>
+        </span>
+      {:else}
+        <span class="meta">Орбита времени</span>
+      {/if}
+    </div>
+
+    <div class="seg orbital-air-modes" role="tablist" aria-label="Автоматизации">
+      <button type="button" role="tab" aria-selected={sub === "timers"} class:on={sub === "timers"} onclick={() => switchSub("timers")}>
+        Таймеры
+      </button>
+      <button type="button" role="tab" aria-selected={sub === "routines"} class:on={sub === "routines"} onclick={() => switchSub("routines")}>
+        Расписание
+      </button>
+      <button type="button" role="tab" aria-selected={sub === "scenarios"} class:on={sub === "scenarios"} onclick={() => switchSub("scenarios")}>
+        Сценарии
       </button>
     </div>
 
-    <div class="studio-stack">
-      {#if showRoutineForm || (!loading && !routines.length)}
-        <form class="mode-drawer sched-form" onsubmit={(e) => { e.preventDefault(); submitRoutine(); }}>
-          <div class="row sched-row-fields">
-            <div class="f sched-time-f">
-              <label for="sched-r-time">Время</label>
-              <input id="sched-r-time" type="time" bind:value={rTime} disabled={busy}>
+    <div class="orbital-air-right">
+      {#if sub === "routines"}
+        <button type="button" class="orbital-archive-trigger" class:on={showRoutineForm} onclick={() => { if (showRoutineForm) resetRoutineForm(); else showRoutineForm = true; }}>
+          {@html icon("plus")}
+          <span>Рутина</span>
+        </button>
+      {:else if sub === "scenarios"}
+        <button type="button" class="orbital-archive-trigger" class:on={scenWingOpen} onclick={() => { scenWingOpen = !scenWingOpen; }}>
+          {@html icon("wand")}
+          <span>Конструктор</span>
+        </button>
+      {:else}
+        <span class="meta">{activeRoutinesCount} активных рутин</span>
+      {/if}
+    </div>
+  </div>
+
+  {#if sub === "timers"}
+    <div class="orbital-air-center">
+      {#if timers.length}
+        <div class="chrono-active-row">
+          {#each timers as t (t.id)}
+            <div class="chrono-card">
+              <span class="chrono-card-label">{t.label}</span>
+              <span class="chrono-digits">{fmtClock(t.remaining_s)}</span>
+              <button type="button" class="btn sm ghost" disabled={busy} onclick={() => cancelTimer(t.id)}>
+                {@html icon("x")} Снять
+              </button>
             </div>
-            <div class="f">
-              <label for="sched-r-title">Название</label>
-              <input id="sched-r-title" type="text" maxlength="80" placeholder="Доброе утро" bind:value={rTitle} disabled={busy}>
+          {/each}
+        </div>
+      {:else}
+        <div class="chrono-idle">
+          <span class="chrono-idle-digits">00:00</span>
+          <small>Выберите быстрый таймер или задайте свой ниже</small>
+        </div>
+      {/if}
+
+      <div class="chrono-presets">
+        {#each QUICK_TIMERS as qt (qt.minutes)}
+          <button type="button" class="chrono-preset-btn" disabled={busy} onclick={() => addQuickTimer(qt.minutes)}>
+            {qt.label}
+          </button>
+        {/each}
+      </div>
+    </div>
+
+    <div class="orbital-composer-wrap">
+      <form class="orbital-composer-capsule" onsubmit={(e) => { e.preventDefault(); addCustomTimer(); }}>
+        <div class="game-launch-row">
+          <input type="number" min="1" max="1440" step="1" class="chrono-timer-min" aria-label="Минуты" bind:value={timerMinutes} disabled={busy}>
+          <input type="text" maxlength="80" class="game-launch-input" placeholder="Подпись (например: Проверить духовку)…" bind:value={timerLabel} disabled={busy}>
+          <button type="submit" class="btn primary" disabled={busy}>{@html icon("bell")} Запустить</button>
+        </div>
+      </form>
+    </div>
+  {:else if sub === "routines"}
+    <div class="orbital-air-center">
+      {#if loading}
+        <div class="studio-archive-empty"><span class="spin" aria-hidden="true"></span><small>Загрузка…</small></div>
+      {:else if !routines.length}
+        <div class="studio-archive-empty">
+          <b>Расписание пока пусто</b>
+          <small>Настройте автозапуск сценариев, сводки или звукового фона по дням недели.</small>
+          <button type="button" class="btn sm primary" onclick={() => { showRoutineForm = true; }}>
+            {@html icon("plus")} Добавить рутину
+          </button>
+        </div>
+      {:else}
+        <div class="chrono-routine-list">
+          {#each routines as r (r.id)}
+            <div class="chrono-routine-row" class:dimmed={!r.enabled}>
+              <label class="sw" title={r.enabled ? "Отключить" : "Включить"}>
+                <input type="checkbox" checked={r.enabled} disabled={busy} onchange={() => toggleRoutine(r)}>
+                <span class="tr"></span>
+              </label>
+              <span class="chrono-routine-time">{r.time}</span>
+              <div class="chrono-routine-info">
+                <div class="chrono-routine-title">
+                  <b>{r.title || ACTION_META[r.action]?.label || r.action}</b>
+                  {#if r.volume}<span class="badge">гр. {r.volume}%</span>{/if}
+                </div>
+                <div class="chrono-routine-meta">
+                  <span>{ACTION_META[r.action]?.label || r.action}</span>
+                  {#if r.payload}<span>· {formatPayload(r.action, r.payload)}</span>{/if}
+                  <span>· {formatDays(r.days)}</span>
+                </div>
+              </div>
+              <div class="chrono-scen-acts">
+                {#if confirmDeleteId === r.id}
+                  <button type="button" class="ib danger" disabled={busy} aria-label="Подтвердить удаление" onclick={() => deleteRoutine(r.id)}>{@html icon("check")}</button>
+                  <button type="button" class="ib" disabled={busy} aria-label="Отмена" onclick={() => { confirmDeleteId = ""; }}>{@html icon("x")}</button>
+                {:else}
+                  <button type="button" class="ib" disabled={busy} title="Запустить" aria-label="Запустить" onclick={() => runRoutineNow(r)}>{@html icon("play", "solid")}</button>
+                  <button type="button" class="ib" disabled={busy} title="Изменить" aria-label="Изменить" onclick={() => startEdit(r)}>{@html icon("edit")}</button>
+                  <button type="button" class="ib danger" disabled={busy} title="Удалить" aria-label="Удалить" onclick={() => { confirmDeleteId = r.id; }}>{@html icon("trash")}</button>
+                {/if}
+              </div>
             </div>
+          {/each}
+        </div>
+      {/if}
+    </div>
+
+    <div class="orbital-composer-wrap">
+      <div class="orbital-composer-capsule">
+        <div class="orbital-composer-bar">
+          <span class="meta">Сценарии, музыка, фон и сводка по дням недели</span>
+          <button type="button" class="btn primary" onclick={() => { showRoutineForm = true; }}>
+            {@html icon("plus")} Новая рутина
+          </button>
+        </div>
+      </div>
+    </div>
+
+    {#if showRoutineForm}
+      <button type="button" class="orbital-archive-scrim" aria-label="Закрыть форму рутины" onclick={resetRoutineForm}></button>
+    {/if}
+
+    <aside class="orbital-archive-wing" class:open={showRoutineForm} aria-label="Редактор рутины" aria-hidden={!showRoutineForm}>
+      <div class="orbital-archive-head">
+        <h2>{@html icon("bell")} {editingId ? "Изменить рутину" : "Новая рутина"}</h2>
+        <button type="button" class="ib" title="Закрыть" aria-label="Закрыть" onclick={resetRoutineForm}>
+          {@html icon("x")}
+        </button>
+      </div>
+      <div class="orbital-archive-body">
+        <form class="chrono-wing-form" onsubmit={(e) => { e.preventDefault(); submitRoutine(); }}>
+          <div class="f">
+            <label for="sched-r-time">Время</label>
+            <input id="sched-r-time" type="time" bind:value={rTime} disabled={busy}>
+          </div>
+          <div class="f">
+            <label for="sched-r-title">Название</label>
+            <input id="sched-r-title" type="text" maxlength="80" placeholder="Доброе утро" bind:value={rTitle} disabled={busy}>
           </div>
 
           <div class="f">
@@ -366,24 +475,23 @@
             </div>
           </div>
 
-          <div class="row sched-row-fields">
-            <div class="f">
-              <label for="sched-r-act">Действие</label>
-              <select id="sched-r-act" bind:value={rAction} onchange={handleActionChange} disabled={busy}>
-                {#each Object.entries(ACTION_META) as [val, meta] (val)}
-                  <option value={val}>{meta.label}</option>
-                {/each}
-              </select>
-            </div>
-            <div class="f sched-vol-f">
-              <label for="sched-r-vol">Громкость</label>
-              <select id="sched-r-vol" bind:value={rVolume} disabled={busy}>
-                <option value="">Текущая</option>
-                {#each [10, 20, 25, 30, 40, 50, 60, 70, 80, 90, 100] as v (v)}
-                  <option value={String(v)}>{v}%</option>
-                {/each}
-              </select>
-            </div>
+          <div class="f">
+            <label for="sched-r-act">Действие</label>
+            <select id="sched-r-act" bind:value={rAction} onchange={handleActionChange} disabled={busy}>
+              {#each Object.entries(ACTION_META) as [val, meta] (val)}
+                <option value={val}>{meta.label}</option>
+              {/each}
+            </select>
+          </div>
+
+          <div class="f">
+            <label for="sched-r-vol">Громкость</label>
+            <select id="sched-r-vol" bind:value={rVolume} disabled={busy}>
+              <option value="">Текущая</option>
+              {#each [10, 20, 25, 30, 40, 50, 60, 70, 80, 90, 100] as v (v)}
+                <option value={String(v)}>{v}%</option>
+              {/each}
+            </select>
           </div>
 
           {#if rAction === "scenario"}
@@ -407,57 +515,13 @@
             </div>
           {/if}
 
-          <div class="row">
-            <button type="submit" class="btn primary" disabled={busy}>
-              {@html icon(editingId ? "save" : "plus")} {editingId ? "Сохранить" : "Добавить рутину"}
-            </button>
-            {#if editingId || routines.length}
-              <button type="button" class="btn ghost" disabled={busy} onclick={resetRoutineForm}>
-                {@html icon("x")} Отмена
-              </button>
-            {/if}
-          </div>
+          <button type="submit" class="btn primary" disabled={busy}>
+            {@html icon(editingId ? "save" : "plus")} {editingId ? "Сохранить" : "Добавить рутину"}
+          </button>
         </form>
-      {/if}
-
-      {#if loading}
-        <p class="empty-msg">Загрузка…</p>
-      {:else if routines.length}
-        <div class="sched-list">
-          {#each routines as r (r.id)}
-            <div class="sched-row" class:dimmed={!r.enabled}>
-              <label class="sw" title={r.enabled ? "Отключить" : "Включить"}>
-                <input type="checkbox" checked={r.enabled} disabled={busy} onchange={() => toggleRoutine(r)}>
-                <span class="tr"></span>
-              </label>
-              <div class="sched-info">
-                <div class="sched-top">
-                  <span class="sched-time">{r.time}</span>
-                  <strong>{r.title}</strong>
-                  {#if r.volume}<span class="badge">гр. {r.volume}%</span>{/if}
-                </div>
-                <div class="sched-meta">
-                  <span>{ACTION_META[r.action]?.label || r.action}</span>
-                  {#if r.payload}<span>· {formatPayload(r.action, r.payload)}</span>{/if}
-                  <span>· {formatDays(r.days)}</span>
-                </div>
-              </div>
-              <div class="sched-actions">
-                {#if confirmDeleteId === r.id}
-                  <button type="button" class="ib danger" disabled={busy} aria-label="Подтвердить удаление" onclick={() => deleteRoutine(r.id)}>{@html icon("check")}</button>
-                  <button type="button" class="ib" disabled={busy} aria-label="Отмена" onclick={() => { confirmDeleteId = ""; }}>{@html icon("x")}</button>
-                {:else}
-                  <button type="button" class="ib" disabled={busy} title="Запустить" aria-label="Запустить" onclick={() => runRoutineNow(r)}>{@html icon("play", "solid")}</button>
-                  <button type="button" class="ib" disabled={busy} title="Изменить" aria-label="Изменить" onclick={() => startEdit(r)}>{@html icon("edit")}</button>
-                  <button type="button" class="ib danger" disabled={busy} title="Удалить" aria-label="Удалить" onclick={() => { confirmDeleteId = r.id; }}>{@html icon("trash")}</button>
-                {/if}
-              </div>
-            </div>
-          {/each}
-        </div>
-      {/if}
-    </div>
-  </section>
-{:else}
-  <StudioScenarios />
-{/if}
+      </div>
+    </aside>
+  {:else}
+    <StudioScenarios bind:builderOpen={scenWingOpen} />
+  {/if}
+</section>
