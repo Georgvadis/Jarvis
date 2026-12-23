@@ -197,17 +197,15 @@
 <AssistantsNav current={isNew ? "p:new" : "p:" + initial.id} />
 
 <div class="forge-layout" class:editing={Boolean(openNode)} class:side-left={wingSide === "left"} class:side-right={wingSide === "right"}>
-  {#if openNode}
-    <svg class="ot-fan-rays" viewBox="0 0 1060 520" preserveAspectRatio="none" aria-hidden="true">
-      {#if openNode === "brain"}
-        <path d="M 245 190 C 308 190, 305 112, 356 112" class="ot-ray-live" />
-        <path d="M 245 190 C 302 190, 310 184, 356 184" class="ot-ray-live ot-ray-strong" />
-        <path d="M 245 190 C 308 190, 305 305, 356 305" class="ot-ray-live" />
-      {:else}
-        <path d="M 245 190 C 300 190, 315 190, 356 190" class="ot-ray-live ot-ray-strong" />
-      {/if}
-    </svg>
-  {/if}
+  <svg class="ot-fan-rays" class:show={Boolean(openNode)} class:flip={wingSide === "left"} viewBox="0 0 1120 620" preserveAspectRatio="none" aria-hidden="true">
+    {#if openNode === "brain"}
+      <path d="M 330 280 C 390 280, 392 175, 446 175" class="ot-ray-live" />
+      <path d="M 330 280 C 385 280, 398 280, 446 280" class="ot-ray-live ot-ray-strong" />
+      <path d="M 330 280 C 390 280, 392 395, 446 395" class="ot-ray-live" />
+    {:else}
+      <path d="M 330 280 C 385 280, 405 280, 456 280" class="ot-ray-live ot-ray-strong" />
+    {/if}
+  </svg>
   <section class="forge-stage" aria-label="Сборка ассистента">
     <svg class="forge-rays" viewBox="0 0 760 520" preserveAspectRatio="none" aria-hidden="true">
       <line x1="380" y1="260" x2="128" y2="108" stroke="rgba(217,155,112,0.28)" stroke-dasharray="4 6" />
@@ -284,22 +282,20 @@
         {/if}
       </div>
 
-      {#if openNode}
-        <div class="forge-orbit-dock" role="navigation" aria-label="Переключение аспектов">
-          {#if !isNew}
-            <button type="button" class="forge-dock-btn" title="Все аспекты" aria-label="Все аспекты" onclick={() => { openNode = ""; }}>
-              {@html icon("left")}
-            </button>
-          {/if}
-          {#each NODE_ORDER as nodeKey (nodeKey)}
-            <button type="button" class="forge-dock-btn" class:on={openNode === nodeKey}
-              title={NODE_TITLES[nodeKey]} aria-label={NODE_TITLES[nodeKey]} aria-pressed={openNode === nodeKey}
-              onclick={() => { openNode = nodeKey; }}>
-              {@html icon(NODE_ICONS[nodeKey])}
-            </button>
-          {/each}
-        </div>
-      {/if}
+      <div class="forge-orbit-dock" class:show={Boolean(openNode)} role="navigation" aria-label="Переключение аспектов" aria-hidden={!openNode}>
+        {#if !isNew}
+          <button type="button" class="forge-dock-btn" tabindex={openNode ? 0 : -1} title="Все аспекты" aria-label="Все аспекты" onclick={() => { openNode = ""; }}>
+            {@html icon("left")}
+          </button>
+        {/if}
+        {#each NODE_ORDER as nodeKey (nodeKey)}
+          <button type="button" class="forge-dock-btn" tabindex={openNode ? 0 : -1} class:on={openNode === nodeKey}
+            title={NODE_TITLES[nodeKey]} aria-label={NODE_TITLES[nodeKey]} aria-pressed={openNode === nodeKey}
+            onclick={() => { openNode = nodeKey; }}>
+            {@html icon(NODE_ICONS[nodeKey])}
+          </button>
+        {/each}
+      </div>
 
       {#if !isNew && !active}
         <div class="forge-actions">

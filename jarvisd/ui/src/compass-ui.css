@@ -6095,6 +6095,15 @@ body.hearth-lit {
   border-radius: 9999px;
   background: var(--glass-inset);
   border: 1px solid var(--glass-border);
+  opacity: 0;
+  transform: translate3d(0, 6px, 0) scale(0.95);
+  pointer-events: none;
+  transition: opacity 240ms ease 90ms, transform 320ms var(--ease-spring) 70ms;
+}
+.forge-orbit-dock.show {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  pointer-events: auto;
 }
 .forge-dock-btn {
   width: 34px;
@@ -6127,21 +6136,47 @@ body.hearth-lit {
   height: 16px;
 }
 
-/* Desktop cardless 2-column Orbital Telescope canvas when editing */
+/* Desktop cardless side-matched GPU-only Orbital Telescope */
 .ot-fan-rays {
   display: none;
 }
 @media (min-width: 961px) {
-  .forge-layout.editing {
+  .forge-layout {
     position: relative;
-    display: grid;
-    grid-template-columns: 280px minmax(0, 1fr);
-    gap: 56px;
-    max-width: 1080px;
-    min-height: 540px;
+    max-width: 1120px;
+    min-height: 620px;
     margin-inline: auto;
-    align-items: center;
-    padding: 18px 12px 96px;
+    padding-bottom: 96px;
+  }
+  .forge-stage {
+    position: relative;
+    min-height: 620px;
+    max-width: 760px;
+    margin-inline: auto;
+    display: grid;
+    place-items: center;
+    will-change: transform;
+    transition: transform 420ms var(--ease-spring) !important;
+    z-index: 3;
+  }
+  .forge-layout.editing.side-right .forge-stage {
+    transform: translate3d(-380px, 0, 0) !important;
+  }
+  .forge-layout.editing.side-left .forge-stage {
+    transform: translate3d(380px, 0, 0) !important;
+  }
+  .forge-rays,
+  .forge-nodes-list {
+    transition: opacity 220ms ease, transform 320ms var(--ease-spring);
+  }
+  .forge-layout.editing .forge-rays,
+  .forge-layout.editing .forge-nodes-list {
+    opacity: 0;
+    transform: scale(0.94);
+    pointer-events: none;
+  }
+  .forge-backdrop {
+    display: none !important;
   }
   .ot-fan-rays {
     display: block;
@@ -6150,7 +6185,15 @@ body.hearth-lit {
     width: 100%;
     height: 100%;
     pointer-events: none;
-    z-index: 0;
+    z-index: 1;
+    opacity: 0;
+    transition: opacity 260ms ease 140ms;
+  }
+  .ot-fan-rays.show {
+    opacity: 1;
+  }
+  .ot-fan-rays.flip {
+    transform: scaleX(-1);
   }
   .ot-ray-live {
     fill: none;
@@ -6165,54 +6208,172 @@ body.hearth-lit {
   @keyframes otRayFlow {
     to { stroke-dashoffset: -42; }
   }
-  .forge-layout.editing .forge-stage {
-    position: relative;
-    min-height: 0;
-    max-width: none;
-    margin: 0;
-    transform: none !important;
-    z-index: 2;
-  }
-  .forge-layout.editing .forge-rays,
-  .forge-layout.editing .forge-nodes-list,
-  .forge-layout.editing .forge-backdrop {
-    display: none !important;
-  }
-  .forge-layout.editing .forge-wing {
-    position: static !important;
-    top: auto !important;
-    bottom: auto !important;
-    left: auto !important;
-    right: auto !important;
-    width: 100% !important;
-    max-width: 720px;
-    z-index: 2;
+  .forge-wing {
+    position: absolute !important;
+    top: 0 !important;
+    bottom: 96px !important;
+    width: min(670px, calc(100% - 350px)) !important;
+    z-index: 4;
     background: transparent !important;
     border: 0 !important;
     border-radius: 0 !important;
     box-shadow: none !important;
-    padding: 0 !important;
+    padding: 8px 0 !important;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
     overflow: visible !important;
-    transform: none !important;
-    opacity: 1 !important;
-    pointer-events: auto !important;
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
+    opacity: 0;
+    pointer-events: none;
+    will-change: transform, opacity;
+    transition: transform 380ms var(--ease-spring), opacity 220ms ease !important;
   }
-  .forge-layout.editing .forge-wing-head {
+  .forge-wing.right {
+    right: 0 !important;
+    left: auto !important;
+    transform: translate3d(28px, 0, 0) !important;
+  }
+  .forge-wing.left {
+    left: 0 !important;
+    right: auto !important;
+    transform: translate3d(-28px, 0, 0) !important;
+  }
+  .forge-wing.open {
+    transform: translate3d(0, 0, 0) !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+  }
+  .forge-wing-head {
     padding-bottom: 8px;
-    margin-bottom: 14px;
+    margin-bottom: 12px;
     border-bottom: 0;
   }
-  .forge-layout.editing .forge-wing-head h2 {
+  .forge-wing-head h2 {
     font-size: 20px;
     font-weight: 720;
     letter-spacing: -0.02em;
   }
-  .forge-layout.editing .forge-wing-body {
-    overflow: visible !important;
-    padding: 0 !important;
+  .forge-wing-body {
+    flex: 0 1 auto !important;
+    max-height: 540px;
+    overflow-y: auto !important;
+    padding: 2px 6px 12px 2px !important;
   }
+}
+
+/* Compact Voice Spotlight & Collapsible Searchable Picker */
+.vs-spotlight {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  border: 1px solid rgba(var(--tint-rgb) / 0.34);
+  background:
+    radial-gradient(200px 120px at 8% 50%, rgba(var(--tint-rgb) / 0.16), transparent 74%),
+    var(--glass-inset);
+}
+.vs-play.lg {
+  width: 44px;
+  height: 44px;
+}
+.vs-spot-meta {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.vs-spot-meta b {
+  font-size: 14.5px;
+  font-weight: 680;
+  color: var(--fg-primary);
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vs-spot-meta small {
+  font-size: 12px;
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vs-swap-btn {
+  flex: none;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 9999px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-inset);
+  color: var(--fg-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 160ms ease, background 160ms ease, color 160ms ease;
+}
+.vs-swap-btn:hover,
+.vs-swap-btn.on {
+  color: var(--fg-primary);
+  border-color: rgba(var(--tint-rgb) / 0.48);
+  background: rgba(var(--tint-rgb) / 0.14);
+}
+.vs-swap-btn .ic {
+  width: 14px;
+  height: 14px;
+}
+.vs-picker {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px;
+  border-radius: 14px;
+  border: 1px solid var(--glass-border);
+  background: rgba(0, 0, 0, 0.22);
+}
+[data-theme="light"] .vs-picker {
+  background: rgba(28, 25, 23, 0.035);
+}
+.vs-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-inset);
+  color: var(--fg-muted);
+}
+.vs-search .ic {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.vs-search input {
+  flex: 1;
+  min-width: 0;
+  height: 100% !important;
+  border: 0 !important;
+  background: transparent !important;
+  padding: 0 !important;
+  font-size: 12.5px !important;
+  color: var(--fg-primary);
+  box-shadow: none !important;
+}
+.vs-search input:focus {
+  outline: none;
+}
+.vs-picker-list {
+  max-height: 230px;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 
 /* Orbital Telescope Brain Controls */

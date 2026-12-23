@@ -52,6 +52,8 @@
   let qwenUploading = $state(false);
   let confirmDeleteId = $state("");
   let emoBusy = $state("");
+  let pickerOpen = $state(false);
+  let voiceQuery = $state("");
   const emotionDefs = [
     ["happy", "Радость"],
     ["sarcastic", "Сарказм"],
@@ -91,6 +93,21 @@
     items: group.voices.map((item) => ({ id: item.ID, name: item.name || item.ID, note: item.Note })),
   })));
   let customItems = $derived(customVoices.map((item) => ({ id: item.id, name: item.name, note: item.prompt, custom: true })));
+  let allVoices = $derived.by(() => {
+    if (eleven) return elevenVoices || [];
+    if (pluginTts) return pluginVoicesState?.items || [];
+    return [...(engine === "openai" ? customItems : []), ...groups.flatMap((g) => g.items)];
+  });
+  let activeVoice = $derived(allVoices.find((item) => item.id === selected) || allVoices[0] || null);
+  let filteredVoices = $derived.by(() => {
+    const q = voiceQuery.trim().toLowerCase();
+    if (!q) return allVoices;
+    return allVoices.filter((item) =>
+      String(item.name || "").toLowerCase().includes(q)
+      || String(item.note || "").toLowerCase().includes(q)
+      || String(item.id || "").toLowerCase().includes(q)
+    );
+  });
 
   onMount(() => () => {
     controller.abort();
@@ -435,7 +452,7 @@
           {/if}
         </button>
         <button class="vs-choice" type="button" aria-label={"Выбрать голос " + item.name}
-          aria-pressed={selected === item.id} onclick={() => choose(item.id)}>
+          aria-pressed={selected === item.id} onclick={() => { choose(item.id); pickerOpen = false; }}>
           <b>{item.name}</b>
           {#if item.note}<small>{item.note}</small>{/if}
         </button>
@@ -488,33 +505,63 @@
     <div id="voices" class="vgroups">
       {#if !ready}
         <p class="note">{hasOptions ? "Выберите движок в разделе «Мозг»." : "Голос появится после настройки плагина."}</p>
+      {:else if eleven && elevenLoading}
+        <p class="note" role="status">Загружаю голоса вашего аккаунта ElevenLabs…</p>
+      {:else if eleven && elevenError}
+        <p class="err" role="status">{elevenError}</p>
+      {:else if pluginTts && (!pluginVoicesState || pluginVoicesState.loading)}
+        <p class="note" role="status">Загружаю голоса плагина…</p>
+      {:else if pluginTts && pluginVoicesState.error}
+        <p class="err" role="status">{pluginVoicesState.error}</p>
+      {:else if allVoices.length}
+        <div class="vs-spotlight">
+          <button class="vs-play lg" type="button" data-play={activeVoice.id}
+            title={previewVoice === activeVoice.id ? (previewPhase === "playing" ? "Говорит на колонке" : "Готовлю образец…") : "Послушать на колонке"}
+            aria-label={"Послушать голос " + activeVoice.name} aria-busy={previewVoice === activeVoice.id}
+            disabled={previewVoice === activeVoice.id}
+            onclick={() => preview(activeVoice.id, activeVoice.id, activeVoice.name)}>
+            {#if previewVoice === activeVoice.id && previewPhase === "playing"}
+              <span class={styles.equalizer} aria-hidden="true"><i></i><i></i><i></i></span>
+            {:else if previewVoice === activeVoice.id}
+              <span class={styles.spinner} aria-hidden="true"></span>
+            {:else}
+              {@html icon("play", "solid")}
+            {/if}
+          </button>
+          <div class="vs-spot-meta">
+            <b>{activeVoice.name}</b>
+            {#if activeVoice.note}<small>{activeVoice.note}</small>{/if}
+          </div>
+          {#if allVoices.length > 1}
+            <button type="button" class="vs-swap-btn" class:on={pickerOpen} aria-expanded={pickerOpen}
+              onclick={() => { pickerOpen = !pickerOpen; }}>
+              <span>{pickerOpen ? "Свернуть" : `Сменить · ${allVoices.length}`}</span>
+              {@html icon(pickerOpen ? "chevronUp" : "chevronDown")}
+            </button>
+          {/if}
+        </div>
+
+        {#if pickerOpen}
+          <div class="vs-picker">
+            {#if allVoices.length > 5}
+              <label class="vs-search">
+                {@html icon("search")}
+                <input type="search" bind:value={voiceQuery} placeholder="Поиск голоса…" autocomplete="off">
+              </label>
+            {/if}
+            <div class="vs-picker-list thin-scroll">
+              {#if filteredVoices.length}
+                {@render options(filteredVoices)}
+              {:else}
+                <p class="note">Ничего не найдено</p>
+              {/if}
+            </div>
+          </div>
+        {/if}
       {:else if eleven}
-        {#if elevenLoading}
-          <p class="note" role="status">Загружаю голоса вашего аккаунта ElevenLabs…</p>
-        {:else if elevenError}
-          <p class="err" role="status">{elevenError}</p>
-        {:else if elevenVoices?.length}
-          {@render options(elevenVoices)}
-        {:else}
-          <p class="note">В аккаунте нет доступных голосов.</p>
-        {/if}
+        <p class="note">В аккаунте нет доступных голосов.</p>
       {:else if pluginTts}
-        {#if !pluginVoicesState || pluginVoicesState.loading}
-          <p class="note" role="status">Загружаю голоса плагина…</p>
-        {:else if pluginVoicesState.error}
-          <p class="err" role="status">{pluginVoicesState.error}</p>
-        {:else if pluginVoicesState.items.length}
-          {@render options(pluginVoicesState.items)}
-        {:else}
-          <p class="note">Плагин не передал список голосов. Введите ID голоса ниже или оставьте пустым.</p>
-        {/if}
-      {:else}
-        {#if engine === "openai" && customItems.length}
-          <div class="vgroup"><div class="gh">Мои голоса</div>{@render options(customItems)}</div>
-        {/if}
-        {#each groups as group}
-          <div class="vgroup"><div class="gh">{group.name}</div>{@render options(group.items)}</div>
-        {/each}
+        <p class="note">Плагин не передал список голосов. Введите ID голоса ниже или оставьте пустым.</p>
       {/if}
     </div>
     {#if ready && pluginTts}
