@@ -240,28 +240,34 @@
       <input class="dj-input mq-hist-in" type="search" maxlength="80" placeholder="Фильтр по истории…" aria-label="Фильтр по истории" bind:value={histFilter}>
     {/if}
     {#if history.length}
-      <div class="mq-shelf thin-scroll">
+      <div class="tl-rail history">
         {#each history as track (track.ID)}
           {@const img = thumbnail(track)}
-          <div class="mq-sleeve">
-            <button type="button" class="mq-sleeve-hit" disabled={busy || !track.ID}
+          {@const liked = isYoutubeTrack(track) && likedSet.has(track.ID)}
+          <div class="tl-node">
+            <span class="tl-dot" aria-hidden="true"></span>
+            <button type="button" class="tl-hit" disabled={busy || !track.ID}
               aria-label={`Включить «${track.Title || "…"}»`} onclick={() => play(track, null)}>
-              <span class="mq-sleeve-art">
-                {#if img}
-                  <img src={img} alt="" loading="lazy">
-                {:else}
-                  {@html icon("music")}
-                {/if}
-                <span class="mq-sleeve-play" aria-hidden="true">{@html icon("play", "solid")}</span>
+              <span class="tl-art">
+                {#if img}<img src={img} alt="" loading="lazy">{:else}{@html icon("music")}{/if}
               </span>
-              <span class="mq-sleeve-name">{track.Title || "…"}</span>
-              <span class="mq-sleeve-author">{track.Author || ""}</span>
+              <span class="tl-meta">
+                <b>{track.Title || "…"}</b>
+                <span>{track.Author || ""}</span>
+              </span>
             </button>
             {#if track.ID}
-              <button type="button" class="mq-sleeve-add" disabled={busy}
+              <button type="button" class="tl-act" disabled={busy}
                 aria-label={`Добавить в очередь «${track.Title || "…"}»`} data-tip="В очередь"
                 onclick={() => queueHistory(track)}>
                 {@html icon("plus")}
+              </button>
+            {/if}
+            {#if youtubeSigned && isYoutubeTrack(track)}
+              <button type="button" class={["tl-act", { liked }]} disabled={busy}
+                aria-label={liked ? `Убрать лайк «${track.Title || "…"}»` : `Поставить лайк «${track.Title || "…"}»`}
+                aria-pressed={liked} onclick={(event) => toggleLike(track, event)}>
+                {@html icon("heart")}
               </button>
             {/if}
           </div>

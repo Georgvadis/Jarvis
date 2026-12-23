@@ -9581,6 +9581,71 @@ body.hearth-lit {
   background: linear-gradient(180deg, rgb(var(--tint-rgb)), rgba(255, 255, 255, 0.08));
 }
 
+.tl-rail.history::before {
+  background: rgba(255, 255, 255, 0.10);
+}
+
+.ms-wave-ic {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.10);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f4efe8;
+}
+
+.ms-wave-ic .ic {
+  width: 15px;
+  height: 15px;
+}
+
+.ms-mosaic-big.wave-hero {
+  background:
+    radial-gradient(280px 180px at 22% 20%, rgba(217 155 112 / 0.42), transparent 72%),
+    radial-gradient(240px 160px at 85% 85%, rgba(168 100 130 / 0.24), transparent 70%),
+    rgba(28, 22, 18, 0.88);
+  border-color: rgba(var(--tint-rgb) / 0.34);
+}
+
+.ms-mosaic-sm.wave-side.focus {
+  background:
+    radial-gradient(220px 130px at 24% 20%, rgba(124 196 246 / 0.32), transparent 70%),
+    rgba(20, 24, 34, 0.88);
+}
+
+.ms-mosaic-sm.wave-side.energy {
+  background:
+    radial-gradient(220px 130px at 24% 20%, rgba(210 128 255 / 0.32), transparent 70%),
+    rgba(26, 20, 32, 0.88);
+}
+
+:root[data-theme="light"] .tl-rail.history::before {
+  background: rgba(15, 23, 42, 0.12);
+}
+
+:root[data-theme="light"] .ms-mosaic-big.wave-hero {
+  background:
+    radial-gradient(280px 180px at 22% 20%, rgba(217 155 112 / 0.38), transparent 72%),
+    rgba(36, 28, 22, 0.90);
+}
+
+:root[data-theme="light"] .ms-mosaic-sm.wave-side.focus {
+  background:
+    radial-gradient(220px 130px at 24% 20%, rgba(124 196 246 / 0.34), transparent 70%),
+    rgba(28, 34, 46, 0.90);
+}
+
+:root[data-theme="light"] .ms-mosaic-sm.wave-side.energy {
+  background:
+    radial-gradient(220px 130px at 24% 20%, rgba(210 128 255 / 0.32), transparent 70%),
+    rgba(34, 28, 42, 0.90);
+}
+
 .tl-node {
   position: relative;
   display: flex;

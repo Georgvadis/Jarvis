@@ -390,27 +390,63 @@
     {:else if lastQuery && !loading && !error}
       <p class="mq-empty">По запросу «{lastQuery}» ничего не найдено</p>
     {:else}
-      <div class="ms-wave-grid" role="group" aria-label="Радиоволна YouTube Music">
-        {#each WAVE_TILES as item (item.label)}
+      <div class="ms-mosaic" role="group" aria-label="Радиоволна YouTube Music">
+        <button
+          type="button"
+          class="ms-mosaic-big wave-hero"
+          disabled={busy}
+          onclick={() => startWave("", false)}
+        >
+          <span class="ms-wave-ic" aria-hidden="true">{@html icon("radio")}</span>
+          <span class="ms-tile-txt">
+            <b>Моя волна</b>
+            <small>Под твой вкус · YouTube Music</small>
+          </span>
+        </button>
+
+        <div class="ms-mosaic-side">
           <button
             type="button"
-            class="ms-wave-tile"
-            style={`background:${item.grad}`}
+            class="ms-mosaic-sm wave-side focus"
             disabled={busy}
-            onclick={() => startWave(item.mood, false)}
+            onclick={() => startWave("focus", false)}
           >
-            {@html icon(item.ic)}
-            <span>
-              <b>{item.label}</b>
-              <small>{item.sub}</small>
+            <span class="ms-wave-ic" aria-hidden="true">{@html icon("sparkles")}</span>
+            <span class="ms-tile-txt">
+              <b>Фокус</b>
+              <small>Без слов и лишнего шума</small>
             </span>
           </button>
-        {/each}
+
+          <button
+            type="button"
+            class="ms-mosaic-sm wave-side energy"
+            disabled={busy}
+            onclick={() => startWave("energy", false)}
+          >
+            <span class="ms-wave-ic" aria-hidden="true">{@html icon("bolt")}</span>
+            <span class="ms-tile-txt">
+              <b>Энергия</b>
+              <small>Быстрый ритм и драйв</small>
+            </span>
+          </button>
+        </div>
       </div>
-      <button type="button" class="ms-other-wave" disabled={busy} onclick={() => startWave("other", true)}>
-        {@html icon("shuffle")}
-        <span>Другая волна</span>
-      </button>
+
+      <div class="ms-waves" role="group" aria-label="Другие настроения">
+        <button type="button" class="ms-chip" disabled={busy} onclick={() => startWave("sleep", false)}>
+          {@html icon("moon")}<span>Сон</span>
+        </button>
+        <button type="button" class="ms-chip" disabled={busy} onclick={() => startWave("chill", false)}>
+          {@html icon("waves")}<span>Релакс</span>
+        </button>
+        <button type="button" class="ms-chip" disabled={busy} onclick={() => startWave("party", false)}>
+          {@html icon("music")}<span>Хиты</span>
+        </button>
+        <button type="button" class="ms-chip" disabled={busy} onclick={() => startWave("other", true)}>
+          {@html icon("shuffle")}<span>Другая</span>
+        </button>
+      </div>
     {/if}
   </div>
 {:else}
