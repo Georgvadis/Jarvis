@@ -28,7 +28,8 @@
         <div class="ek-pills">
           {#each pool.models as m (m.id)}
             <span class={["ek-pill", m.free_keys === m.total_keys && m.total_keys > 0 ? "ok" : m.free_keys > 0 ? "warn" : "bad", { checked: m.checked }]}>
-              {#if m.checked}✓ {/if}{m.name}: {m.label}
+              <span class="ek-m-name">{#if m.checked}<span class="ek-m-chk" aria-hidden="true">✓</span>{/if}{m.name}</span>
+              <span class="ek-m-val">{m.label}</span>
             </span>
           {/each}
         </div>
@@ -61,7 +62,8 @@
                 <div class="ek-pills">
                   {#each key.model_states as model (model.id)}
                     <span class={["ek-pill", model.status === "ready" ? "ok" : isBad(model.status) ? "bad" : "warn"]}>
-                      {model.name}: {model.label}
+                      <span class="ek-m-name">{model.name}</span>
+                      <span class="ek-m-val">{model.label}</span>
                     </span>
                   {/each}
                 </div>
