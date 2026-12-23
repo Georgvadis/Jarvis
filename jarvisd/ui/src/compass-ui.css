@@ -15206,3 +15206,419 @@ body.hearth-lit {
     min-width: 36px;
   }
 }
+
+/* =========================================================================
+   «Нейро-Узел» — /connections (Animated Beam Integration Topology)
+   Live SVG data beams flowing into the Jarvis core, ping pulse animation,
+   recessed category filter bar, and clean 2-column hover-glass service grid.
+   ========================================================================= */
+
+@keyframes beamFlow {
+  from { stroke-dashoffset: 36; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes beamPulse {
+  0%, 100% { stroke-opacity: 0.42; }
+  50% { stroke-opacity: 1; }
+}
+
+.stage-surface.view > .beam-shell,
+.beam-shell {
+  max-width: 1020px !important;
+  width: 100%;
+  margin: 18px auto 28px;
+  display: grid;
+  gap: 16px;
+}
+
+.beam-canvas {
+  position: relative;
+  border-radius: 26px;
+  border: 1px solid var(--glass-border);
+  background-color: rgba(20, 17, 14, 0.78);
+  background-image: radial-gradient(520px circle at 50% 56%, rgba(216, 155, 101, 0.14), transparent 68%);
+  -webkit-backdrop-filter: blur(26px) saturate(165%);
+  backdrop-filter: blur(26px) saturate(165%);
+  box-shadow: 0 24px 64px -32px rgba(0, 0, 0, 0.80);
+  padding: 24px 26px;
+  overflow: hidden;
+}
+:root[data-theme="light"] .beam-canvas {
+  background-color: rgba(252, 249, 244, 0.84);
+  background-image: radial-gradient(520px circle at 50% 56%, rgba(179, 107, 50, 0.11), transparent 68%);
+  border-color: rgba(15, 23, 42, 0.105);
+  box-shadow: 0 18px 46px -26px rgba(42, 30, 18, 0.22);
+}
+
+.beam-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.beam-title {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  color: var(--fg-primary);
+}
+.beam-sub {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  color: var(--fg-muted);
+}
+.beam-ping-btn {
+  gap: 7px;
+}
+
+.beam-stage {
+  position: relative;
+  display: grid;
+  grid-template-columns: 204px minmax(0, 1fr) 204px;
+  align-items: center;
+  min-height: 210px;
+}
+.beam-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  position: relative;
+  z-index: 2;
+}
+.beam-node {
+  height: 52px;
+  padding: 0 13px;
+  border-radius: 14px;
+  border: 1px solid var(--glass-sep);
+  background: rgba(16, 13, 11, 0.72);
+  color: var(--fg-primary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  width: 100%;
+  text-align: left;
+  transition: border-color 150ms ease, transform 150ms cubic-bezier(0.22, 1, 0.36, 1), background 150ms ease;
+}
+.beam-node:hover {
+  border-color: var(--glass-border);
+  transform: translateY(-1px);
+}
+.beam-node.on {
+  border-color: rgba(110, 200, 138, 0.30);
+}
+.beam-node.bad {
+  border-color: rgba(235, 97, 89, 0.42);
+}
+:root[data-theme="light"] .beam-node {
+  background: rgba(255, 255, 255, 0.80);
+  border-color: rgba(15, 23, 42, 0.09);
+}
+
+.beam-node-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.beam-node-name {
+  font-size: 13px;
+  font-weight: 560;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.beam-node-st {
+  font-family: var(--mono, ui-monospace, SFMono-Regular, monospace);
+  font-size: 10.5px;
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+
+.beam-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  flex: none;
+  background: var(--fg-muted);
+}
+.beam-dot.off { background: rgba(128, 128, 128, 0.44); }
+.beam-dot.ok { background: var(--ok, #6ec88a); box-shadow: 0 0 8px rgba(110, 200, 138, 0.55); }
+.beam-dot.warn { background: #e8b058; box-shadow: 0 0 8px rgba(232, 176, 88, 0.50); }
+.beam-dot.bad { background: #eb6159; box-shadow: 0 0 8px rgba(235, 97, 89, 0.55); }
+
+.beam-center {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 210px;
+}
+.beam-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.beam-path-base {
+  fill: none;
+  stroke: var(--glass-border);
+  stroke-width: 1.5;
+}
+.beam-path-flow {
+  fill: none;
+  stroke: #d89b65;
+  stroke-width: 2;
+  stroke-dasharray: 8 28;
+  stroke-linecap: round;
+  animation: beamFlow 1.8s linear infinite;
+}
+:root[data-theme="light"] .beam-path-flow {
+  stroke: #b36b32;
+}
+.beam-path-flow.pinging {
+  stroke: var(--ok, #6ec88a);
+  stroke-width: 2.5;
+  animation: beamFlow 0.7s linear infinite, beamPulse 0.7s ease infinite;
+}
+.beam-core {
+  position: relative;
+  z-index: 3;
+  width: 96px;
+  height: 96px;
+  border-radius: 9999px;
+  background: var(--bg-elevated, #1e1915);
+  border: 1.5px solid rgba(216, 155, 101, 0.52);
+  box-shadow: 0 0 38px rgba(216, 155, 101, 0.32);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  transition: border-color 200ms ease, box-shadow 200ms ease;
+}
+.beam-core.pinging {
+  border-color: rgba(110, 200, 138, 0.72);
+  box-shadow: 0 0 42px rgba(110, 200, 138, 0.44);
+}
+.beam-core-brand {
+  font-family: var(--mono, ui-monospace, SFMono-Regular, monospace);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: #d89b65;
+}
+:root[data-theme="light"] .beam-core-brand { color: #b36b32; }
+.beam-core-meta {
+  font-family: var(--mono, ui-monospace, SFMono-Regular, monospace);
+  font-size: 10.5px;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.beam-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+.beam-filters {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--track-bg, var(--glass-inset));
+  border: 1px solid var(--glass-sep);
+  overflow-x: auto;
+  max-width: 100%;
+  scrollbar-width: none;
+}
+.beam-filters::-webkit-scrollbar { display: none; }
+.beam-filter-btn {
+  min-height: 30px;
+  padding: 0 12px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg-secondary);
+  font-size: 12.5px;
+  font-weight: 520;
+  white-space: nowrap;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.beam-filter-btn:hover { color: var(--fg-primary); }
+.beam-filter-btn.on {
+  background: var(--thumb-bg, var(--bg-elevated));
+  border-color: var(--glass-border);
+  color: var(--fg-primary);
+}
+.beam-count {
+  font-family: var(--mono, ui-monospace, SFMono-Regular, monospace);
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 9999px;
+  background: rgba(216, 155, 101, 0.18);
+  color: #d89b65;
+}
+:root[data-theme="light"] .beam-count { color: #b36b32; }
+.beam-summary {
+  font-family: var(--mono, ui-monospace, SFMono-Regular, monospace);
+  font-size: 11.5px;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.beam-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.beam-svc-card {
+  width: 100%;
+  padding: 14px 16px;
+  border-radius: 16px;
+  border: 1px solid var(--glass-sep);
+  background: rgba(20, 17, 14, 0.68);
+  color: var(--fg-primary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 150ms ease, background 150ms ease, transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.beam-svc-card:hover {
+  border-color: var(--glass-border);
+  background: var(--bg-elevated, #1e1915);
+  transform: translateY(-1px);
+}
+.beam-svc-card.on {
+  border-color: rgba(110, 200, 138, 0.24);
+}
+.beam-svc-card.bad {
+  border-color: rgba(235, 97, 89, 0.42);
+}
+:root[data-theme="light"] .beam-svc-card {
+  background: rgba(255, 255, 255, 0.78);
+  border-color: rgba(15, 23, 42, 0.09);
+}
+
+.beam-svc-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.beam-logo {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  border: 1px solid var(--glass-sep);
+  background: rgba(0, 0, 0, 0.24);
+  color: var(--fg-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.beam-logo svg { width: 19px; height: 19px; }
+:root[data-theme="light"] .beam-logo { background: rgba(28, 25, 21, 0.045); }
+
+.brand-chatgpt { color: #10a37f !important; }
+.brand-openai { color: var(--fg-primary) !important; }
+.brand-gemini { color: #60a5fa !important; }
+.brand-grok { color: var(--fg-primary) !important; }
+.brand-elevenlabs { color: #f5a65b !important; }
+.brand-youtube { color: #ff4444 !important; }
+.brand-vpn { color: #f2994a !important; }
+
+.beam-svc-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.beam-svc-name {
+  font-size: 13.5px;
+  font-weight: 590;
+  color: var(--fg-primary);
+}
+.beam-svc-about {
+  font-size: 12px;
+  color: var(--fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.beam-svc-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+.beam-svc-st-text {
+  font-family: var(--mono, ui-monospace, SFMono-Regular, monospace);
+  font-size: 11px;
+  color: var(--fg-muted);
+  white-space: nowrap;
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.beam-plugins-wrap {
+  display: grid;
+  gap: 20px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .beam-path-flow,
+  .beam-path-flow.pinging {
+    animation: none;
+    stroke-dasharray: none;
+  }
+}
+
+@media (max-width: 860px) {
+  .beam-stage {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .beam-col {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .beam-center {
+    height: 106px;
+  }
+  .beam-svg {
+    display: none;
+  }
+}
+@media (max-width: 640px) {
+  .beam-canvas {
+    padding: 16px;
+    border-radius: 20px;
+  }
+  .beam-col,
+  .beam-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .beam-filter-btn,
+  .beam-ping-btn {
+    min-height: 36px;
+  }
+}

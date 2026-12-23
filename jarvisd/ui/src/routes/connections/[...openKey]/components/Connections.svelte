@@ -12,52 +12,41 @@
   import ServiceEditor from "#components/ServiceEditor/ServiceEditor.svelte";
   import styles from "./Connections.module.css";
 
-  const tabs = [
-    ["svc", "Сервисы", "cpu"],
-    ["pl", "Плагины", "puzzle"],
-  ];
-
-  const groupIcons = {
-    voice: "sparkles",
-    media: "music",
-    system: "shield",
-    home: "home",
-  };
-
   const brandVisuals = {
     chatgpt: {
-      tint: "#10a37f",
       svg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a4.5 4.5 0 0 1 4.1 2.6A4.5 4.5 0 0 1 20 10a4.5 4.5 0 0 1-1.3 3.2A4.5 4.5 0 0 1 16 20.5a4.5 4.5 0 0 1-4-.5 4.5 4.5 0 0 1-4 .5A4.5 4.5 0 0 1 5.3 13.2 4.5 4.5 0 0 1 4 10a4.5 4.5 0 0 1 3.9-4.4A4.5 4.5 0 0 1 12 3Z"/><circle cx="12" cy="12" r="2.2"/></svg>`,
     },
     openai: {
-      tint: "#e2e8f0",
       svg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 3 19.8 7.5 19.8 16.5 12 21 4.2 16.5 4.2 7.5"/><circle cx="12" cy="12" r="3"/></svg>`,
     },
     gemini: {
-      tint: "#60a5fa",
       svg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 2.5c.8 5.2 4.3 8.7 9.5 9.5-5.2.8-8.7 4.3-9.5 9.5-.8-5.2-4.3-8.7-9.5-9.5 5.2-.8 8.7-4.3 9.5-9.5Z"/></svg>`,
     },
     grok: {
-      tint: "#f8fafc",
       svg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M7.5 16.5 17 7"/></svg>`,
     },
     elevenlabs: {
-      tint: "#f5a65b",
       svg: `<svg viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="4.5" width="3.4" height="15" rx="1.4"/><rect x="13.6" y="4.5" width="3.4" height="15" rx="1.4"/></svg>`,
     },
     youtube: {
-      tint: "#ff4444",
       svg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="4.5"/><polygon points="10 9 15.5 12 10 15" fill="currentColor" stroke="none"/></svg>`,
     },
     vpn: {
-      tint: "#f2994a",
       svg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4.5 6.2v5.3c0 4.6 3.2 8.7 7.5 9.8 4.3-1.1 7.5-5.2 7.5-9.8V6.2L12 3Z"/><path d="M9.5 12.2 11.2 14l3.5-3.8"/></svg>`,
     },
   };
 
+  function brandId(item) {
+    return item?.id || (item?.key || "").replace(/^svc:/, "");
+  }
+
   function brandOf(item) {
-    const id = item?.id || (item?.key || "").replace(/^svc:/, "");
-    return brandVisuals[id] || null;
+    return brandVisuals[brandId(item)] || null;
+  }
+
+  function brandClass(item) {
+    const id = brandId(item);
+    return brandVisuals[id] ? `brand-${id}` : "";
   }
 
   let { openKey } = $props();
@@ -65,114 +54,224 @@
   let dialog = $state.raw(null);
   let phase = $state("hidden");
   let catalog = $state.raw(null);
+  let svcFilter = $state("all");
+  let pinging = $state(false);
+  let pingTimer = null;
+
   let counts = $derived({
     svc: catalog?.services.filter((service) => service.on).length || 0,
+    totalSvc: catalog?.services.length || 0,
     pl: catalog?.plugins.filter((plugin) => plugin.x.inst).length || 0,
   });
 
-  onMount(() => bindConnections(modal,
-    (next) => { catalog = next; },
-    (next) => { dialog = next; },
-    (next) => { phase = next; },
-    openKey,
-  ));
+  let leftNodes = $derived(
+    (catalog?.services || [])
+      .filter((s) => s.group === "voice")
+      .sort((a, b) => Number(b.on) - Number(a.on))
+      .slice(0, 3),
+  );
 
-  function navigateTabs(event, current) {
-    const key = event.key;
-    let tab;
-    if (key === "Home") tab = "svc";
-    else if (key === "End") tab = "pl";
-    else if (key === "ArrowLeft" || key === "ArrowRight") tab = current === "svc" ? "pl" : "svc";
-    else return;
-    event.preventDefault();
-    selectConnectionTab(tab);
-    event.currentTarget.parentElement.querySelector(`[data-tab="${tab}"]`).focus();
+  let rightNodes = $derived(
+    (catalog?.services || [])
+      .filter((s) => s.group !== "voice")
+      .sort((a, b) => Number(b.on) - Number(a.on))
+      .slice(0, 3),
+  );
+
+  let activeGroups = $derived(
+    CONN_GROUPS.filter(([group]) => (catalog?.services || []).some((s) => s.group === group)),
+  );
+
+  let filteredServices = $derived(
+    (catalog?.services || [])
+      .filter((s) => svcFilter === "all" || s.group === svcFilter)
+      .sort((a, b) => Number(b.on) - Number(a.on)),
+  );
+
+  onMount(() => {
+    const unbind = bindConnections(modal,
+      (next) => { catalog = next; },
+      (next) => { dialog = next; },
+      (next) => { phase = next; },
+      openKey,
+    );
+    return () => {
+      if (pingTimer) clearTimeout(pingTimer);
+      unbind?.();
+    };
+  });
+
+  function selectFilter(id) {
+    if (id === "pl") {
+      selectConnectionTab("pl");
+    } else {
+      svcFilter = id;
+      if (catalog?.tab !== "svc") selectConnectionTab("svc");
+    }
+  }
+
+  function runPing(event) {
+    pinging = true;
+    if (pingTimer) clearTimeout(pingTimer);
+    connNetTest(event.currentTarget);
+    pingTimer = setTimeout(() => { pinging = false; }, 1400);
   }
 </script>
 
 <SystemNav current="connections" />
 
-<header class={styles.head}>
-  <div class={styles.headLeft}>
-    <h1>Сервисы и ИИ</h1>
-    {#if catalog}
-      <div class="hub-tabs" id="cx-tabs" role="tablist" aria-label="Подключения">
-        {#each tabs as [id, name, ico] (id)}
-          <button type="button" role="tab" id={"cx-tab-" + id} data-tab={id} class="hub-tab" class:on={catalog.tab === id}
-            aria-selected={catalog.tab === id} aria-controls="conns" tabindex={catalog.tab === id ? 0 : -1}
-            onclick={() => selectConnectionTab(id)} onkeydown={(event) => navigateTabs(event, id)}>
-            {@html icon(ico)}
-            <span>{name}</span>
-            {#if counts[id]}<span class={styles.count}>{counts[id]}</span>{/if}
+<section class="beam-shell" aria-label="Сервисы и ИИ">
+  <!-- Hero Animated Beam Topology -->
+  <div class="beam-canvas">
+    <div class="beam-head">
+      <div>
+        <h1 class="beam-title">Сервисы и ИИ</h1>
+        <p class="beam-sub">Живая топология подключений вокруг ядра Jarvis</p>
+      </div>
+      <button class="btn beam-ping-btn" type="button" data-net onclick={runPing}
+        data-tip="Проверить пинг к подключённым облакам">
+        {@html icon("radio")}<span>Проверить связь</span>
+      </button>
+    </div>
+
+    <div class="beam-stage">
+      <div class="beam-col">
+        {#each leftNodes as svc (svc.key)}
+          <button type="button" class="beam-node" class:on={svc.on} class:bad={svc.status.cls === "bad"}
+            onclick={() => connOpen(svc.key)}>
+            <span class="beam-node-left">
+              <span class={["beam-dot", svc.status.cls === "bad" ? "bad" : svc.on ? "ok" : "off"]} aria-hidden="true"></span>
+              <span class="beam-node-name">{svc.name}</span>
+            </span>
+            <span class="beam-node-st">{svc.on ? "В сети" : "Выкл"}</span>
           </button>
         {/each}
       </div>
-    {/if}
-  </div>
-  <button class="btn {styles.pingBtn}" type="button" data-net onclick={(event) => connNetTest(event.currentTarget)}
-    data-tip="Проверить пинг к подключённым облакам">
-    {@html icon("radio")}<span>Проверить связь</span>
-  </button>
-</header>
 
-{#if catalog}
-  <div id="conns" class={styles.body} role="tabpanel" aria-labelledby={"cx-tab-" + catalog.tab}>
-    {#if catalog.tab === "svc"}
-      {#each CONN_GROUPS as [group, title] (group)}
-        {@const services = catalog.services.filter((service) => service.group === group)
-          .sort((a, b) => Number(b.on) - Number(a.on))}
-        {@const connected = services.filter((service) => service.on).length}
-        {#if services.length}
-          <section class={styles.group}>
-            <div class={styles.groupHead}>
-              <span class={styles.groupIcon}>{@html icon(groupIcons[group] || "layers")}</span>
-              <h2>{title}</h2>
-              <span class={styles.groupBadge} class:active={connected > 0}>{connected} / {services.length}</span>
-            </div>
-            <div class={styles.grid}>
-              {#each services as service (service.key)}
-                {@const brand = brandOf(service)}
-                <article class={styles.card} class:isOn={service.on} class:isBad={service.status.cls === "bad"}
-                  style:--brand={brand?.tint || "var(--acc)"} data-item={service.key}>
-                  <div class={styles.cardTop}>
-                    <span class={styles.logo} aria-hidden="true">
-                      {#if brand}
-                        {@html brand.svg}
-                      {:else if service.icon}
-                        {@html icon(service.icon)}
-                      {:else}
-                        {service.mono}
-                      {/if}
-                    </span>
-                    <div class={styles.cardTitle}>
-                      <h3>{service.name}</h3>
-                      <p>{service.about}</p>
-                    </div>
-                  </div>
-                  <div class={styles.cardFoot}>
-                    <span class={styles.pill} class:ok={service.status.cls === "ok"}
-                      class:warn={service.status.cls === "warn"} class:bad={service.status.cls === "bad"}>
-                      <span class={styles.dot}></span>
-                      <span class={styles.pillText}>{service.status.text}</span>
-                    </span>
-                    <span class={styles.cta}>
-                      {@html icon(service.on ? "tune" : "plus")}
-                      <span>{service.on ? "Настроить" : "Подключить"}</span>
-                    </span>
-                  </div>
-                  <button type="button" class={styles.serviceAction} aria-label={service.name}
-                    onclick={() => connOpen(service.key)}></button>
-                </article>
-              {/each}
-            </div>
-          </section>
-        {/if}
-      {/each}
-    {:else}
-      <PluginCatalog {catalog} />
-    {/if}
+      <div class="beam-center">
+        <svg class="beam-svg" viewBox="0 0 400 220" preserveAspectRatio="none" aria-hidden="true">
+          {#if leftNodes.length === 1}
+            <path class="beam-path-base" d="M 0 110 C 90 110, 120 110, 200 110"/>
+            <path class="beam-path-flow" class:pinging d="M 0 110 C 90 110, 120 110, 200 110"/>
+          {:else if leftNodes.length === 2}
+            <path class="beam-path-base" d="M 0 72 C 95 72, 115 110, 200 110"/>
+            <path class="beam-path-base" d="M 0 148 C 95 148, 115 110, 200 110"/>
+            <path class="beam-path-flow" class:pinging d="M 0 72 C 95 72, 115 110, 200 110"/>
+            <path class="beam-path-flow" class:pinging d="M 0 148 C 95 148, 115 110, 200 110"/>
+          {:else if leftNodes.length >= 3}
+            <path class="beam-path-base" d="M 0 36 C 95 36, 115 110, 200 110"/>
+            <path class="beam-path-base" d="M 0 110 C 90 110, 120 110, 200 110"/>
+            <path class="beam-path-base" d="M 0 184 C 95 184, 115 110, 200 110"/>
+            <path class="beam-path-flow" class:pinging d="M 0 36 C 95 36, 115 110, 200 110"/>
+            <path class="beam-path-flow" class:pinging d="M 0 110 C 90 110, 120 110, 200 110"/>
+            <path class="beam-path-flow" class:pinging d="M 0 184 C 95 184, 115 110, 200 110"/>
+          {/if}
+
+          {#if rightNodes.length === 1}
+            <path class="beam-path-base" d="M 400 110 C 310 110, 280 110, 200 110"/>
+            <path class="beam-path-flow" class:pinging d="M 400 110 C 310 110, 280 110, 200 110"/>
+          {:else if rightNodes.length === 2}
+            <path class="beam-path-base" d="M 400 72 C 305 72, 285 110, 200 110"/>
+            <path class="beam-path-base" d="M 400 148 C 305 148, 285 110, 200 110"/>
+            <path class="beam-path-flow" class:pinging d="M 400 72 C 305 72, 285 110, 200 110"/>
+            <path class="beam-path-flow" class:pinging d="M 400 148 C 305 148, 285 110, 200 110"/>
+          {:else if rightNodes.length >= 3}
+            <path class="beam-path-base" d="M 400 36 C 305 36, 285 110, 200 110"/>
+            <path class="beam-path-base" d="M 400 110 C 310 110, 280 110, 200 110"/>
+            <path class="beam-path-base" d="M 400 184 C 305 184, 285 110, 200 110"/>
+            <path class="beam-path-flow" class:pinging d="M 400 36 C 305 36, 285 110, 200 110"/>
+            <path class="beam-path-flow" class:pinging d="M 400 110 C 310 110, 280 110, 200 110"/>
+            <path class="beam-path-flow" class:pinging d="M 400 184 C 305 184, 285 110, 200 110"/>
+          {/if}
+        </svg>
+
+        <div class="beam-core" class:pinging>
+          <span class="beam-core-brand">JARVIS</span>
+          <span class="beam-core-meta">{counts.svc}/{counts.totalSvc} · {counts.pl} пл.</span>
+        </div>
+      </div>
+
+      <div class="beam-col">
+        {#each rightNodes as svc (svc.key)}
+          <button type="button" class="beam-node" class:on={svc.on} class:bad={svc.status.cls === "bad"}
+            onclick={() => connOpen(svc.key)}>
+            <span class="beam-node-left">
+              <span class={["beam-dot", svc.status.cls === "bad" ? "bad" : svc.on ? "ok" : "off"]} aria-hidden="true"></span>
+              <span class="beam-node-name">{svc.name}</span>
+            </span>
+            <span class="beam-node-st">{svc.on ? "В сети" : "Выкл"}</span>
+          </button>
+        {/each}
+      </div>
+    </div>
   </div>
-{/if}
+
+  {#if catalog}
+    <div class="beam-bar">
+      <div class="beam-filters" id="cx-tabs" role="tablist" aria-label="Категории подключений">
+        <button type="button" role="tab" class="beam-filter-btn"
+          class:on={catalog.tab === "svc" && svcFilter === "all"}
+          aria-selected={catalog.tab === "svc" && svcFilter === "all"}
+          onclick={() => selectFilter("all")}>Все</button>
+
+        {#each activeGroups as [group, title] (group)}
+          <button type="button" role="tab" class="beam-filter-btn"
+            class:on={catalog.tab === "svc" && svcFilter === group}
+            aria-selected={catalog.tab === "svc" && svcFilter === group}
+            onclick={() => selectFilter(group)}>{title}</button>
+        {/each}
+
+        <button type="button" role="tab" id="cx-tab-pl" data-tab="pl" class="beam-filter-btn"
+          class:on={catalog.tab === "pl"}
+          aria-selected={catalog.tab === "pl"}
+          aria-controls="conns"
+          onclick={() => selectFilter("pl")}>
+          <span>Плагины</span>
+          {#if counts.pl}<span class="beam-count">{counts.pl}</span>{/if}
+        </button>
+      </div>
+
+      <span class="beam-summary">{counts.svc} активных · {counts.pl} плагинов</span>
+    </div>
+
+    <div id="conns" role="tabpanel">
+      {#if catalog.tab === "svc"}
+        <div class="beam-grid">
+          {#each filteredServices as service (service.key)}
+            {@const brand = brandOf(service)}
+            <button type="button" class="beam-svc-card" class:on={service.on}
+              class:bad={service.status.cls === "bad"} data-item={service.key}
+              onclick={() => connOpen(service.key)}>
+              <div class="beam-svc-left">
+                <span class={["beam-logo", brandClass(service), { on: service.on }]} aria-hidden="true">
+                  {#if brand}
+                    {@html brand.svg}
+                  {:else if service.icon}
+                    {@html icon(service.icon)}
+                  {:else}
+                    {service.mono}
+                  {/if}
+                </span>
+                <div class="beam-svc-copy">
+                  <span class="beam-svc-name">{service.name}</span>
+                  <span class="beam-svc-about">{service.about}</span>
+                </div>
+              </div>
+              <span class="beam-svc-status">
+                <span class={["beam-dot", service.status.cls === "bad" ? "bad" : service.status.cls === "warn" ? "warn" : service.on ? "ok" : "off"]} aria-hidden="true"></span>
+                <span class="beam-svc-st-text">{service.status.text}</span>
+              </span>
+            </button>
+          {/each}
+        </div>
+      {:else}
+        <div class="beam-plugins-wrap">
+          <PluginCatalog {catalog} />
+        </div>
+      {/if}
+    </div>
+  {/if}
+</section>
 
 <div class="modal" class:hidden={phase === "hidden"} class:in={phase === "in"} class:out={phase === "out"}
   id="cn-modal" role="dialog" aria-modal="true" aria-labelledby="cn-mt" bind:this={modal}>
@@ -185,7 +284,7 @@
       {@const brand = item.kind === "svc" ? brandOf(item) : null}
       {#key item.key}
         <div class="cn-mh">
-          <span class={styles.logo} style:--brand={brand?.tint || "var(--acc)"}>
+          <span class={[styles.logo, brandClass(item)]}>
             {#if item.kind === "pl"}
               {@html plIcon(item.icon)}
             {:else if brand}
