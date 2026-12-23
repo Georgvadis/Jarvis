@@ -10,7 +10,7 @@
   import sectionStyles from "../Memory.module.css";
   import styles from "./Archive.module.css";
 
-  let { busy, run, onforget } = $props();
+  let { busy, run, onforget, embedded = false } = $props();
   const selected = new SvelteSet();
   let query = $state(lastQuery);
   let turns = $state.raw([]);
@@ -132,7 +132,7 @@
   }
 </script>
 
-<section class={["card", sectionStyles.section]} aria-labelledby="memory-archive-title">
+<section class={[embedded ? "lens-embedded-archive" : "card", sectionStyles.section]} aria-labelledby="memory-archive-title">
   <div class={sectionStyles.heading}>
     <div>
       <h2 id="memory-archive-title">{@html icon("voice")}Архив разговоров</h2>

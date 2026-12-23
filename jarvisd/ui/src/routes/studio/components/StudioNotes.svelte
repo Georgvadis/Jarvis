@@ -3,6 +3,8 @@
   import { api, copyText, icon, toast } from "#helpers/core.js";
   import { renderMarkdownInto } from "#helpers/markdown.js";
 
+  let { embedded = false } = $props();
+
   const controller = new AbortController();
   const { signal } = controller;
   const dateFmt = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -248,6 +250,16 @@
     }
   }
 
+  function portal(node) {
+    if (!embedded) return;
+    document.body.appendChild(node);
+    return {
+      destroy() {
+        node.remove();
+      },
+    };
+  }
+
   function onKeydown(event) {
     if (event.key === "Escape" && openNote) {
       closeModal();
@@ -262,8 +274,7 @@
 
 <svelte:window onkeydown={onKeydown} />
 
-<div class="studio-stack">
-  <section class="card bento-card">
+{#snippet notesInner()}
     <div class="card-head">
       <h2>{@html icon("note")} Заметки CyberNotes {#if total}<span class="badge">{total}</span>{/if}</h2>
       <div class="actions">
@@ -389,11 +400,18 @@
         {/each}
       </div>
     {/if}
-  </section>
-</div>
+{/snippet}
+
+{#if embedded}
+  <div class="lens-embedded-notes">{@render notesInner()}</div>
+{:else}
+  <div class="studio-stack">
+    <section class="card bento-card">{@render notesInner()}</section>
+  </div>
+{/if}
 
 {#if openNote}
-  <div class="note-modal-bg" role="presentation" onclick={(e) => { if (e.target === e.currentTarget) closeModal(); }}>
+  <div class="note-modal-bg" use:portal role="presentation" onclick={(e) => { if (e.target === e.currentTarget) closeModal(); }}>
     <div class="note-modal card" role="dialog" aria-modal="true" aria-labelledby="note-modal-title">
       <div class="note-modal-head">
         <div>

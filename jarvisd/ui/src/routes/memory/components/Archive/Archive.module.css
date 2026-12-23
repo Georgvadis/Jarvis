@@ -20,9 +20,7 @@
   z-index: 1;
   padding: 7px 10px;
   border-radius: 10px;
-  background: var(--glass-card-strong, var(--card));
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
+  background: var(--bg-elevated);
   border: 1px solid var(--glass-border, var(--line));
   color: var(--fg2);
   font-size: 12px;

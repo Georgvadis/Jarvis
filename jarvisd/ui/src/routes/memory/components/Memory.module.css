@@ -40,9 +40,7 @@
   padding: 16px 18px;
   border: 1px solid var(--glass-border, var(--line));
   border-radius: 16px;
-  background: var(--glass-card, var(--card));
-  -webkit-backdrop-filter: blur(20px) saturate(140%);
-  backdrop-filter: blur(20px) saturate(140%);
+  background: var(--bg-elevated);
   box-shadow: var(--card-shadow);
 }
 
