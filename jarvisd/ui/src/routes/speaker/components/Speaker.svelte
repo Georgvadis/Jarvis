@@ -205,6 +205,15 @@
     void goto(id ? `/speaker?tab=${id}` : "/speaker", { replaceState: true, keepFocus: true, noScroll: true });
   }
 
+  function portal(node) {
+    document.body.appendChild(node);
+    return {
+      destroy() {
+        node.remove();
+      },
+    };
+  }
+
   function closeWing() {
     if (!wing) return;
     openWing("");
@@ -587,7 +596,7 @@
 
 <SystemNav current="speaker" />
 
-<section class="station-orbit-stage" aria-label="Колонка">
+<section class="station-orbit-stage" class:wing-open={!!wing} aria-label="Колонка">
   <div class="station-ring-wrap">
     <div class={["station-halo", `ring-${ringPreset}`]} aria-hidden="true"></div>
     <div class="station-body">
@@ -671,10 +680,10 @@
   </div>
 
   {#if wing}
-    <button type="button" class="orbital-archive-scrim" aria-label="Закрыть настройки" onclick={closeWing}></button>
+    <button type="button" class="station-scrim" use:portal aria-label="Закрыть настройки" onclick={closeWing}></button>
   {/if}
 
-  <aside class="orbital-archive-wing wide station-wing" class:open={!!wing} aria-hidden={!wing} aria-label="Параметры колонки">
+  <aside class="station-wing" use:portal class:open={!!wing} aria-hidden={!wing} aria-label="Параметры колонки">
     <div class="orbital-archive-head lens-wing-head">
       <div class="lens-wing-tabs" role="tablist" aria-label="Разделы колонки">
         <button type="button" role="tab" aria-selected={wing === "general"} class="lens-wing-tab" class:on={wing === "general"} onclick={() => openWing("general")}>Основное</button>
@@ -692,7 +701,7 @@
             <div class="lens-wing-sec-head"><h3>{@html icon("globe")} Локация и язык</h3></div>
             <div class="f">
               <label for="s-city">Город {@html tip("Используется для прогноза погоды и утреннего брифинга.")}</label>
-              <input id="s-city" type="text" value={settings.city || ""} disabled={pending.has("city")}
+              <input id="s-city" type="text" autocomplete="off" value={settings.city || ""} disabled={pending.has("city")}
                 placeholder="Например, Москва" onchange={(event) => saveText(event, "city")}>
             </div>
             <div class="f">
@@ -901,34 +910,59 @@
         </div>
       {:else if wing === "integrations"}
         <div class="lens-wing-stack">
-          <section class="station-wing-sec">
-            <div class="lens-wing-sec-head"><h3>{@html icon("monitor")} ПК-компаньон</h3></div>
-            <div class="studio-stack">{@render pcFields()}</div>
-          </section>
-          <div class="lens-wing-sep"></div>
-          <section class="station-wing-sec">
-            <div class="lens-wing-sec-head"><h3>{@html icon("radar")} Присутствие дома</h3></div>
-            <div class="studio-stack">{@render presenceFields()}</div>
-          </section>
-          <div class="lens-wing-sep"></div>
-          <section class="station-wing-sec">
-            <div class="lens-wing-sec-head"><h3>{@html icon("sparkles")} Персональный брифинг</h3></div>
-            <div class="studio-stack">{@render briefingFields()}</div>
-          </section>
-          <div class="lens-wing-sep"></div>
-          <section class="station-wing-sec">
-            <div class="lens-wing-sec-head"><h3>{@html icon("cpu")} Локальный ИИ</h3></div>
-            <div class="studio-stack">{@render ollamaFields()}</div>
-          </section>
-          <div class="lens-wing-sep"></div>
-          <section class="station-wing-sec">
-            <div class="lens-wing-sec-head"><h3>{@html icon("note")} CyberNotes и уведомления</h3></div>
-            <div class="studio-stack">
+          <details class="station-acc" open>
+            <summary>
+              <span class="station-acc-title">{@html icon("monitor")} ПК-компаньон</span>
+              <span class="station-acc-status" class:on={!!settings.pc_agent_url}>
+                {settings.pc_agent_url ? "Настроен" : "Не задан"}
+              </span>
+            </summary>
+            <div class="station-acc-body studio-stack">{@render pcFields()}</div>
+          </details>
+
+          <details class="station-acc">
+            <summary>
+              <span class="station-acc-title">{@html icon("radar")} Присутствие дома</span>
+              <span class="station-acc-status" class:on={presenceInfo.state === "home"}>
+                {presenceInfo.configured ? (presenceInfo.state === "home" ? "Дома" : presenceInfo.state === "away" ? "Не дома" : "Проверка") : "Не задано"}
+              </span>
+            </summary>
+            <div class="station-acc-body studio-stack">{@render presenceFields()}</div>
+          </details>
+
+          <details class="station-acc">
+            <summary>
+              <span class="station-acc-title">{@html icon("sparkles")} Персональный брифинг</span>
+              <span class="station-acc-status">
+                {[briefingWeather, briefingSchedule, briefingBooks, briefingNotes].filter(Boolean).length} из 4
+              </span>
+            </summary>
+            <div class="station-acc-body studio-stack">{@render briefingFields()}</div>
+          </details>
+
+          <details class="station-acc">
+            <summary>
+              <span class="station-acc-title">{@html icon("cpu")} Локальный ИИ</span>
+              <span class="station-acc-status" class:on={ollamaInfo.online}>
+                {ollamaInfo.online ? "Онлайн" : "Офлайн"}
+              </span>
+            </summary>
+            <div class="station-acc-body studio-stack">{@render ollamaFields()}</div>
+          </details>
+
+          <details class="station-acc">
+            <summary>
+              <span class="station-acc-title">{@html icon("note")} CyberNotes и уведомления</span>
+              <span class="station-acc-status" class:on={notesInfo.available}>
+                {notesInfo.available ? `Заметок: ${notesInfo.total_notes}` : "Недоступно"}
+              </span>
+            </summary>
+            <div class="station-acc-body studio-stack">
               {@render cybernotesFields()}
               <div class="nav-sep"></div>
               {@render notifyFields()}
             </div>
-          </section>
+          </details>
         </div>
       {/if}
     </div>
@@ -950,11 +984,11 @@
   <div class="grid g2">
     <div class="f">
       <label for="s-pc-url">URL агента на ПК</label>
-      <input id="s-pc-url" type="text" maxlength="160" placeholder="http://192.168.1.50:8770" bind:value={pcUrlInput}>
+      <input id="s-pc-url" type="text" autocomplete="off" name="pc_agent_url" maxlength="160" placeholder="http://192.168.1.50:8770" bind:value={pcUrlInput}>
     </div>
     <div class="f">
       <label for="s-pc-tok">Токен доступа</label>
-      <input id="s-pc-tok" type="password" maxlength="256" placeholder={settings.pc_agent_token_hint || "Токен из jarvis_pc.py"} bind:value={pcTokenInput}>
+      <input id="s-pc-tok" type="password" autocomplete="new-password" name="pc_agent_token_secret" maxlength="256" placeholder={settings.pc_agent_token_hint || "Токен из jarvis_pc.py"} bind:value={pcTokenInput}>
     </div>
   </div>
   <div class="row">
@@ -1008,7 +1042,7 @@
   <div class="grid g2">
     <div class="f">
       <label for="s-pres-ip">IP телефона в Wi-Fi</label>
-      <input id="s-pres-ip" type="text" maxlength="40" placeholder="192.168.1.50" bind:value={phoneIpInput}>
+      <input id="s-pres-ip" type="text" autocomplete="off" maxlength="40" placeholder="192.168.1.50" bind:value={phoneIpInput}>
     </div>
     <div class="f">
       <label for="s-pres-min">Порог ухода (мин)</label>
@@ -1019,7 +1053,7 @@
     <label for="s-pres-greet">Своя фраза приветствия (пусто — сгенерирует ИИ)</label>
     <input id="s-pres-greet" type="text" maxlength="200" placeholder="С возвращением домой!" bind:value={greetingInput}>
   </div>
-  <div class="grid g2">
+  <div class="station-stack-sm">
     <div class="f">
       <label for="s-pres-arrive">Сценарий при возвращении</label>
       <select id="s-pres-arrive" bind:value={arriveScenarioInput}>

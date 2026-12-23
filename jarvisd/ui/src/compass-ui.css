@@ -14147,3 +14147,154 @@ body.hearth-lit {
     height: 36px;
   }
 }
+
+/* =========================================================================
+   Станция-Орбита — Anti-flicker floating L2 wing, accordions & autofill fix
+   ========================================================================= */
+
+.station-orbit-stage.wing-open .station-halo {
+  animation-play-state: paused;
+}
+
+.station-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(0, 0, 0, 0.54);
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+:root[data-theme="light"] .station-scrim {
+  background: rgba(28, 25, 23, 0.22);
+}
+
+.station-wing {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  bottom: 12px;
+  width: min(540px, calc(100vw - 24px));
+  z-index: 65;
+  border-radius: 16px;
+  background: rgba(22, 19, 16, 0.95);
+  border: 1px solid var(--pop-border, var(--glass-border));
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.58);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  backdrop-filter: blur(20px) saturate(140%);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transform: translateX(calc(100% + 24px));
+  visibility: hidden;
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), visibility 260ms ease;
+}
+.station-wing.open {
+  transform: translateX(0);
+  visibility: visible;
+}
+:root[data-theme="light"] .station-wing {
+  background: rgba(253, 251, 247, 0.96);
+  border-color: rgba(15, 23, 42, 0.12);
+  box-shadow: 0 24px 56px rgba(28, 25, 23, 0.16);
+}
+
+.station-wing input:-webkit-autofill,
+.station-wing input:-webkit-autofill:hover,
+.station-wing input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--fg-primary) !important;
+  -webkit-box-shadow: 0 0 0 100px var(--field-bg, #171411) inset !important;
+  box-shadow: 0 0 0 100px var(--field-bg, #171411) inset !important;
+  transition: background-color 9999s ease-in-out 0s;
+}
+:root[data-theme="light"] .station-wing input:-webkit-autofill,
+:root[data-theme="light"] .station-wing input:-webkit-autofill:hover,
+:root[data-theme="light"] .station-wing input:-webkit-autofill:focus {
+  -webkit-box-shadow: 0 0 0 100px #ffffff inset !important;
+  box-shadow: 0 0 0 100px #ffffff inset !important;
+}
+
+.station-stack-sm {
+  display: grid;
+  gap: 10px;
+}
+
+.station-acc {
+  border-radius: 12px;
+  background: var(--glass-inset);
+  border: 1px solid var(--glass-sep);
+  overflow: hidden;
+  transition: border-color 160ms ease;
+}
+.station-acc[open] {
+  border-color: var(--glass-border);
+  background: rgba(255, 255, 255, 0.02);
+}
+:root[data-theme="light"] .station-acc {
+  background: rgba(15, 23, 42, 0.025);
+  border-color: rgba(15, 23, 42, 0.09);
+}
+:root[data-theme="light"] .station-acc[open] {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.13);
+}
+
+.station-acc > summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 13px 15px;
+  display: flex !important;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  user-select: none;
+  min-height: 44px;
+}
+.station-acc > summary::-webkit-details-marker {
+  display: none;
+}
+.station-acc-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--fg-primary);
+}
+.station-acc-title .ic {
+  width: 15px;
+  height: 15px;
+  color: rgb(var(--tint-rgb));
+}
+.station-acc-status {
+  margin-left: auto;
+  font-size: 11.5px;
+  padding: 2px 9px;
+  border-radius: 9999px;
+  background: var(--field-bg, rgba(128, 128, 128, 0.12));
+  border: 1px solid var(--glass-sep);
+  color: var(--fg-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.station-acc-status.on {
+  color: var(--ok, #6ec88a);
+  border-color: rgba(110, 200, 138, 0.30);
+  background: rgba(110, 200, 138, 0.10);
+}
+.station-acc-body {
+  padding: 2px 15px 15px;
+  border-top: 1px solid var(--glass-sep);
+}
+.station-acc[open] .station-acc-body {
+  padding-top: 13px;
+}
+
+@media (max-width: 640px) {
+  .station-wing {
+    inset: 8px;
+    width: auto;
+    border-radius: 16px;
+  }
+}
