@@ -390,8 +390,40 @@ export async function playMusicQuery(query) {
   return playMusicAction({ action: "play", query });
 }
 
+const LIB_CACHE_KEY = "yt_lib_cache_v1";
+let libInFlight = null;
+
+export function readCachedLibrary() {
+  if (typeof localStorage === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(LIB_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && (Array.isArray(parsed.liked) || Array.isArray(parsed.playlists)) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export function youtubeLibrary(refresh = false) {
-  return api("GET", refresh ? "/api/youtube/library?refresh=1" : "/api/youtube/library");
+  if (!refresh && libInFlight) return libInFlight;
+  const req = api("GET", refresh ? "/api/youtube/library?refresh=1" : "/api/youtube/library")
+    .then((data) => {
+      if (data && (Array.isArray(data.liked) || Array.isArray(data.playlists))) {
+        try {
+          localStorage.setItem(LIB_CACHE_KEY, JSON.stringify({
+            liked: data.liked || [],
+            playlists: data.playlists || [],
+          }));
+        } catch {}
+      }
+      return data;
+    })
+    .finally(() => {
+      if (libInFlight === req) libInFlight = null;
+    });
+  if (!refresh) libInFlight = req;
+  return req;
 }
 
 export function youtubePlaylistItems(id, refresh = false) {

@@ -289,6 +289,34 @@ impl Remote {
         filter: &SearchFilter,
         mut headers: HeaderMap,
     ) -> Result<Vec<SearchItem>, String> {
+        let is_default_search = (filter.kind.is_empty() || filter.kind == "video")
+            && (filter.sort.is_empty() || filter.sort == "relevance")
+            && filter.date.is_empty()
+            && filter.duration.is_empty()
+            && !filter.live;
+        if is_default_search
+            && let Ok(songs) = self.search_music_songs(query).await
+            && !songs.is_empty()
+        {
+            let items = songs
+                .into_iter()
+                .map(|t| {
+                    let thumb = format!("https://i.ytimg.com/vi/{}/mqdefault.jpg", t.id);
+                    SearchItem {
+                        kind: "video".into(),
+                        id: t.id,
+                        title: t.title,
+                        author: t.author,
+                        duration: String::new(),
+                        views: String::new(),
+                        published: String::new(),
+                        count: String::new(),
+                        thumb,
+                    }
+                })
+                .collect();
+            return Ok(items);
+        }
         strip_bearer(&mut headers);
         let mut body = json!({"context":{"client":web()},"query":query});
         if let Some(params) = encode_search_params(filter) {
@@ -703,6 +731,33 @@ impl Remote {
         Ok(tracks)
     }
 
+    async fn ytm_liked_tracks(
+        &self,
+        mut headers: HeaderMap,
+        max_tracks: usize,
+    ) -> Result<Vec<Track>, String> {
+        strip_bearer(&mut headers);
+        let body = json!({
+            "context": {
+                "client": {
+                    "clientName": "WEB_REMIX",
+                    "clientVersion": YTM_VERSION,
+                    "hl": "ru",
+                    "gl": "RU"
+                }
+            },
+            "browseId": "VLLM"
+        });
+        let client = self.host.client().await?;
+        let data = post_ytm_auth(&client, "browse", &body, headers).await?;
+        self.note_visitor(&data);
+        Ok(parse_ytm_playlist_tracks(
+            &data,
+            max_tracks.clamp(1, 100),
+            true,
+        ))
+    }
+
     pub async fn liked_tracks(
         &self,
         headers: HeaderMap,
@@ -713,12 +768,18 @@ impl Remote {
         }
         let bearer = has_bearer(&headers);
         let mut last_err: Option<String> = None;
+        match self.ytm_liked_tracks(headers.clone(), max_tracks).await {
+            Ok(tracks) if !tracks.is_empty() => return Ok(tracks),
+            Ok(_) => {}
+            Err(e) if e.contains("войти заново") => return Err(e),
+            Err(e) => last_err = Some(e),
+        }
         for id in ["LM", "LL"] {
             match self.playlist_tracks(id, headers.clone(), max_tracks).await {
                 Ok(tracks) if !tracks.is_empty() => return Ok(tracks),
                 Ok(_) => {}
                 Err(e) if e.contains("войти заново") => return Err(e),
-                Err(e) => last_err = Some(e),
+                Err(e) => last_err = last_err.or(Some(e)),
             }
         }
         if bearer {
@@ -1069,6 +1130,35 @@ async fn post_ytm(client: &Client, path: &str, body: &Value) -> Result<Value, St
         .header("User-Agent", WEB_AGENT)
         .timeout(Duration::from_secs(8))
         .json(body)
+        .send()
+        .await
+        .map_err(|_| "Нет соединения с YouTube Music")?;
+    response_json(response).await
+}
+
+async fn post_ytm_auth(
+    client: &Client,
+    path: &str,
+    body: &Value,
+    headers: HeaderMap,
+) -> Result<Value, String> {
+    let mut req = client
+        .post(format!(
+            "https://music.youtube.com/youtubei/v1/{path}?prettyPrint=false"
+        ))
+        .timeout(Duration::from_secs(8))
+        .json(body);
+    for (name, value) in &headers {
+        let lower = name.as_str().to_ascii_lowercase();
+        if matches!(lower.as_str(), "origin" | "referer" | "user-agent" | "host") {
+            continue;
+        }
+        req = req.header(name, value);
+    }
+    let response = req
+        .header("Origin", "https://music.youtube.com")
+        .header("Referer", "https://music.youtube.com/")
+        .header("User-Agent", WEB_AGENT)
         .send()
         .await
         .map_err(|_| "Нет соединения с YouTube Music")?;

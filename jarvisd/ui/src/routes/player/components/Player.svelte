@@ -3,7 +3,8 @@
   import { page } from "$app/state";
   import { icon } from "#helpers/core.js";
   import { activity, refreshActivity } from "#state/activity.js";
-  import { musicData } from "#state/player.js";
+  import { speaker } from "#state/panelState.js";
+  import { musicData, youtubeLibrary } from "#state/player.js";
   import HomeAmbient from "../../components/HomeAmbient/HomeAmbient.svelte";
   import StudioDj from "../../studio/components/StudioDj.svelte";
   import PlayerQueue from "./PlayerQueue/PlayerQueue.svelte";
@@ -66,6 +67,9 @@
   onMount(() => {
     void musicData();
     void refreshActivity();
+    if ($speaker?.youtube?.plugin && ($speaker?.youtube?.account?.signed_in || $speaker?.youtube?.set)) {
+      void youtubeLibrary(false);
+    }
   });
 </script>
 

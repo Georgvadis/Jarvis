@@ -6,6 +6,7 @@
     music,
     playMusicAction,
     playOptimisticTrack,
+    readCachedLibrary,
     setYoutubeLike,
     subscribeLikes,
     syncLikedIds,
@@ -16,7 +17,7 @@
   import styles from "./YouTubeLibrary.module.css";
 
   let tab = $state("liked");
-  let library = $state.raw(null);
+  let library = $state.raw(readCachedLibrary());
   let loading = $state(false);
   let loadError = $state("");
   let filterText = $state("");
@@ -236,6 +237,32 @@
     return `transform:translateX(${tx}px) rotateY(${ry}deg) scale(${sc});z-index:${10 - abs};opacity:${op}`;
   }
 
+  const preloadedUrls = new Set();
+
+  function preloadAround(list, center, getUrl) {
+    if (typeof Image === "undefined" || !list?.length) return;
+    const from = Math.max(0, center - 4);
+    const to = Math.min(list.length - 1, center + 4);
+    for (let i = from; i <= to; i++) {
+      const url = getUrl(list[i]);
+      if (!url || preloadedUrls.has(url)) continue;
+      preloadedUrls.add(url);
+      const img = new Image();
+      img.decoding = "async";
+      img.src = url;
+    }
+  }
+
+  $effect(() => {
+    if (tab === "liked") {
+      preloadAround(filteredLiked, likedActive, (e) => thumbnail(e.track));
+    } else if (selectedPlaylist) {
+      preloadAround(filteredPlaylistTracks, plTrackActive, (e) => thumbnail(e.track));
+    } else {
+      preloadAround(filteredPlaylists, plActive, (pl) => pl.Thumb || "");
+    }
+  });
+
   function thumbnail(track) {
     return track?.ID && !/^\d+$/.test(track.ID)
       ? `https://i.ytimg.com/vi/${encodeURIComponent(track.ID)}/mqdefault.jpg`
@@ -343,7 +370,7 @@
                   onclick={() => (d === 0 ? playAction({ action: "liked", index: entry.index }, entry.track) : (cfIdx = i))}
                   aria-label={entry.track.Title || entry.track.ID}
                 >
-                  <img src={thumbnail(entry.track)} alt="" loading="lazy" />
+                  <img src={thumbnail(entry.track)} alt="" decoding="async" />
                   <span class="cf-scrim" aria-hidden="true"></span>
                   <span class="cf-txt">
                     <b>{entry.track.Title || entry.track.ID}</b>
@@ -422,7 +449,7 @@
                 onclick={() => (d === 0 ? playAction({ action: "playlist", id: selectedPlaylist.ID, index: entry.index }, entry.track) : (plTrackIdx = i))}
                 aria-label={entry.track.Title || entry.track.ID}
               >
-                <img src={thumbnail(entry.track)} alt="" loading="lazy" />
+                <img src={thumbnail(entry.track)} alt="" decoding="async" />
                 <span class="cf-scrim" aria-hidden="true"></span>
                 <span class="cf-txt">
                   <b>{entry.track.Title || entry.track.ID}</b>
@@ -464,7 +491,7 @@
               aria-label={pl.Title}
             >
               {#if pl.Thumb}
-                <img src={pl.Thumb} alt="" loading="lazy" />
+                <img src={pl.Thumb} alt="" decoding="async" />
               {:else}
                 <span class="cf-fallback">{@html icon("music")}</span>
               {/if}
