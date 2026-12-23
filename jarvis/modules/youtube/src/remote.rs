@@ -270,7 +270,15 @@ impl Remote {
             if filter {
                 body["params"] = "EgIQAQ==".into();
             }
-            let data = post(&client, "search", WEB_AGENT, &body, headers.clone()).await?;
+            let data = post(
+                &client,
+                "search",
+                WEB_AGENT,
+                &body,
+                headers.clone(),
+                Some(&self.host.data),
+            )
+            .await?;
             self.note_visitor(&data);
             let section = &data["contents"]["twoColumnSearchResultsRenderer"]["primaryContents"]["sectionListRenderer"]
                 ["contents"];
@@ -325,6 +333,7 @@ impl Remote {
                         "67",
                         YTM_VERSION,
                         WEB_AGENT,
+                        &self.host.data,
                     )
                     .await
                 } else {
@@ -368,7 +377,15 @@ impl Remote {
             body["params"] = params.into();
         }
         let client = self.host.client().await?;
-        let data = post(&client, "search", WEB_AGENT, &body, headers).await?;
+        let data = post(
+            &client,
+            "search",
+            WEB_AGENT,
+            &body,
+            headers,
+            Some(&self.host.data),
+        )
+        .await?;
         self.note_visitor(&data);
         let section = &data["contents"]["twoColumnSearchResultsRenderer"]["primaryContents"]
             ["sectionListRenderer"]["contents"];
@@ -431,6 +448,7 @@ impl Remote {
                     "67",
                     YTM_VERSION,
                     WEB_AGENT,
+                    &self.host.data,
                 )
                 .await
                 {
@@ -534,13 +552,13 @@ impl Remote {
                     json!({"client": {"clientName": "TVHTML5", "clientVersion": TV_BROWSE_VERSION, "hl": "ru", "gl": "RU", "platform": "TV", "deviceMake": "Samsung", "deviceModel": "SmartTV"}}),
                 );
             }
-            post(&client, path, TV_AGENT, &body, headers).await
+            post(&client, path, TV_AGENT, &body, headers, None).await
         } else {
             strip_bearer(&mut headers);
             if let Some(obj) = body.as_object_mut() {
                 obj.insert("context".into(), json!({"client": web()}));
             }
-            post(&client, path, WEB_AGENT, &body, headers).await
+            post(&client, path, WEB_AGENT, &body, headers, Some(&self.host.data)).await
         }
     }
 
@@ -742,6 +760,7 @@ impl Remote {
                     "67",
                     YTM_VERSION,
                     WEB_AGENT,
+                    &self.host.data,
                 )
                 .await
                 {
@@ -897,6 +916,7 @@ impl Remote {
                     "67",
                     YTM_VERSION,
                     WEB_AGENT,
+                    &self.host.data,
                 )
                 .await
                 {
@@ -979,6 +999,7 @@ impl Remote {
                         "7",
                         TV_BROWSE_VERSION,
                         TV_AGENT,
+                        &self.host.data,
                     )
                     .await
                     {
@@ -1112,7 +1133,15 @@ impl Remote {
             "params": "EgIQAw=="
         });
         let client = self.host.client().await?;
-        let data = post(&client, "search", WEB_AGENT, &body, headers).await?;
+        let data = post(
+            &client,
+            "search",
+            WEB_AGENT,
+            &body,
+            headers,
+            Some(&self.host.data),
+        )
+        .await?;
         self.note_visitor(&data);
         let section = &data["contents"]["twoColumnSearchResultsRenderer"]["primaryContents"]
             ["sectionListRenderer"]["contents"];
@@ -1270,7 +1299,17 @@ impl Remote {
             "browseId": browse_id
         });
         let data = if !headers.is_empty() && !has_bearer(&headers) {
-            post_ytm_auth(&client, "browse", &body, headers, "67", YTM_VERSION, WEB_AGENT).await?
+            post_ytm_auth(
+                &client,
+                "browse",
+                &body,
+                headers,
+                "67",
+                YTM_VERSION,
+                WEB_AGENT,
+                &self.host.data,
+            )
+            .await?
         } else {
             post_ytm(&client, "browse", &body).await?
         };
@@ -1344,7 +1383,16 @@ impl Remote {
                 "browseId": "FEmusic_home"
             });
             let data = if !headers.is_empty() && !has_bearer(&headers) {
-                post_ytm_auth(&client, "browse", &body, headers, "67", YTM_VERSION, WEB_AGENT)
+                post_ytm_auth(
+                    &client,
+                    "browse",
+                    &body,
+                    headers,
+                    "67",
+                    YTM_VERSION,
+                    WEB_AGENT,
+                    &self.host.data,
+                )
                     .await
                     .ok()
             } else {
@@ -1431,6 +1479,7 @@ impl Remote {
             WEB_AGENT,
             &json!({"context":{"client":web()},"videoId":id}),
             headers,
+            Some(&self.host.data),
         )
         .await?;
         self.note_visitor(&data);
@@ -1498,7 +1547,7 @@ impl Remote {
             headers.insert("Origin",reqwest::header::HeaderValue::from_static("https://www.youtube.com"));
             let body=json!({"context":{"client":context},"videoId":id,
                 "playbackContext":{"contentPlaybackContext":{"html5Preference":"HTML5_PREF_WANTS","signatureTimestamp":prepared.timestamp}}});
-            let data=post(&client,"player",TV_AGENT,&body,headers).await?;
+            let data=post(&client,"player",TV_AGENT,&body,headers,None).await?;
             formats(&data,id,"TVHTML5",TV_AGENT,Some(&prepared),Instant::now()).await
         }.await;
         match tv {
@@ -1522,6 +1571,7 @@ impl Remote {
             WEB_AGENT,
             &body,
             headers,
+            None,
         )
         .await?;
         if data["responseContext"]["mainAppWebResponseContext"]["loggedOut"] != false {
@@ -1534,7 +1584,7 @@ async fn vr(client: &Client, id: &str, visitor: &str) -> Result<(Track, Stream),
     let body = json!({"context":{"client":{"clientName":"ANDROID_VR","clientVersion":VR_VERSION,"deviceMake":"Oculus",
         "deviceModel":"Quest 3","androidSdkVersion":32,"osName":"Android","osVersion":"12L","visitorData":visitor,"hl":"ru","gl":"RU"}},
         "videoId":id});
-    let data = post(client, "player", VR_AGENT, &body, HeaderMap::new()).await?;
+    let data = post(client, "player", VR_AGENT, &body, HeaderMap::new(), None).await?;
     formats(&data, id, "ANDROID_VR", VR_AGENT, None, Instant::now()).await
 }
 fn web() -> Value {
@@ -1560,13 +1610,31 @@ fn strip_bearer(headers: &mut HeaderMap) {
         headers.remove(reqwest::header::AUTHORIZATION);
     }
 }
+fn persist_response_cookies(data_dir: &std::path::Path, response: &reqwest::Response) {
+    let set_cookies: Vec<String> = response
+        .headers()
+        .get_all(reqwest::header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .map(str::to_string)
+        .collect();
+    if !set_cookies.is_empty() {
+        let updated = crate::account::merge_set_cookies(data_dir, &set_cookies);
+        if updated > 0 {
+            log::info!("YouTube: refreshed {updated} session cookie(s)");
+        }
+    }
+}
+
 async fn post(
     client: &Client,
     path: &str,
     agent: &str,
     body: &Value,
     headers: HeaderMap,
+    data_dir: Option<&std::path::Path>,
 ) -> Result<Value, String> {
+    let should_persist = !has_bearer(&headers) && headers.contains_key(reqwest::header::COOKIE);
     let response = client
         .post(format!(
             "https://www.youtube.com/youtubei/v1/{path}?prettyPrint=false"
@@ -1578,6 +1646,11 @@ async fn post(
         .send()
         .await
         .map_err(|_| "Нет соединения с YouTube")?;
+    if should_persist
+        && let Some(dir) = data_dir
+    {
+        persist_response_cookies(dir, &response);
+    }
     response_json(response).await
 }
 
@@ -1604,6 +1677,7 @@ async fn post_ytm_auth(
     client_name_id: &str,
     client_version: &str,
     user_agent: &str,
+    data_dir: &std::path::Path,
 ) -> Result<Value, String> {
     let bearer = has_bearer(&headers);
     let resigned_auth = if !bearer {
@@ -1621,7 +1695,7 @@ async fn post_ytm_auth(
         .post(format!(
             "https://music.youtube.com/youtubei/v1/{path}?prettyPrint=false"
         ))
-        .timeout(Duration::from_secs(8))
+        .timeout(Duration::from_secs(12))
         .json(body);
 
     for (name, value) in &headers {
@@ -1664,6 +1738,9 @@ async fn post_ytm_auth(
         .send()
         .await
         .map_err(|_| "Нет соединения с YouTube Music")?;
+    if !bearer {
+        persist_response_cookies(data_dir, &response);
+    }
     response_json(response).await
 }
 

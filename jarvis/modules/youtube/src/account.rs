@@ -504,6 +504,186 @@ pub(crate) fn sapisid_auth_from_cookie_header(cookie_header: &str, origin: &str)
     Some(auth)
 }
 
+static COOKIE_FILE_LOCK: Mutex<()> = Mutex::new(());
+
+const REFRESHABLE_COOKIES: &[&str] = &[
+    "SIDCC",
+    "__Secure-1PSIDCC",
+    "__Secure-3PSIDCC",
+    "__Secure-1PSIDTS",
+    "__Secure-3PSIDTS",
+    "__Secure-1PSIDRTS",
+    "__Secure-3PSIDRTS",
+    "SAPISID",
+    "APISID",
+    "HSID",
+    "SSID",
+    "SID",
+    "__Secure-1PSID",
+    "__Secure-3PSID",
+    "__Secure-1PAPISID",
+    "__Secure-3PAPISID",
+    "LOGIN_INFO",
+    "VISITOR_INFO1_LIVE",
+    "YSC",
+];
+
+struct ParsedSetCookie {
+    name: String,
+    value: String,
+    domain: String,
+    path: String,
+    secure: bool,
+    expires: i64,
+}
+
+fn parse_set_cookie_line(raw: &str, now_sec: i64) -> Option<ParsedSetCookie> {
+    let mut parts = raw.split(';');
+    let first = parts.next()?.trim();
+    let (name, value) = first.split_once('=')?;
+    let name = name.trim();
+    let value = value.trim();
+    if !REFRESHABLE_COOKIES.contains(&name) {
+        return None;
+    }
+    if value.is_empty()
+        || value.eq_ignore_ascii_case("deleted")
+        || value.eq_ignore_ascii_case("expired")
+        || !value
+            .bytes()
+            .all(|b| matches!(b, 0x21 | 0x23..=0x2b | 0x2d..=0x3a | 0x3c..=0x5b | 0x5d..=0x7e))
+    {
+        return None;
+    }
+
+    let mut domain = ".youtube.com".to_string();
+    let mut path = "/".to_string();
+    let mut secure = name.starts_with("__Secure-");
+    let mut max_age: Option<i64> = None;
+
+    for attr in parts {
+        let attr = attr.trim();
+        if attr.eq_ignore_ascii_case("secure") {
+            secure = true;
+            continue;
+        }
+        let Some((k, v)) = attr.split_once('=') else {
+            continue;
+        };
+        let k = k.trim();
+        let v = v.trim();
+        if k.eq_ignore_ascii_case("max-age") {
+            if let Ok(secs) = v.parse::<i64>() {
+                if secs <= 0 {
+                    return None;
+                }
+                max_age = Some(secs);
+            }
+        } else if k.eq_ignore_ascii_case("domain") {
+            let clean = v.trim_start_matches('.').to_ascii_lowercase();
+            if matches!(clean.as_str(), "youtube.com" | "music.youtube.com" | "www.youtube.com") {
+                domain = ".youtube.com".to_string();
+            }
+        } else if k.eq_ignore_ascii_case("path") && v.starts_with('/') {
+            path = v.to_string();
+        }
+    }
+
+    let expires = now_sec + max_age.unwrap_or(86400 * 365);
+    Some(ParsedSetCookie {
+        name: name.to_string(),
+        value: value.to_string(),
+        domain,
+        path,
+        secure,
+        expires,
+    })
+}
+
+pub(crate) fn merge_set_cookies(data_dir: &std::path::Path, set_cookies: &[String]) -> usize {
+    if set_cookies.is_empty() {
+        return 0;
+    }
+    let path = data_dir.join(COOKIES);
+    if !path.is_file() {
+        return 0;
+    }
+    let _guard = COOKIE_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Ok(existing) = fs::read_to_string(&path) else {
+        return 0;
+    };
+    let now_sec = now() / 1000;
+    let mut updates: std::collections::BTreeMap<String, ParsedSetCookie> =
+        std::collections::BTreeMap::new();
+    for raw in set_cookies {
+        if let Some(parsed) = parse_set_cookie_line(raw, now_sec) {
+            updates.insert(parsed.name.clone(), parsed);
+        }
+    }
+    if updates.is_empty() {
+        return 0;
+    }
+
+    let mut matched = std::collections::HashSet::new();
+    let mut changed = 0usize;
+    let mut lines: Vec<String> = Vec::new();
+    for line in existing.lines() {
+        let is_http_only = line.starts_with("#HttpOnly_");
+        let stripped = line.strip_prefix("#HttpOnly_").unwrap_or(line);
+        if stripped.starts_with('#') {
+            lines.push(line.to_string());
+            continue;
+        }
+        let cols: Vec<&str> = stripped.split('\t').collect();
+        if let [domain, include_sub, cpath, secure_flag, exp, cname, cval] = cols.as_slice()
+            && let Some(upd) = updates.get(*cname)
+        {
+            matched.insert(upd.name.clone());
+            let new_exp = upd.expires.to_string();
+            if *cval != upd.value || *exp != new_exp {
+                changed += 1;
+                let prefix = if is_http_only { "#HttpOnly_" } else { "" };
+                lines.push(format!(
+                    "{prefix}{domain}\t{include_sub}\t{cpath}\t{secure_flag}\t{new_exp}\t{cname}\t{}",
+                    upd.value
+                ));
+            } else {
+                lines.push(line.to_string());
+            }
+            continue;
+        }
+        lines.push(line.to_string());
+    }
+
+    for (name, upd) in &updates {
+        if matched.contains(name) {
+            continue;
+        }
+        changed += 1;
+        let sec_str = if upd.secure { "TRUE" } else { "FALSE" };
+        lines.push(format!(
+            "{}\tTRUE\t{}\t{}\t{}\t{}\t{}",
+            upd.domain, upd.path, sec_str, upd.expires, upd.name, upd.value
+        ));
+    }
+
+    if changed == 0 {
+        return 0;
+    }
+
+    let mut out = lines.join("\n");
+    if existing.ends_with('\n') || !out.ends_with('\n') {
+        out.push('\n');
+    }
+    if parse_cookies(&out).is_err() {
+        return 0;
+    }
+    if save(&path, out.as_bytes()).is_err() {
+        return 0;
+    }
+    changed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -528,5 +708,39 @@ mod tests {
         let headers = parse_cookies(&data).expect("music.youtube.com cookies should parse");
         assert!(headers.contains_key(AUTHORIZATION));
         assert!(headers.contains_key(COOKIE));
+    }
+
+    #[test]
+    fn merge_set_cookies_updates_sidcc_and_psidts_and_ignores_deletes() {
+        let dir = std::env::temp_dir().join(format!("jarvis_yt_ck_{}", now()));
+        fs::create_dir_all(&dir).unwrap();
+        let initial = [
+            "# Netscape HTTP Cookie File",
+            ".youtube.com\tTRUE\t/\tTRUE\t0\tSID\ttest_sid",
+            ".youtube.com\tTRUE\t/\tTRUE\t0\tSAPISID\ttest_sapisid",
+            ".youtube.com\tTRUE\t/\tTRUE\t100\tSIDCC\told_sidcc",
+        ]
+        .join("\n")
+            + "\n";
+        fs::write(dir.join(COOKIES), &initial).unwrap();
+
+        let incoming = vec![
+            "SIDCC=new_sidcc_val; Max-Age=31536000; Path=/; Domain=.youtube.com; Secure".to_string(),
+            "__Secure-1PSIDTS=fresh_ts_val; Max-Age=86400; Path=/; Domain=.youtube.com; Secure".to_string(),
+            "SAPISID=deleted; Max-Age=0; Path=/; Domain=.youtube.com; Secure".to_string(),
+            "SID=; Path=/; Domain=.youtube.com; Secure".to_string(),
+            "UNRELATED=abc; Path=/; Domain=.youtube.com".to_string(),
+        ];
+        let updated = merge_set_cookies(&dir, &incoming);
+        assert_eq!(updated, 2);
+
+        let content = fs::read_to_string(dir.join(COOKIES)).unwrap();
+        assert!(content.contains("\tSIDCC\tnew_sidcc_val"));
+        assert!(content.contains("\t__Secure-1PSIDTS\tfresh_ts_val"));
+        assert!(content.contains("\tSAPISID\ttest_sapisid"));
+        assert!(content.contains("\tSID\ttest_sid"));
+        assert!(!content.contains("UNRELATED"));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
