@@ -13,7 +13,8 @@
     return timeFormat.format(seconds * 1000);
   }
 
-  function chartGeometry(samples, metric, width) {
+  function chartGeometry(samples, metric, width, plotHeight = height) {
+    const plotBottom = plotHeight - 20;
     const values = samples.map((sample) => sample[metric.key]);
     let [low, high] = metric.scale || [Math.min(...values), Math.max(...values)];
     if (!metric.scale) {
@@ -26,11 +27,11 @@
     const end = Math.max(samples.at(-1).t, start + 1);
     const plotWidth = width - left - right;
     const x = (time) => left + (time - start) / (end - start) * plotWidth;
-    const y = (value) => top + (1 - (value - low) / (high - low)) * (bottom - top);
+    const y = (value) => top + (1 - (value - low) / (high - low)) * (plotBottom - top);
     const timeAt = (position) => start + (position - left) / plotWidth * (end - start);
     const line = samples.map((sample, index) =>
       `${index ? "L" : "M"}${x(sample.t).toFixed(1)} ${y(sample[metric.key]).toFixed(1)}`).join("");
-    const area = `${line}L${x(end).toFixed(1)} ${bottom}L${left} ${bottom}Z`;
+    const area = `${line}L${x(end).toFixed(1)} ${plotBottom}L${left} ${plotBottom}Z`;
     const decimals = high - low < 5 ? 1 : 0;
     const yTicks = [low, (low + high) / 2, high].map((value) => ({ position: y(value), label: fmtN(value, decimals) }));
     const xTicks = timeTicks.map((fraction) => {
@@ -38,7 +39,7 @@
       return { position: x(time), label: formatTime(time) };
     });
 
-    return { x, y, timeAt, line, area, xTicks, yTicks };
+    return { x, y, timeAt, line, area, xTicks, yTicks, plotBottom, plotHeight };
   }
 </script>
 
@@ -46,17 +47,18 @@
   import { countTo, drawIn } from "#helpers/charts.js";
   import styles from "./Chart.module.css";
 
-  let { metric, points, subtitle = "", animation, ready } = $props();
+  let { metric, points, subtitle = "", animation, ready, embedded = false } = $props();
   let containerWidth = $state(0);
   let valueElement = $state();
   let lineElement = $state();
   let areaElement = $state();
   let hovered = $state.raw(null);
   let width = $derived(Math.max(containerWidth || 0, 240));
+  let plotHeight = $derived(embedded ? 200 : height);
   let samples = $derived(points.filter((point, index) =>
     point[metric.key] != null && (!metric.zeroIsMissing || point[metric.key] !== 0) && (!metric.skipFirst || index > 0)));
   let latest = $derived(samples.at(-1)?.[metric.key]);
-  let plot = $derived(samples.length < 2 ? null : chartGeometry(samples, metric, width));
+  let plot = $derived(samples.length < 2 ? null : chartGeometry(samples, metric, width, plotHeight));
   let active = $derived(plot && hovered && samples.includes(hovered) ? hovered : null);
 
   $effect(() => {
@@ -80,24 +82,17 @@
   }
 </script>
 
-<section class="card">
-  <div class={styles.heading}>
-    <div>
-      <h2>{metric.title}</h2>
-      <small>{subtitle}</small>
-    </div>
-    <div class={styles.value}><b bind:this={valueElement}>—</b><span>{metric.unit}</span></div>
-  </div>
-  <div class={styles.chart} bind:clientWidth={containerWidth}>
+{#snippet plotArea()}
+  <div class={[styles.chart, embedded && "pulse-hero-plot"]} bind:clientWidth={containerWidth}>
     {#if plot}
-      <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true"
+      <svg viewBox={`0 0 ${width} ${plot.plotHeight}`} preserveAspectRatio="none" aria-hidden="true"
         onpointermove={selectPoint} onpointerleave={() => hovered = null}>
         {#each plot.yTicks as tick}
           <line class={styles.gridLine} x1={left} x2={width - right} y1={tick.position} y2={tick.position} />
           <text class={styles.axis} x={left - 8} y={tick.position + 3.5} text-anchor="end">{tick.label}</text>
         {/each}
         {#each plot.xTicks as tick}
-          <text class={styles.axis} x={tick.position} y={height - 4} text-anchor="middle">{tick.label}</text>
+          <text class={styles.axis} x={tick.position} y={plot.plotHeight - 4} text-anchor="middle">{tick.label}</text>
         {/each}
         {#key animation}
           <path class={styles.area} d={plot.area} bind:this={areaElement} />
@@ -105,7 +100,7 @@
         {/key}
         {#if active}
           {@const pointX = plot.x(active.t)}
-          <line class={styles.cross} y1={top} y2={bottom} x1={pointX} x2={pointX} />
+          <line class={styles.cross} y1={top} y2={plot.plotBottom} x1={pointX} x2={pointX} />
           <circle class={styles.point} r="4" cx={pointX} cy={plot.y(active[metric.key])} />
         {/if}
       </svg>
@@ -118,4 +113,19 @@
       <p class="empty">Данные копятся — первые точки появятся через минуту</p>
     {/if}
   </div>
-</section>
+{/snippet}
+
+{#if embedded}
+  {@render plotArea()}
+{:else}
+  <section class="card">
+    <div class={styles.heading}>
+      <div>
+        <h2>{metric.title}</h2>
+        <small>{subtitle}</small>
+      </div>
+      <div class={styles.value}><b bind:this={valueElement}>—</b><span>{metric.unit}</span></div>
+    </div>
+    {@render plotArea()}
+  </section>
+{/if}

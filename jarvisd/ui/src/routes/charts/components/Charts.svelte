@@ -1,4 +1,6 @@
 <script module>
+  import { fmtN } from "#helpers/charts.js";
+
   const ranges = [
     [900, "15 мин"],
     [3600, "1 ч"],
@@ -13,10 +15,50 @@
     { key: "mem", title: "Память занята", unit: "МБ" },
     { key: "wifi", title: "Сигнал Wi-Fi", unit: "дБм", subtitle: "ближе к нулю — лучше", zeroIsMissing: true },
     { key: "disk", title: "Свободно на /data", unit: "МБ", subtitle: "раздел данных колонки" },
-    { key: "me", title: "Сам Джарвис", unit: "%", subtitle: "сколько процессора колонки занимает Джарвис", scale: percentScale, skipFirst: true },
+    { key: "me", title: "Сам Джарвис", unit: "%", subtitle: "доля CPU колонки", scale: percentScale, skipFirst: true },
   ];
 
   let selectedRange = 3600;
+
+  function metricSamples(points, metric) {
+    return points.filter((point, index) =>
+      point[metric.key] != null && (!metric.zeroIsMissing || point[metric.key] !== 0) && (!metric.skipFirst || index > 0));
+  }
+
+  function metricSummary(points, metric) {
+    const samples = metricSamples(points, metric);
+    if (!samples.length) {
+      return { latest: null, min: null, avg: null, max: null, sparkLine: null, sparkArea: null };
+    }
+    const vals = samples.map((s) => s[metric.key]);
+    const latest = vals.at(-1);
+    const min = Math.min(...vals);
+    const max = Math.max(...vals);
+    const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+
+    if (vals.length < 2) {
+      return { latest, min, avg, max, sparkLine: null, sparkArea: null };
+    }
+
+    const w = 220;
+    const h = 38;
+    const padY = 4;
+    const span = Math.max(0.001, max - min);
+    const coords = vals.map((v, i) => {
+      const x = (i / (vals.length - 1)) * w;
+      const y = h - padY - ((v - min) / span) * (h - padY * 2);
+      return `${i ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`;
+    });
+    const sparkLine = coords.join("");
+    const sparkArea = `${sparkLine}L${w} ${h}L0 ${h}Z`;
+    return { latest, min, avg, max, sparkLine, sparkArea };
+  }
+
+  function formatMetricValue(metric, value) {
+    if (value == null) return "—";
+    const dec = metric.decimals || 0;
+    return `${fmtN(value, dec)}${metric.unit === "%" || metric.unit === "°C" ? metric.unit : " " + metric.unit}`;
+  }
 </script>
 
 <script>
@@ -26,9 +68,9 @@
   import { getPanel } from "#state/panelContext.js";
   import { S } from "#state/panelState.js";
   import Chart from "./Chart/Chart.svelte";
-  import styles from "./Charts.module.css";
 
   let range = $state(selectedRange);
+  let activeKey = $state("cpu");
   let points = $state.raw([]);
   let memoryTotal = $state(0);
   let animation = $state(0);
@@ -64,47 +106,51 @@
       {
         id: "speaker",
         label: "Колонка",
-        ic: "speaker",
         tone: sp.ok ? (sp.mic ? "ok" : "warn") : "bad",
+        hint: sp.ok ? formatUptime(sp.uptime_s) : "офлайн",
         detail: sp.ok ? `${sp.version || ""} · аптайм ${formatUptime(sp.uptime_s)}${sp.night ? " · ночь" : ""}` : "Офлайн",
       },
       {
         id: "gpu",
-        label: "GPU-сервер",
-        ic: "cpu",
+        label: "GPU",
         tone: gpu.ok ? "ok" : "bad",
+        hint: gpu.ok ? `${gpu.latency_ms ?? 0} мс` : "нет",
         detail: gpu.ok ? `${gpu.latency_ms ?? 0} мс · ${loadedModels || "готов"}` : (gpu.error || "Недоступен"),
       },
       {
         id: "notes",
         label: "CyberNotes",
-        ic: "note",
         tone: cn.available ? "ok" : "bad",
+        hint: cn.available ? `${cn.total_notes ?? 0}` : "нет",
         detail: cn.available ? `Доступно · ${cn.total_notes ?? 0} заметок` : "Каталог недоступен",
       },
       {
         id: "pc",
-        label: "ПК-компаньон",
-        ic: "monitor",
+        label: "ПК",
         tone: !pc.configured ? "off" : pc.ok ? "ok" : "bad",
+        hint: !pc.configured ? "—" : pc.ok ? `${pc.latency_ms ?? 0} мс` : "офлайн",
         detail: !pc.configured ? "Не настроен" : pc.ok ? `${pc.latency_ms ?? 0} мс · ${pc.host || pc.os || "онлайн"}` : (pc.error || "Офлайн"),
       },
       {
         id: "tg",
-        label: "Telegram-бот",
-        ic: "send",
+        label: "Telegram",
         tone: tg.configured ? "ok" : "off",
+        hint: "",
         detail: tg.configured ? "Подключён" : "Не настроен",
       },
       {
         id: "vpn",
-        label: "Сеть / VPN",
-        ic: "globe",
+        label: "Сеть",
         tone: vpn.ok ? "ok" : "bad",
+        hint: vpn.mode === "tunnel" ? "VPN" : "",
         detail: vpn.mode === "tunnel" ? "VPN-туннель" : vpn.mode === "blocked" ? (vpn.error || "Заблокирован") : "Напрямую",
       },
     ];
   });
+
+  let activeMetric = $derived(metrics.find((m) => m.key === activeKey) || metrics[0]);
+  let activeSubtitle = $derived(activeMetric.key === "mem" && memoryTotal ? `из ${memoryTotal} МБ` : (activeMetric.subtitle || "телеметрия"));
+  let activeSummary = $derived(metricSummary(points, activeMetric));
 
   async function loadHealth(notify = false) {
     if (healthBusy) return;
@@ -164,52 +210,93 @@
     }
     void refresh(true);
   }
+
+  function selectMetric(key) {
+    if (activeKey === key) return;
+    activeKey = key;
+    animation++;
+  }
 </script>
 
 <SystemNav current="charts" />
 
-<header class="section-head">
-  <h1>Мониторинг</h1>
-  <div class="seg" role="group" aria-label="Период графиков">
-    {#each ranges as [seconds, label] (seconds)}
-      <button type="button" class:on={seconds === range} aria-pressed={seconds === range}
-        onclick={() => selectRange(seconds)}>{label}</button>
-    {/each}
-  </div>
-</header>
-
-{#if loadError}
-  <p class="err" role="alert">{loadError}</p>
-{/if}
-
-<section class="card health-card" aria-label="Состояние стека">
-  <div class="card-head">
-    <h2>{@html icon("cpu")} Состояние стека</h2>
-    <button type="button" class="btn sm ghost" disabled={healthBusy} onclick={() => void loadHealth(true)}>
-      {@html icon("refresh")} Проверить
+<section class="pulse-shell" aria-label="Мониторинг">
+  <!-- Compact Stack-Health Ribbon -->
+  <div class="pulse-ribbon" aria-label="Состояние стека">
+    <div class="pulse-ribbon-nodes">
+      {#if healthTiles.length}
+        {#each healthTiles as tile (tile.id)}
+          <span class="pulse-node-pill" title={tile.detail}>
+            <span class="pulse-dot" data-tone={tile.tone} aria-hidden="true"></span>
+            <span>{tile.label}</span>
+            {#if tile.hint}<span class="pulse-node-hint">{tile.hint}</span>{/if}
+          </span>
+        {/each}
+      {:else}
+        <span class="pulse-ribbon-empty">Проверяю узлы…</span>
+      {/if}
+    </div>
+    <button type="button" class="btn sm ghost pulse-refresh-btn" disabled={healthBusy} onclick={() => void loadHealth(true)}>
+      {@html icon("refresh")}<span>Проверить</span>
     </button>
   </div>
-  {#if healthTiles.length}
-    <div class="health-grid">
-      {#each healthTiles as tile (tile.id)}
-        <div class="health-tile">
-          <div class="health-top">
-            <span class="health-ic">{@html icon(tile.ic)}</span>
-            <b>{tile.label}</b>
-            <span class="health-dot" data-tone={tile.tone} aria-hidden="true"></span>
-          </div>
-          <small>{tile.detail}</small>
-        </div>
-      {/each}
-    </div>
-  {:else}
-    <p class="empty-msg">Проверяю узлы…</p>
-  {/if}
-</section>
 
-<div class={[styles.charts, "stagger"]} aria-busy={loading}>
-  {#each metrics as metric (metric.key)}
-    <Chart {metric} {points} {animation} ready={!loading && !loadError}
-      subtitle={metric.key === "mem" && memoryTotal ? `из ${memoryTotal} МБ` : metric.subtitle} />
-  {/each}
-</div>
+  {#if loadError}
+    <p class="err" role="alert">{loadError}</p>
+  {/if}
+
+  <!-- Focal Interactive Hero Chart -->
+  <div class="pulse-hero" aria-busy={loading}>
+    <div class="pulse-hero-head">
+      <div class="pulse-hero-copy">
+        <span class="pulse-kicker">{activeMetric.title} · {activeSubtitle}</span>
+        <div class="pulse-hero-val-row">
+          <span class="pulse-hero-val">{formatMetricValue(activeMetric, activeSummary.latest)}</span>
+          {#if activeSummary.min != null}
+            <div class="pulse-hero-stats">
+              <span>мин <b>{formatMetricValue(activeMetric, activeSummary.min)}</b></span>
+              <span>ср <b>{formatMetricValue(activeMetric, activeSummary.avg)}</b></span>
+              <span>макс <b>{formatMetricValue(activeMetric, activeSummary.max)}</b></span>
+            </div>
+          {/if}
+        </div>
+      </div>
+
+      <div class="seg" role="group" aria-label="Период графиков">
+        {#each ranges as [seconds, label] (seconds)}
+          <button type="button" class:on={seconds === range} aria-pressed={seconds === range}
+            onclick={() => selectRange(seconds)}>{label}</button>
+        {/each}
+      </div>
+    </div>
+
+    <Chart metric={activeMetric} {points} {animation} ready={!loading && !loadError} embedded={true} />
+  </div>
+
+  <!-- 6 Clickable KPI Sparkline Cards (3x2) -->
+  <div class="pulse-kpi-grid" role="group" aria-label="Выбор метрики">
+    {#each metrics as metric (metric.key)}
+      {@const summary = metricSummary(points, metric)}
+      <button
+        type="button"
+        class="pulse-kpi-card"
+        class:on={metric.key === activeKey}
+        aria-pressed={metric.key === activeKey}
+        onclick={() => selectMetric(metric.key)}
+      >
+        <div class="pulse-kpi-head">
+          <span class="pulse-kpi-lbl">{metric.title}</span>
+          <span class="pulse-kpi-val">{formatMetricValue(metric, summary.latest)}</span>
+        </div>
+        <svg class="pulse-spark-svg" viewBox="0 0 220 38" preserveAspectRatio="none" aria-hidden="true">
+          {#if summary.sparkArea && summary.sparkLine}
+            <path class="pulse-spark-area" d={summary.sparkArea} />
+            <path class="pulse-spark-line" d={summary.sparkLine} />
+          {:else}
+            <line class="pulse-spark-flat" x1="0" x2="220" y1="24" y2="24" />
+          {/if}
+        </svg>
+      </button>
+    {/each}
+  </div>
+</section>
