@@ -365,6 +365,47 @@ impl Remote {
             return Err("Войдите в аккаунт YouTube в настройках".into());
         }
         let endpoint = if liked { "like/like" } else { "like/removelike" };
+        if !has_bearer(&headers) {
+            if let Ok(client) = self.host.client().await {
+                let body = json!({
+                    "context": {
+                        "client": {
+                            "clientName": "WEB_REMIX",
+                            "clientVersion": YTM_VERSION,
+                            "hl": "ru",
+                            "gl": "RU"
+                        }
+                    },
+                    "target": {"videoId": id}
+                });
+                match post_ytm_auth(
+                    &client,
+                    endpoint,
+                    &body,
+                    headers.clone(),
+                    "67",
+                    YTM_VERSION,
+                    WEB_AGENT,
+                )
+                .await
+                {
+                    Ok(data)
+                        if data["responseContext"]["mainAppWebResponseContext"]["loggedOut"]
+                            != true =>
+                    {
+                        log::info!("YouTube: set_like({liked}) via WEB_REMIX");
+                        return Ok(());
+                    }
+                    Ok(_) => return Err("YouTube просит войти заново".into()),
+                    Err(e) if e.contains("401") || e.contains("403") => {
+                        return Err("YouTube просит войти заново".into());
+                    }
+                    Err(e) => {
+                        log::warn!("YouTube: set_like({liked}) WEB_REMIX failed: {e}");
+                    }
+                }
+            }
+        }
         let innertube_err = match self
             .post_client(endpoint, json!({"target": {"videoId": id}}), headers.clone())
             .await
@@ -634,12 +675,57 @@ impl Remote {
             return Err("Войдите в аккаунт YouTube в настройках".into());
         }
         let bearer = has_bearer(&headers);
+        let mut last_err: Option<String> = None;
+        if !bearer {
+            if let Ok(client) = self.host.client().await {
+                let body = json!({
+                    "context": {
+                        "client": {
+                            "clientName": "WEB_REMIX",
+                            "clientVersion": YTM_VERSION,
+                            "hl": "ru",
+                            "gl": "RU"
+                        }
+                    },
+                    "browseId": "FEmusic_liked_playlists"
+                });
+                match post_ytm_auth(
+                    &client,
+                    "browse",
+                    &body,
+                    headers.clone(),
+                    "67",
+                    YTM_VERSION,
+                    WEB_AGENT,
+                )
+                .await
+                {
+                    Ok(data) => {
+                        self.note_visitor(&data);
+                        let list = parse_ytm_library_playlists(&data);
+                        if !list.is_empty() {
+                            log::info!(
+                                "YouTube: playlists via WEB_REMIX/FEmusic_liked_playlists -> {}",
+                                list.len()
+                            );
+                            return Ok(list);
+                        }
+                    }
+                    Err(e) if e.contains("войти заново") => return Err(e),
+                    Err(e) => {
+                        log::warn!(
+                            "YouTube: playlists WEB_REMIX/FEmusic_liked_playlists failed: {e}"
+                        );
+                        last_err = Some(e);
+                    }
+                }
+            }
+        }
         let browse_ids = if bearer {
             ["FElibrary", "FEplaylist_aggregation"]
         } else {
             ["FEplaylist_aggregation", "FElibrary"]
         };
-        let mut last_err: Option<String> = None;
         for bid in browse_ids {
             match self
                 .browse_request(json!({"browseId": bid}), headers.clone())
@@ -741,9 +827,12 @@ impl Remote {
         let client = self.host.client().await?;
         let mut last_err: Option<String> = None;
 
-        // 1. Try WEB_REMIX on music.youtube.com (preserves Bearer or re-signs SAPISIDHASH for music.youtube.com)
+        // 1. Try WEB_REMIX on music.youtube.com with continuation pagination (up to 3 pages)
         for bid in ["VLLM", "FEmusic_liked_videos"] {
-            let body = json!({
+            let mut tracks = Vec::new();
+            let mut seen = HashSet::new();
+            let mut visited_tokens = HashSet::new();
+            let mut body = json!({
                 "context": {
                     "client": {
                         "clientName": "WEB_REMIX",
@@ -754,40 +843,75 @@ impl Remote {
                 },
                 "browseId": bid
             });
-            match post_ytm_auth(
-                &client,
-                "browse",
-                &body,
-                headers.clone(),
-                "67",
-                YTM_VERSION,
-                WEB_AGENT,
-            )
-            .await
-            {
-                Ok(data) => {
-                    self.note_visitor(&data);
-                    let tracks = parse_ytm_playlist_tracks(&data, limit, true);
-                    if !tracks.is_empty() {
-                        log::info!(
-                            "YouTube: ytm_liked_tracks via WEB_REMIX/{bid} -> {} tracks",
-                            tracks.len()
-                        );
-                        return Ok(tracks);
+            for page_idx in 0..3 {
+                match post_ytm_auth(
+                    &client,
+                    "browse",
+                    &body,
+                    headers.clone(),
+                    "67",
+                    YTM_VERSION,
+                    WEB_AGENT,
+                )
+                .await
+                {
+                    Ok(data) => {
+                        self.note_visitor(&data);
+                        for t in parse_ytm_playlist_tracks(&data, limit, true) {
+                            if tracks.len() >= limit {
+                                break;
+                            }
+                            if seen.insert(t.id.clone()) {
+                                tracks.push(t);
+                            }
+                        }
+                        if tracks.len() >= limit {
+                            break;
+                        }
+                        let Some(token) = ytm_continuation_token(&data) else {
+                            break;
+                        };
+                        if !visited_tokens.insert(token.clone()) {
+                            break;
+                        }
+                        body = json!({
+                            "context": {
+                                "client": {
+                                    "clientName": "WEB_REMIX",
+                                    "clientVersion": YTM_VERSION,
+                                    "hl": "ru",
+                                    "gl": "RU"
+                                }
+                            },
+                            "continuation": token
+                        });
+                    }
+                    Err(e) if e.contains("войти заново") => return Err(e),
+                    Err(e) => {
+                        if page_idx == 0 {
+                            log::warn!("YouTube: ytm_liked_tracks WEB_REMIX/{bid} failed: {e}");
+                            last_err = Some(e);
+                        }
+                        break;
                     }
                 }
-                Err(e) if e.contains("войти заново") => return Err(e),
-                Err(e) => {
-                    log::warn!("YouTube: ytm_liked_tracks WEB_REMIX/{bid} failed: {e}");
-                    last_err = Some(e);
-                }
+            }
+            if !tracks.is_empty() {
+                log::info!(
+                    "YouTube: ytm_liked_tracks via WEB_REMIX/{bid} -> {} tracks",
+                    tracks.len()
+                );
+                return Ok(tracks);
             }
         }
 
-        // 2. If OAuth Bearer is used and WEB_REMIX failed or was empty, try TVHTML5 on music.youtube.com
+        // 2. If OAuth Bearer is used and WEB_REMIX failed or was empty, try TVHTML5 with pagination
         if bearer {
             for bid in ["VLLM", "FEmusic_liked_videos"] {
-                let body = json!({
+                let mut tracks = Vec::new();
+                let mut seen = HashSet::new();
+                let mut visited_tokens = HashSet::new();
+                let mut body = json!({
                     "context": {
                         "client": {
                             "clientName": "TVHTML5",
@@ -801,42 +925,80 @@ impl Remote {
                     },
                     "browseId": bid
                 });
-                match post_ytm_auth(
-                    &client,
-                    "browse",
-                    &body,
-                    headers.clone(),
-                    "7",
-                    TV_BROWSE_VERSION,
-                    TV_AGENT,
-                )
-                .await
-                {
-                    Ok(data) => {
-                        self.note_visitor(&data);
-                        let mut tracks = parse_ytm_playlist_tracks(&data, limit, true);
-                        if tracks.is_empty() {
-                            organic_limit(
-                                browse_contents(&data),
-                                &mut tracks,
-                                &mut HashSet::new(),
-                                0,
-                                limit,
-                            );
+                for page_idx in 0..3 {
+                    match post_ytm_auth(
+                        &client,
+                        "browse",
+                        &body,
+                        headers.clone(),
+                        "7",
+                        TV_BROWSE_VERSION,
+                        TV_AGENT,
+                    )
+                    .await
+                    {
+                        Ok(data) => {
+                            self.note_visitor(&data);
+                            let mut page_tracks = parse_ytm_playlist_tracks(&data, limit, true);
+                            if page_tracks.is_empty() {
+                                organic_limit(
+                                    browse_contents(&data),
+                                    &mut page_tracks,
+                                    &mut HashSet::new(),
+                                    0,
+                                    limit,
+                                );
+                            }
+                            for t in page_tracks {
+                                if tracks.len() >= limit {
+                                    break;
+                                }
+                                if seen.insert(t.id.clone()) {
+                                    tracks.push(t);
+                                }
+                            }
+                            if tracks.len() >= limit {
+                                break;
+                            }
+                            let Some(token) = continuation_token(browse_contents(&data))
+                                .or_else(|| ytm_continuation_token(&data))
+                            else {
+                                break;
+                            };
+                            if !visited_tokens.insert(token.clone()) {
+                                break;
+                            }
+                            body = json!({
+                                "context": {
+                                    "client": {
+                                        "clientName": "TVHTML5",
+                                        "clientVersion": TV_BROWSE_VERSION,
+                                        "hl": "ru",
+                                        "gl": "RU",
+                                        "platform": "TV",
+                                        "deviceMake": "Samsung",
+                                        "deviceModel": "SmartTV"
+                                    }
+                                },
+                                "continuation": token
+                            });
                         }
-                        if !tracks.is_empty() {
-                            log::info!(
-                                "YouTube: ytm_liked_tracks via TVHTML5/{bid} -> {} tracks",
-                                tracks.len()
-                            );
-                            return Ok(tracks);
+                        Err(e) if e.contains("войти заново") => return Err(e),
+                        Err(e) => {
+                            if page_idx == 0 {
+                                log::warn!("YouTube: ytm_liked_tracks TVHTML5/{bid} failed: {e}");
+                                last_err = last_err.or(Some(e));
+                            }
+                            break;
                         }
                     }
-                    Err(e) if e.contains("войти заново") => return Err(e),
-                    Err(e) => {
-                        log::warn!("YouTube: ytm_liked_tracks TVHTML5/{bid} failed: {e}");
-                        last_err = last_err.or(Some(e));
-                    }
+                }
+                if !tracks.is_empty() {
+                    log::info!(
+                        "YouTube: ytm_liked_tracks via TVHTML5/{bid} -> {} tracks",
+                        tracks.len()
+                    );
+                    return Ok(tracks);
                 }
             }
         }
@@ -1721,6 +1883,149 @@ pub(crate) fn parse_ytm_mood_playlists(root: &Value) -> Vec<Playlist> {
             Value::Array(arr) => {
                 for val in arr {
                     if out.len() >= 30 {
+                        break;
+                    }
+                    walk(val, out, seen, depth + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, &mut out, &mut HashSet::new(), 0);
+    out
+}
+
+pub(crate) fn ytm_continuation_token(root: &Value) -> Option<String> {
+    if let Some(tok) = continuation_token(root) {
+        return Some(tok);
+    }
+    fn walk(v: &Value, depth: u8) -> Option<String> {
+        if depth > 18 {
+            return None;
+        }
+        match v {
+            Value::Object(map) => {
+                if let Some(tok) = map
+                    .get("nextContinuationData")
+                    .and_then(|n| n["continuation"].as_str())
+                    .filter(|s| !s.is_empty())
+                {
+                    return Some(tok.to_string());
+                }
+                for val in map.values() {
+                    if let Some(tok) = walk(val, depth + 1) {
+                        return Some(tok);
+                    }
+                }
+            }
+            Value::Array(arr) => {
+                for val in arr {
+                    if let Some(tok) = walk(val, depth + 1) {
+                        return Some(tok);
+                    }
+                }
+            }
+            _ => {}
+        }
+        None
+    }
+    walk(root, 0)
+}
+
+pub(crate) fn parse_ytm_library_playlists(root: &Value) -> Vec<Playlist> {
+    fn pick_thumb(it: &Value) -> String {
+        it["thumbnailRenderer"]["musicThumbnailRenderer"]["thumbnail"]["thumbnails"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t["url"].as_str())
+            .map(safe_thumb)
+            .find(|u| !u.is_empty())
+            .unwrap_or_default()
+    }
+    fn push_if_valid(
+        out: &mut Vec<Playlist>,
+        seen: &mut HashSet<String>,
+        raw_id: &str,
+        title: String,
+        count: String,
+        thumb: String,
+    ) {
+        let pid = raw_id.trim().strip_prefix("VL").unwrap_or(raw_id.trim());
+        if !valid_playlist_id(pid)
+            || matches!(pid, "LM" | "LL" | "SE")
+            || pid.starts_with("RD")
+            || title.is_empty()
+            || !seen.insert(pid.to_string())
+        {
+            return;
+        }
+        out.push(Playlist {
+            id: pid.to_string(),
+            title,
+            count,
+            thumb,
+        });
+    }
+    fn walk(v: &Value, out: &mut Vec<Playlist>, seen: &mut HashSet<String>, depth: u8) {
+        if out.len() >= 100 || depth > 18 {
+            return;
+        }
+        match v {
+            Value::Object(map) => {
+                if let Some(it) = map.get("musicTwoRowItemRenderer") {
+                    let raw_id = it["navigationEndpoint"]["browseEndpoint"]["browseId"]
+                        .as_str()
+                        .unwrap_or("");
+                    let title = label(&it["title"]).trim().to_string();
+                    let count = label(&it["subtitle"]).trim().to_string();
+                    let thumb = pick_thumb(it);
+                    push_if_valid(out, seen, raw_id, title, count, thumb);
+                    return;
+                }
+                if let Some(it) = map.get("musicResponsiveListItemRenderer") {
+                    let raw_id = it["navigationEndpoint"]["browseEndpoint"]["browseId"]
+                        .as_str()
+                        .unwrap_or("");
+                    let cols = it["flexColumns"].as_array();
+                    let title = cols
+                        .and_then(|c| c.first())
+                        .map(|c| {
+                            label(&c["musicResponsiveListItemFlexColumnRenderer"]["text"])
+                                .trim()
+                                .to_string()
+                        })
+                        .unwrap_or_default();
+                    let count = cols
+                        .and_then(|c| c.get(1))
+                        .map(|c| {
+                            label(&c["musicResponsiveListItemFlexColumnRenderer"]["text"])
+                                .trim()
+                                .to_string()
+                        })
+                        .unwrap_or_default();
+                    let thumb = it["thumbnail"]["musicThumbnailRenderer"]["thumbnail"]["thumbnails"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|t| t["url"].as_str())
+                        .map(safe_thumb)
+                        .find(|u| !u.is_empty())
+                        .unwrap_or_default();
+                    push_if_valid(out, seen, raw_id, title, count, thumb);
+                    return;
+                }
+                for val in map.values() {
+                    if out.len() >= 100 {
+                        break;
+                    }
+                    walk(val, out, seen, depth + 1);
+                }
+            }
+            Value::Array(arr) => {
+                for val in arr {
+                    if out.len() >= 100 {
                         break;
                     }
                     walk(val, out, seen, depth + 1);
@@ -3361,5 +3666,82 @@ mod tests {
         });
         assert_eq!(parse_ytm_playlist_tracks(&pl_tracks_json, 50, false).len(), 1);
         assert_eq!(parse_ytm_playlist_tracks(&pl_tracks_json, 50, true).len(), 2);
+    }
+
+    #[test]
+    fn parses_ytm_continuation_and_library_playlists() {
+        let next_data = json!({
+            "continuationContents": {
+                "musicPlaylistShelfContinuation": {
+                    "continuations": [{
+                        "nextContinuationData": {"continuation": "YTM_TOK_123"}
+                    }]
+                }
+            }
+        });
+        assert_eq!(ytm_continuation_token(&next_data).as_deref(), Some("YTM_TOK_123"));
+
+        let cmd_data = json!({
+            "contents": [{
+                "continuationItemRenderer": {
+                    "continuationEndpoint": {
+                        "continuationCommand": {"token": "CMD_TOK_456"}
+                    }
+                }
+            }]
+        });
+        assert_eq!(ytm_continuation_token(&cmd_data).as_deref(), Some("CMD_TOK_456"));
+
+        let lib_json = json!({
+            "contents": [{
+                "musicTwoRowItemRenderer": {
+                    "title": {"runs": [{"text": "Избранное"}]},
+                    "subtitle": {"runs": [{"text": "42 трека"}]},
+                    "navigationEndpoint": {"browseEndpoint": {"browseId": "VLPL_my_fav_1"}},
+                    "thumbnailRenderer": {
+                        "musicThumbnailRenderer": {
+                            "thumbnail": {
+                                "thumbnails": [{"url": "https://lh3.googleusercontent.com/cover1"}]
+                            }
+                        }
+                    }
+                }
+            }, {
+                "musicTwoRowItemRenderer": {
+                    "title": {"runs": [{"text": "Понравившиеся"}]},
+                    "navigationEndpoint": {"browseEndpoint": {"browseId": "VLLM"}}
+                }
+            }, {
+                "musicTwoRowItemRenderer": {
+                    "title": {"runs": [{"text": "Микс"}]},
+                    "navigationEndpoint": {"browseEndpoint": {"browseId": "RDMM123456"}}
+                }
+            }, {
+                "musicResponsiveListItemRenderer": {
+                    "navigationEndpoint": {"browseEndpoint": {"browseId": "VLPL_road_2"}},
+                    "flexColumns": [
+                        {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "В дорогу"}]}}},
+                        {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "18 треков"}]}}}
+                    ],
+                    "thumbnail": {
+                        "musicThumbnailRenderer": {
+                            "thumbnail": {
+                                "thumbnails": [{"url": "https://i.ytimg.com/vi/abc/hqdefault.jpg"}]
+                            }
+                        }
+                    }
+                }
+            }]
+        });
+        let pls = parse_ytm_library_playlists(&lib_json);
+        assert_eq!(pls.len(), 2);
+        assert_eq!(pls[0].id, "PL_my_fav_1");
+        assert_eq!(pls[0].title, "Избранное");
+        assert_eq!(pls[0].count, "42 трека");
+        assert_eq!(pls[0].thumb, "https://lh3.googleusercontent.com/cover1");
+        assert_eq!(pls[1].id, "PL_road_2");
+        assert_eq!(pls[1].title, "В дорогу");
+        assert_eq!(pls[1].count, "18 треков");
+        assert_eq!(pls[1].thumb, "https://i.ytimg.com/vi/abc/hqdefault.jpg");
     }
 }

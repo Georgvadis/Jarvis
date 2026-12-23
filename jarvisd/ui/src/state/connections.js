@@ -447,7 +447,7 @@ export async function serviceAction(t, root, redraw) {
       const input = field("#yt-cookies");
       const txt = input.value.trim();
       if (!txt) return toast("Сначала вставьте текст файла cookies.txt", true);
-      return act(btn, async () => { await api("PUT", "/api/youtube", { cookies: txt }); input.value = ""; await redraw(); }, "YouTube принял вход");
+      return act(btn, async () => { await api("PUT", "/api/youtube", { cookies: txt }); try { localStorage.removeItem("yt_lib_cache_v2"); } catch {} input.value = ""; await redraw(); }, "YouTube Music синхронизирован");
     }
     case "yt-clear": if (armConfirm(btn, "Убрать вход в YouTube?")) act(btn, async () => { await api("DELETE", "/api/youtube"); await redraw(); }); return;
     case "vless-save": {

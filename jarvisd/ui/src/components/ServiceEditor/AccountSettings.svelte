@@ -51,7 +51,7 @@
       {@html icon("done")}
       <span>
         Колонка вошла в YouTube{#if ytName} · <b>{ytName}</b>{:else if youtube.name} · <b>{youtube.name}</b>{/if}
-        <small>{[ytIdentity, "ваши рекомендации, лайки, плейлисты и больше возможностей"].filter(Boolean).join(" · ")}</small>
+        <small>{[ytIdentity, account.set ? "Синхронизация YouTube Music активна (куки браузера)" : "ваши рекомендации, лайки, плейлисты и больше возможностей"].filter(Boolean).join(" · ")}</small>
       </span>
     </div>
   {:else}
@@ -59,17 +59,19 @@
       <div class="cn-ok">
         {@html icon("done")}
         <span>
-          Куки YouTube загружены{#if ytName} · <b>{ytName}</b>{/if}
-          <small>{[ytIdentity, "вход по кукам браузера"].filter(Boolean).join(" · ")}</small>
+          Куки YouTube Music загружены{#if ytName} · <b>{ytName}</b>{/if}
+          <small>{[ytIdentity, "синхронизация YouTube Music активна (куки браузера)"].filter(Boolean).join(" · ")}</small>
         </span>
       </div>
     {/if}
     {#if youtube.error}<p class="err">{youtube.error}</p>{/if}
     <div class="row"><button type="button" class="btn primary" id="ya-in" onclick={action}>{@html icon("music")}Войти в YouTube</button></div>
+  {/if}
+  {#if !youtube.code}
     <details class="mini">
-      <summary>Войти через куки браузера</summary>
-      <ol class="how"><li>Расширение «Get cookies.txt LOCALLY» → инкогнито → youtube.com.</li><li>Export (Netscape) → вставьте сюда.</li></ol>
-      <textarea id="yt-cookies" class="code" placeholder="# Netscape HTTP Cookie File…" spellcheck="false" aria-label="Куки YouTube"></textarea>
+      <summary>{account.set ? "Обновить куки YouTube Music" : "Синхронизация YouTube Music (куки браузера)"}</summary>
+      <ol class="how"><li>Откройте <b>music.youtube.com</b> и войдите в свой аккаунт.</li><li>Экспортируйте <b>cookies.txt</b> (Netscape) расширением «Get cookies.txt LOCALLY» и вставьте сюда.</li></ol>
+      <textarea id="yt-cookies" class="code" placeholder="# Netscape HTTP Cookie File…" spellcheck="false" aria-label="Куки YouTube Music"></textarea>
       <div class="row"><button type="button" class="btn sm primary" id="yt-save" onclick={action}>{@html icon("save")}{account.set ? "Обновить" : "Сохранить"}</button></div>
     </details>
   {/if}

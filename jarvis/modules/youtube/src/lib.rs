@@ -1697,7 +1697,7 @@ impl Youtube {
         if !self.account.is_signed_in().await {
             return Ok(HeaderMap::new());
         }
-        self.account.headers(false).await
+        self.account.headers(true).await
     }
 
     async fn load_library(&self, refresh: bool) -> Result<Value, String> {
