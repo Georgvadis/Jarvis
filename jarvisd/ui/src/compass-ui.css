@@ -4530,17 +4530,35 @@ body.hearth-lit {
   min-width: 0;
 }
 
-/* Desktop > 960px: Resting Constellation vs Editing Split */
+/* Desktop > 960px: Living Constellation + Floating Frosted Side Drawer */
+.forge-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 39;
+  border: 0;
+  padding: 0;
+  background: rgba(10, 8, 7, 0.28);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms ease;
+  cursor: pointer;
+}
+.forge-backdrop.show {
+  opacity: 1;
+  pointer-events: auto;
+}
+
 @media (min-width: 961px) {
-  .forge-layout:not(.editing) .forge-stage {
+  .forge-stage {
     position: relative;
-    min-height: 520px;
+    min-height: 540px;
     max-width: 760px;
     margin-inline: auto;
     display: grid;
     place-items: center;
+    transition: transform 360ms var(--ease-spring);
   }
-  .forge-layout:not(.editing) .forge-rays {
+  .forge-rays {
     position: absolute;
     inset: 0;
     width: 100%;
@@ -4548,71 +4566,135 @@ body.hearth-lit {
     pointer-events: none;
     z-index: 0;
   }
-  .forge-layout:not(.editing) .forge-orb-core .persona-orb-stage {
+  .forge-orb-core .persona-orb-stage {
     width: 172px;
     height: 172px;
   }
-  .forge-layout:not(.editing) .forge-orb-core .persona-orb-sphere {
+  .forge-orb-core .persona-orb-sphere {
     width: 156px;
     height: 156px;
   }
-  .forge-layout:not(.editing) .forge-node {
+  .forge-node {
     position: absolute;
     z-index: 2;
     min-width: 204px;
     max-width: 230px;
   }
-  .forge-layout:not(.editing) .forge-node.n-tl { left: 0; top: 72px; }
-  .forge-layout:not(.editing) .forge-node.n-tr { right: 0; top: 72px; }
-  .forge-layout:not(.editing) .forge-node.n-bl { left: 0; bottom: 72px; }
-  .forge-layout:not(.editing) .forge-node.n-br { right: 0; bottom: 72px; }
+  .forge-node.n-tl { left: 0; top: 72px; }
+  .forge-node.n-tr { right: 0; top: 72px; }
+  .forge-node.n-bl { left: 0; bottom: 72px; }
+  .forge-node.n-br { right: 0; bottom: 72px; }
 
-  .forge-layout.editing {
-    display: grid;
-    grid-template-columns: 300px minmax(0, 1fr);
-    gap: 20px;
-    align-items: start;
+  .forge-wing {
+    position: fixed;
+    top: 74px;
+    right: 24px;
+    bottom: 84px;
+    width: min(460px, calc(100vw - 40px));
+    z-index: 42;
+    border-radius: 22px;
+    border: 1px solid rgba(var(--tint-rgb) / 0.24);
+    background: var(--pop-bg);
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-shadow: 0 28px 64px -22px rgba(0, 0, 0, 0.78);
+    transform: translate3d(calc(100% + 28px), 0, 0);
+    opacity: 0;
+    pointer-events: none;
+    animation: none;
+    transition: transform 340ms var(--ease-spring), opacity 220ms ease;
+  }
+  .forge-wing.open {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .forge-wing-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding-right: 4px;
+  }
+}
+
+@media (min-width: 1280px) {
+  .forge-stage {
+    z-index: 41;
   }
   .forge-layout.editing .forge-stage {
-    position: sticky;
-    top: 82px;
-    padding: 24px 18px;
-    border-radius: 22px;
-    background: var(--bg-elevated);
-    border: 1px solid var(--glass-border);
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 16px;
+    transform: translate3d(-250px, 0, 0) scale(0.84);
   }
-  .forge-layout.editing .forge-rays {
-    display: none;
-  }
-  .forge-layout.editing .forge-nodes-list {
-    width: 100%;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .forge-layout.editing .forge-node {
-    padding: 9px 12px;
-    border-radius: 12px;
+  .forge-backdrop.show {
     background: transparent;
-    border-color: transparent;
   }
-  .forge-layout.editing .forge-node:hover {
-    background: rgba(128, 128, 128, 0.08);
-    transform: none;
-    box-shadow: none;
-  }
-  .forge-layout.editing .forge-node.on {
-    background: rgba(var(--tint-rgb) / 0.16);
-    border-color: rgba(var(--tint-rgb) / 0.34);
-  }
+}
+
+/* Strip old box-in-box admin cards inside floating drawer */
+.forge-wing .card,
+.forge-wing .bento-card,
+.forge-wing .sec {
+  background: transparent !important;
+  border: 0 !important;
+  padding: 0 !important;
+  box-shadow: none !important;
+  margin: 0 !important;
+}
+.forge-wing .card > h2 {
+  display: none;
+}
+.forge-wing .choice {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.forge-wing .choice .opt {
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--glass-border);
+  background: rgba(255, 248, 240, 0.03);
+  text-align: left;
+}
+[data-theme="light"] .forge-wing .choice .opt {
+  background: rgba(28, 24, 20, 0.03);
+}
+.forge-wing .choice .opt.on {
+  border-color: rgba(var(--tint-rgb) / 0.48);
+  background: rgba(var(--tint-rgb) / 0.14);
+}
+.forge-wing .choice .opt small {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 11.5px;
+  line-height: 1.35;
+  opacity: 0.72;
+}
+.forge-wing .eng {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--glass-sep);
+}
+.forge-wing input[type="text"],
+.forge-wing select,
+.forge-wing textarea {
+  border-radius: 12px;
+}
+.forge-wing .persona-avatar-picker {
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(255, 248, 240, 0.03);
+  border: 1px solid var(--glass-border);
+}
+[data-theme="light"] .forge-wing .persona-avatar-picker {
+  background: rgba(28, 24, 20, 0.03);
 }
 
 /* Mobile / Tablet <= 960px */
 @media (max-width: 960px) {
+  .forge-backdrop,
   .forge-rays {
     display: none;
   }
@@ -4629,12 +4711,18 @@ body.hearth-lit {
     gap: 8px;
   }
   .forge-wing {
+    display: none;
     margin-top: 14px;
     padding: 14px;
+  }
+  .forge-wing.open {
+    display: block;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .forge-stage,
+  .forge-backdrop,
   .forge-node,
   .forge-wing {
     transition: none !important;

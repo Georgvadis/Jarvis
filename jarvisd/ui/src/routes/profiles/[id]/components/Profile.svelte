@@ -279,7 +279,15 @@
     </div>
   </section>
 
-  <aside class="forge-wing glass-over-media" class:hidden={!openNode} aria-label={NODE_TITLES[openNode] || "Редактор"}>
+  <button
+    type="button"
+    class="forge-backdrop"
+    class:show={Boolean(openNode) && !isNew}
+    aria-label="Закрыть панель"
+    onclick={() => { openNode = ""; }}
+  ></button>
+
+  <aside class="forge-wing glass-over-media" class:open={Boolean(openNode)} aria-hidden={!openNode} aria-label={NODE_TITLES[openNode] || "Редактор"}>
     <header class="forge-wing-head">
       <h2>{NODE_TITLES[openNode] || "Настройка"}</h2>
       {#if !isNew}
