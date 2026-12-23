@@ -197,6 +197,17 @@
 <AssistantsNav current={isNew ? "p:new" : "p:" + initial.id} />
 
 <div class="forge-layout" class:editing={Boolean(openNode)} class:side-left={wingSide === "left"} class:side-right={wingSide === "right"}>
+  {#if openNode}
+    <svg class="ot-fan-rays" viewBox="0 0 1060 520" preserveAspectRatio="none" aria-hidden="true">
+      {#if openNode === "brain"}
+        <path d="M 245 190 C 308 190, 305 112, 356 112" class="ot-ray-live" />
+        <path d="M 245 190 C 302 190, 310 184, 356 184" class="ot-ray-live ot-ray-strong" />
+        <path d="M 245 190 C 308 190, 305 305, 356 305" class="ot-ray-live" />
+      {:else}
+        <path d="M 245 190 C 300 190, 315 190, 356 190" class="ot-ray-live ot-ray-strong" />
+      {/if}
+    </svg>
+  {/if}
   <section class="forge-stage" aria-label="Сборка ассистента">
     <svg class="forge-rays" viewBox="0 0 760 520" preserveAspectRatio="none" aria-hidden="true">
       <line x1="380" y1="260" x2="128" y2="108" stroke="rgba(217,155,112,0.28)" stroke-dasharray="4 6" />

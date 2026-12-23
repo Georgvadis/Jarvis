@@ -212,47 +212,12 @@
 {/snippet}
 
 <section class="ot-root" aria-label="Интеллект ассистента">
-  {#if engines.length}
-    <div class="ot-bar">
-      {#if hasClassic && liveEngines.length}
-        <div class="ot-mode-pills" id="p-engine" role="group" aria-label="Голосовой режим">
-          <button type="button" class="ot-mode-btn" class:on={classic} data-engine="classic" aria-pressed={classic}
-            onclick={() => !classic && onedit({ engine: "classic" })}>
-            {@html icon("layers")}<span>Пайплайн</span>
-          </button>
-          <button type="button" class="ot-mode-btn" class:on={!classic} data-engine={lastLiveEngine} aria-pressed={!classic}
-            onclick={() => classic && lastLiveEngine && onedit({ engine: lastLiveEngine })}>
-            {@html icon("bolt")}<span>Живой</span>
-          </button>
-        </div>
-      {:else}
-        <div id="p-engine"></div>
-      {/if}
-
-      <div class="ot-bar-icons">
-        <button type="button" id="p-web" class="ot-icon-pill" class:on={profile.web_search}
-          title={profile.web_search ? "Поиск в интернете включён" : "Поиск в интернете выключен"}
-          aria-label="Поиск в интернете" aria-pressed={profile.web_search}
-          onclick={() => onedit({ web_search: !profile.web_search })}>
-          {@html icon("globe")}
-          {#if profile.web_search}<span class="ot-live-dot" aria-hidden="true"></span>{/if}
-        </button>
-
-        <div class="ot-stepper" title="Тишина до закрытия разговора">
-          <span class="ot-step-ic" aria-hidden="true">{@html icon("clock")}</span>
-          <button type="button" aria-label="Меньше времени тишины" onclick={() => stepIdle(-5)}>−</button>
-          <span class="ot-step-val">{idle || 15}с</span>
-          <input id="p-idle" type="number" min="2" max="60" step="1" class="sr-only" bind:value={idle} oninput={onchange} aria-label="Конец разговора, с">
-          <button type="button" aria-label="Больше времени тишины" onclick={() => stepIdle(5)}>+</button>
-        </div>
-      </div>
-    </div>
-  {:else}
+  {#if !engines.length}
     <p class="note" id="p-no-engine">Установите и включите голосовой плагин в <a href="/connections/plugins">«Подключениях»</a>.</p>
   {/if}
 
   {#if engineReady && classic}
-    <div class="ot-chain">
+    <div class="ot-fan">
       <!-- 01 · STT -->
       <div class="ot-sat" class:open={openSat === "stt"} class:dim={openSat && openSat !== "stt"}>
         <button type="button" class="ot-sat-head" aria-expanded={openSat === "stt"}
@@ -260,10 +225,8 @@
           <span class="ot-icon-orb" aria-hidden="true">{@html icon("mic")}</span>
           <span class="ot-sat-meta">
             <span class="ot-sat-kicker">01 · Слух</span>
-            <b title={draft.stt[sttKind] || "По умолчанию"}>{aliasModel(draft.stt[sttKind], findLabel(models.stt[sttKind], draft.stt[sttKind]))}</b>
+            <b>{shortProvider(profile.stt_engine, findLabel(providers.stt, profile.stt_engine))}</b>
           </span>
-          <span class="ot-sat-tag">{shortProvider(profile.stt_engine, findLabel(providers.stt, profile.stt_engine))}</span>
-          <span class="ot-sat-chev" aria-hidden="true">{@html icon("chevronDown")}</span>
         </button>
 
         {#if openSat === "stt"}
@@ -291,10 +254,13 @@
               </div>
             {/if}
           </div>
+        {:else}
+          <button type="button" class="ot-sat-preview" title={draft.stt[sttKind] || "По умолчанию"}
+            onclick={() => { openSat = "stt"; }}>
+            {aliasModel(draft.stt[sttKind], findLabel(models.stt[sttKind], draft.stt[sttKind]))}
+          </button>
         {/if}
       </div>
-
-      <div class="ot-wire" aria-hidden="true"></div>
 
       <!-- 02 · LLM -->
       <div class="ot-sat" class:open={openSat === "llm"} class:dim={openSat && openSat !== "llm"}>
@@ -303,10 +269,8 @@
           <span class="ot-icon-orb" aria-hidden="true">{@html icon("brain")}</span>
           <span class="ot-sat-meta">
             <span class="ot-sat-kicker">02 · Мысль</span>
-            <b title={currentLlmModel || "Авто"}>{aliasModel(currentLlmModel, selectOptions.find((m) => m.id === currentLlmModel)?.name)}</b>
+            <b>{shortProvider(llmKey || resolvedProvider, findLabel(providers.llm, llmKey))}</b>
           </span>
-          <span class="ot-sat-tag">{shortProvider(llmKey || resolvedProvider, findLabel(providers.llm, llmKey))}</span>
-          <span class="ot-sat-chev" aria-hidden="true">{@html icon("chevronDown")}</span>
         </button>
 
         {#if openSat === "llm"}
@@ -388,10 +352,13 @@
               </div>
             {/if}
           </div>
+        {:else}
+          <button type="button" class="ot-sat-preview" title={currentLlmModel || "Авто"}
+            onclick={() => { openSat = "llm"; }}>
+            {aliasModel(currentLlmModel, selectOptions.find((m) => m.id === currentLlmModel)?.name)}
+          </button>
         {/if}
       </div>
-
-      <div class="ot-wire" aria-hidden="true"></div>
 
       <!-- 03 · TTS -->
       <div class="ot-sat" class:open={openSat === "tts"} class:dim={openSat && openSat !== "tts"}>
@@ -400,10 +367,8 @@
           <span class="ot-icon-orb" aria-hidden="true">{@html icon("voice")}</span>
           <span class="ot-sat-meta">
             <span class="ot-sat-kicker">03 · Речь</span>
-            <b title={draft.tts[ttsKind] || "По умолчанию"}>{aliasModel(draft.tts[ttsKind], findLabel(models.tts[ttsKind], draft.tts[ttsKind]))}</b>
+            <b>{shortProvider(profile.tts_engine, findLabel(providers.tts, profile.tts_engine))}</b>
           </span>
-          <span class="ot-sat-tag">{shortProvider(profile.tts_engine, findLabel(providers.tts, profile.tts_engine))}</span>
-          <span class="ot-sat-chev" aria-hidden="true">{@html icon("chevronDown")}</span>
         </button>
 
         {#if openSat === "tts"}
@@ -445,6 +410,11 @@
               </div>
             </div>
           </div>
+        {:else}
+          <button type="button" class="ot-sat-preview" title={draft.tts[ttsKind] || "По умолчанию"}
+            onclick={() => { openSat = "tts"; }}>
+            {aliasModel(draft.tts[ttsKind], findLabel(models.tts[ttsKind], draft.tts[ttsKind]))}
+          </button>
         {/if}
       </div>
     </div>
@@ -540,11 +510,44 @@
     </div>
   {/if}
 
-  {#if engineReady && ttsProvider === "elevenlabs"}
-    <div class="ot-el-bar" id="p-el-voices-bar">
-      <button class="ot-pill" id="p-el-refresh" type="button" onclick={onrefreshvoices}>
-        {@html icon("refresh")} ElevenLabs
+  {#if engines.length}
+    <div class="ot-bottom-arc">
+      {#if hasClassic && liveEngines.length}
+        <div class="ot-mode-pills" id="p-engine" role="group" aria-label="Голосовой режим">
+          <button type="button" class="ot-mode-btn" class:on={classic} data-engine="classic" aria-pressed={classic}
+            onclick={() => !classic && onedit({ engine: "classic" })}>
+            {@html icon("layers")}<span>Пайплайн</span>
+          </button>
+          <button type="button" class="ot-mode-btn" class:on={!classic} data-engine={lastLiveEngine} aria-pressed={!classic}
+            onclick={() => classic && lastLiveEngine && onedit({ engine: lastLiveEngine })}>
+            {@html icon("bolt")}<span>Живой</span>
+          </button>
+        </div>
+      {:else}
+        <div id="p-engine"></div>
+      {/if}
+
+      <button type="button" id="p-web" class="ot-icon-pill" class:on={profile.web_search}
+        title={profile.web_search ? "Поиск в интернете включён" : "Поиск в интернете выключен"}
+        aria-label="Поиск в интернете" aria-pressed={profile.web_search}
+        onclick={() => onedit({ web_search: !profile.web_search })}>
+        {@html icon("globe")}
+        {#if profile.web_search}<span class="ot-live-dot" aria-hidden="true"></span>{/if}
       </button>
+
+      <div class="ot-stepper" title="Тишина до закрытия разговора">
+        <span class="ot-step-ic" aria-hidden="true">{@html icon("clock")}</span>
+        <button type="button" aria-label="Меньше времени тишины" onclick={() => stepIdle(-5)}>−</button>
+        <span class="ot-step-val">{idle || 15}с</span>
+        <input id="p-idle" type="number" min="2" max="60" step="1" class="sr-only" bind:value={idle} oninput={onchange} aria-label="Конец разговора, с">
+        <button type="button" aria-label="Больше времени тишины" onclick={() => stepIdle(5)}>+</button>
+      </div>
+
+      {#if engineReady && ttsProvider === "elevenlabs"}
+        <button class="ot-pill" id="p-el-refresh" type="button" onclick={onrefreshvoices}>
+          {@html icon("refresh")} ElevenLabs
+        </button>
+      {/if}
     </div>
   {/if}
 </section>

@@ -6029,6 +6029,7 @@ body.hearth-lit {
   .led-tabs-thumb,
   .led-orb,
   .ot-wire::after,
+  .ot-ray-live,
   .ot-sat,
   .ot-pill,
   .ot-model-btn,
@@ -6126,20 +6127,46 @@ body.hearth-lit {
   height: 16px;
 }
 
-/* Desktop cardless 2-column open canvas when editing an aspect */
+/* Desktop cardless 2-column Orbital Telescope canvas when editing */
+.ot-fan-rays {
+  display: none;
+}
 @media (min-width: 961px) {
   .forge-layout.editing {
+    position: relative;
     display: grid;
     grid-template-columns: 280px minmax(0, 1fr);
-    gap: 44px;
-    max-width: 1060px;
+    gap: 56px;
+    max-width: 1080px;
+    min-height: 540px;
     margin-inline: auto;
-    align-items: start;
+    align-items: center;
     padding: 18px 12px 96px;
   }
+  .ot-fan-rays {
+    display: block;
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 0;
+  }
+  .ot-ray-live {
+    fill: none;
+    stroke: rgba(var(--tint-rgb) / 0.30);
+    stroke-width: 1.5;
+    stroke-dasharray: 6 8;
+    animation: otRayFlow 2.2s linear infinite;
+  }
+  .ot-ray-strong {
+    stroke: rgba(var(--tint-rgb) / 0.52);
+  }
+  @keyframes otRayFlow {
+    to { stroke-dashoffset: -42; }
+  }
   .forge-layout.editing .forge-stage {
-    position: sticky;
-    top: 32px;
+    position: relative;
     min-height: 0;
     max-width: none;
     margin: 0;
@@ -6158,7 +6185,7 @@ body.hearth-lit {
     left: auto !important;
     right: auto !important;
     width: 100% !important;
-    max-width: 680px;
+    max-width: 720px;
     z-index: 2;
     background: transparent !important;
     border: 0 !important;
@@ -6173,9 +6200,9 @@ body.hearth-lit {
     backdrop-filter: none !important;
   }
   .forge-layout.editing .forge-wing-head {
-    padding-bottom: 12px;
-    margin-bottom: 18px;
-    border-bottom: 1px solid var(--glass-sep);
+    padding-bottom: 8px;
+    margin-bottom: 14px;
+    border-bottom: 0;
   }
   .forge-layout.editing .forge-wing-head h2 {
     font-size: 20px;
@@ -6329,55 +6356,79 @@ body.hearth-lit {
   background: rgba(28, 25, 23, 0.08);
 }
 
-/* Frameless orbital satellites chain */
-.ot-chain {
+/* True 2-column radial orbital fan */
+.ot-fan {
   display: flex;
   flex-direction: column;
+  gap: 28px;
 }
-.ot-wire {
-  height: 22px;
-  width: 2px;
-  margin-left: 19px;
-  background: rgba(var(--tint-rgb) / 0.22);
-  position: relative;
-  overflow: hidden;
-}
-.ot-wire::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 10px;
-  background: linear-gradient(180deg, transparent, rgb(var(--tint-rgb)), transparent);
-  animation: otPulse 1.8s linear infinite;
-}
-@keyframes otPulse {
-  0% { transform: translateY(-10px); opacity: 0; }
-  20% { opacity: 1; }
-  85% { opacity: 1; }
-  100% { transform: translateY(22px); opacity: 0; }
-}
-
 .ot-sat {
+  display: grid;
+  grid-template-columns: 196px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
   transition: opacity 200ms ease;
 }
 .ot-sat.dim {
-  opacity: 0.54;
+  opacity: 0.46;
 }
 .ot-sat.dim:hover {
-  opacity: 0.9;
+  opacity: 0.88;
 }
 .ot-sat-head {
   width: 100%;
   border: 0;
   background: transparent;
-  padding: 6px 0;
+  padding: 4px 0;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   text-align: left;
   cursor: pointer;
   color: var(--fg-primary);
+}
+.ot-sat-preview {
+  border: 0;
+  background: transparent;
+  padding: 12px 0 0;
+  text-align: left;
+  font-size: 14px;
+  font-weight: 560;
+  color: var(--fg-secondary);
+  cursor: pointer;
+  transition: color 150ms ease, transform 150ms var(--ease-spring);
+}
+.ot-sat-preview:hover {
+  color: var(--fg-primary);
+  transform: translateX(3px);
+}
+.ot-ribbon {
+  margin: 0;
+  padding: 2px 0 4px 18px;
+  border-left: 1px solid rgba(var(--tint-rgb) / 0.42);
+  display: grid;
+  gap: 12px;
+}
+.ot-bottom-arc {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding-top: 16px;
+  border-top: 1px solid var(--glass-sep);
+}
+@media (max-width: 820px) {
+  .ot-sat {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .ot-sat-preview {
+    padding: 0 0 0 52px;
+  }
+  .ot-ribbon {
+    margin-left: 19px;
+    padding: 6px 0 6px 18px;
+  }
 }
 .ot-icon-orb {
   width: 40px;
@@ -6450,13 +6501,6 @@ body.hearth-lit {
   color: var(--fg-primary);
 }
 
-.ot-ribbon {
-  margin: 8px 0 6px 19px;
-  padding: 6px 0 8px 28px;
-  border-left: 1px solid rgba(var(--tint-rgb) / 0.42);
-  display: grid;
-  gap: 12px;
-}
 .ot-ribbon-top {
   display: flex;
   align-items: flex-start;
