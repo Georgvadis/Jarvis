@@ -8210,11 +8210,49 @@ body.hearth-lit {
   height: 14px;
 }
 
+/* Scale switcher */
+.dj-scale-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.dj-scale-btn {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg-secondary, rgba(244, 239, 232, 0.68));
+  font-size: 12px;
+  font-weight: 540;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.dj-scale-btn:hover {
+  color: var(--fg, #f4efe8);
+}
+
+.dj-scale-btn.on {
+  background: rgba(var(--tint-rgb) / 0.20);
+  border-color: rgba(var(--tint-rgb) / 0.42);
+  color: var(--fg, #f4efe8);
+}
+
 /* 2D Mood Pad */
 .dj-pad {
   position: relative;
   width: 100%;
-  height: 236px;
+  height: 256px;
   border-radius: 16px;
   background:
     radial-gradient(220px 180px at 22% 24%, rgba(124, 179, 246, 0.12), transparent 70%),
@@ -8350,22 +8388,27 @@ body.hearth-lit {
   color: rgba(var(--tint-rgb) / 0.9);
 }
 
-.dj-saved-del {
-  width: 26px;
+.dj-saved-x {
+  position: static;
+  width: 28px;
   height: 30px;
   border: 0;
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
   background: transparent;
-  color: var(--fg-muted, rgba(244, 239, 232, 0.45));
+  color: var(--fg-muted, rgba(244, 239, 232, 0.56));
   display: grid;
   place-items: center;
+  flex-shrink: 0;
   cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
 }
 
-.dj-saved-del:hover {
-  color: var(--fg, #f4efe8);
+.dj-saved-x:hover:not(:disabled) {
+  background: rgba(240, 109, 125, 0.16);
+  color: #f06d7d;
 }
 
-.dj-saved-del .ic {
+.dj-saved-x .ic {
   width: 12px;
   height: 12px;
 }
@@ -8431,10 +8474,26 @@ body.hearth-lit {
 :root[data-theme="light"] .dj-input,
 :root[data-theme="light"] .dj-btn-save,
 :root[data-theme="light"] .dj-saved-pill,
-:root[data-theme="light"] .dj-sleep-seg {
+:root[data-theme="light"] .dj-sleep-seg,
+:root[data-theme="light"] .dj-scale-bar {
   border-color: rgba(15, 23, 42, 0.11);
   background: rgba(15, 23, 42, 0.04);
   color: var(--fg, #1c1917);
+}
+
+:root[data-theme="light"] .dj-scale-btn {
+  color: rgba(28, 25, 23, 0.68);
+}
+
+:root[data-theme="light"] .dj-scale-btn.on {
+  background: rgba(var(--tint-rgb) / 0.24);
+  border-color: rgba(var(--tint-rgb) / 0.50);
+  color: #1c1917;
+}
+
+:root[data-theme="light"] .dj-saved-x {
+  border-left-color: rgba(15, 23, 42, 0.09);
+  color: rgba(28, 25, 23, 0.56);
 }
 
 :root[data-theme="light"] .dj-hint:hover:not(:disabled),

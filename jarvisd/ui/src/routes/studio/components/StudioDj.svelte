@@ -5,21 +5,71 @@
   import { S, reload } from "#state/panelState.js";
   import { musicData } from "#state/player.js";
 
-  const STATIONS = [
-    { name: "Ночной Токио", color: "#d99b70", x: 64, y: 34 },
-    { name: "Синтвейв 80-х", color: "#d18cff", x: 76, y: 24 },
-    { name: "Аниме OST", color: "#f07a8f", x: 62, y: 66 },
-    { name: "Лоу-фай для кода", color: "#7cc4f6", x: 24, y: 74 },
-    { name: "Дарк Джаз", color: "#9ee0a8", x: 26, y: 32 },
-    { name: "Киберпанк", color: "#f2c166", x: 82, y: 58 },
+  const SCALES = [
+    {
+      id: "night",
+      label: "Ночь и Неон",
+      axes: { left: "Спокойно", right: "Энергия", top: "Неон", bottom: "Тёплое" },
+      buildMood(x, y) {
+        const energy = x < 42 ? "спокойный" : x > 62 ? "энергичный" : "ровный";
+        const tone = y < 42 ? "неоновый" : y > 62 ? "тёплый" : "атмосферный";
+        return `${energy} ${tone} микс`;
+      },
+      stations: [
+        { name: "Дарк Джаз", color: "#9ee0a8", x: 24, y: 26 },
+        { name: "Синтвейв 80-х", color: "#d18cff", x: 78, y: 20 },
+        { name: "Ночной Токио", color: "#d99b70", x: 68, y: 39 },
+        { name: "Лоу-фай для кода", color: "#7cc4f6", x: 24, y: 74 },
+        { name: "Киберпанк", color: "#f2c166", x: 80, y: 62 },
+        { name: "Аниме OST", color: "#f07a8f", x: 64, y: 81 },
+      ],
+    },
+    {
+      id: "focus",
+      label: "Фокус и Уют",
+      axes: { left: "Тихо", right: "Ритм", top: "Космос", bottom: "Акустика" },
+      buildMood(x, y) {
+        const pace = x < 42 ? "тихий" : x > 62 ? "ритмичный" : "плавный";
+        const space = y < 42 ? "космический" : y > 62 ? "акустический" : "мягкий";
+        return `${pace} ${space} фон`;
+      },
+      stations: [
+        { name: "Эмбиент космоса", color: "#7cc4f6", x: 25, y: 24 },
+        { name: "Пост-рок", color: "#c0aeec", x: 77, y: 24 },
+        { name: "Классика для работы", color: "#e5c49f", x: 25, y: 62 },
+        { name: "Акустический инди", color: "#9ee0a8", x: 26, y: 81 },
+        { name: "Чиллаут", color: "#6fd4c0", x: 78, y: 62 },
+        { name: "Кофейня и джаз", color: "#d99b70", x: 74, y: 81 },
+      ],
+    },
+    {
+      id: "drive",
+      label: "Драйв и Рок",
+      axes: { left: "Мелодика", right: "Тяжесть", top: "Модерн", bottom: "Ретро" },
+      buildMood(x, y) {
+        const grit = x < 42 ? "мелодичный" : x > 62 ? "тяжёлый" : "драйвовый";
+        const era = y < 42 ? "современный" : y > 62 ? "ретро" : "плотный";
+        return `${grit} ${era} рок`;
+      },
+      stations: [
+        { name: "Игровой саундтрек", color: "#7cc4f6", x: 25, y: 24 },
+        { name: "Фонк и дрифт", color: "#d18cff", x: 77, y: 24 },
+        { name: "Альтернатива", color: "#f2c166", x: 24, y: 62 },
+        { name: "Классический рок", color: "#d99b70", x: 26, y: 81 },
+        { name: "Метал и драйв", color: "#f07a8f", x: 78, y: 62 },
+        { name: "Панк-энергия", color: "#9ee0a8", x: 74, y: 81 },
+      ],
+    },
   ];
   const vibeHints = ["Поспокойнее", "Энергичнее", "Больше электроники", "Атмосферный инди"];
 
+  let scaleId = $state("night");
+  let scale = $derived(SCALES.find((s) => s.id === scaleId) || SCALES[0]);
   let mood = $state("ночной Токио синтвейв");
   let savedPresets = $state(untrack(() => S.settings?.dj_presets || []));
   let busy = $state(false);
-  let px = $state(64);
-  let py = $state(34);
+  let px = $state(68);
+  let py = $state(39);
   let dragging = $state(false);
   let padEl = $state();
 
@@ -27,10 +77,13 @@
   let musicSleepS = $derived(Number(dj.music_sleep_s || 0));
   let activeSleep = $derived(musicSleepS > 0 ? Math.round(musicSleepS / 60) : 0);
 
-  function moodFromXY(x, y) {
-    const energy = x < 42 ? "спокойный" : x > 62 ? "энергичный" : "ровный";
-    const tone = y < 42 ? "неоновый" : y > 62 ? "тёплый" : "атмосферный";
-    return `${energy} ${tone} микс`;
+  function selectScale(id) {
+    scaleId = id;
+    const next = SCALES.find((s) => s.id === id);
+    if (next?.stations?.[0]) {
+      px = next.stations[0].x;
+      py = next.stations[0].y;
+    }
   }
 
   function updatePad(ev) {
@@ -41,7 +94,7 @@
     const ny = Math.max(10, Math.min(90, ((ev.clientY - r.top) / r.height) * 100));
     px = nx;
     py = ny;
-    mood = moodFromXY(nx, ny);
+    mood = scale.buildMood(nx, ny);
   }
 
   function onPadDown(ev) {
@@ -194,11 +247,24 @@
     <button type="submit" class="dj-btn-go" disabled={busy}>{@html icon("play", "solid")}<span>Эфир</span></button>
   </form>
 
+  <div class="dj-scale-bar" role="tablist" aria-label="Шкала настроений">
+    {#each SCALES as s (s.id)}
+      <button
+        type="button"
+        role="tab"
+        aria-selected={scaleId === s.id}
+        class="dj-scale-btn"
+        class:on={scaleId === s.id}
+        onclick={() => selectScale(s.id)}
+      >{s.label}</button>
+    {/each}
+  </div>
+
   <div
     class="dj-pad"
     bind:this={padEl}
     role="application"
-    aria-label="Карта настроений AI-DJ"
+    aria-label={`Карта настроений: ${scale.label}`}
     onpointerdown={onPadDown}
     onpointermove={onPadMove}
     onpointerup={onPadUp}
@@ -206,12 +272,12 @@
   >
     <div class="dj-axis-x" aria-hidden="true"></div>
     <div class="dj-axis-y" aria-hidden="true"></div>
-    <span class="dj-pad-lbl" style="left:14px;top:50%;transform:translateY(-130%)">Спокойно</span>
-    <span class="dj-pad-lbl" style="right:14px;top:50%;transform:translateY(-130%)">Энергия</span>
-    <span class="dj-pad-lbl" style="left:50%;top:10px;transform:translateX(-50%)">Неон</span>
-    <span class="dj-pad-lbl" style="left:50%;bottom:10px;transform:translateX(-50%)">Тёплое</span>
+    <span class="dj-pad-lbl" style="left:14px;top:50%;transform:translateY(-130%)">{scale.axes.left}</span>
+    <span class="dj-pad-lbl" style="right:14px;top:50%;transform:translateY(-130%)">{scale.axes.right}</span>
+    <span class="dj-pad-lbl" style="left:50%;top:10px;transform:translateX(-50%)">{scale.axes.top}</span>
+    <span class="dj-pad-lbl" style="left:50%;bottom:10px;transform:translateX(-50%)">{scale.axes.bottom}</span>
 
-    {#each STATIONS as st (st.name)}
+    {#each scale.stations as st (st.name)}
       <button
         type="button"
         class="dj-beacon"
@@ -236,7 +302,7 @@
             {@html icon("heart")}
             <span>{p}</span>
           </button>
-          <button type="button" class="dj-saved-del" disabled={busy} onclick={() => removePreset(p)} title="Удалить волну" aria-label={`Удалить волну ${p}`}>
+          <button type="button" class="dj-saved-x" disabled={busy} onclick={() => removePreset(p)} title="Удалить волну" aria-label={`Удалить волну ${p}`}>
             {@html icon("x")}
           </button>
         </div>
