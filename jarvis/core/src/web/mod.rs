@@ -302,6 +302,7 @@ pub fn router(app: App) -> Router {
         .route("/api/youtube", put(music::set_cookies).delete(music::clear_cookies))
         .route("/api/youtube/login", post(music::youtube_login).delete(music::youtube_logout))
         .route("/api/youtube/library", get(music::youtube_library))
+        .route("/api/youtube/catalog", get(music::youtube_catalog))
         .route("/api/youtube/playlist/{id}", get(music::youtube_playlist))
         .route("/api/youtube/like", post(music::youtube_like))
         .route("/api/youtube/search", get(music::youtube_search))

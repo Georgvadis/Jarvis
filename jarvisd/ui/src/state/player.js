@@ -432,9 +432,48 @@ export function youtubePlaylistItems(id, refresh = false) {
   return api("GET", `/api/youtube/playlist/${encodeURIComponent(id)}${refresh ? "?refresh=1" : ""}`);
 }
 
+const CATALOG_CACHE_PREFIX = "yt_catalog_cache_v1:";
+const catalogInFlight = new Map();
+
+export function readCachedCatalog(mood = "wave") {
+  if (typeof localStorage === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(CATALOG_CACHE_PREFIX + mood);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && (Array.isArray(parsed.quick_picks) || Array.isArray(parsed.collections)) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function youtubeCatalog(mood = "wave", refresh = false) {
+  const key = String(mood || "wave").trim().toLowerCase() || "wave";
+  if (!refresh && catalogInFlight.has(key)) return catalogInFlight.get(key);
+  const url = `/api/youtube/catalog?mood=${encodeURIComponent(key)}${refresh ? "&refresh=1" : ""}`;
+  const req = api("GET", url)
+    .then((data) => {
+      if (data && (Array.isArray(data.quick_picks) || Array.isArray(data.collections))) {
+        try {
+          localStorage.setItem(CATALOG_CACHE_PREFIX + key, JSON.stringify({
+            mood: data.mood || key,
+            quick_picks: data.quick_picks || [],
+            collections: data.collections || [],
+          }));
+        } catch {}
+      }
+      return data;
+    })
+    .finally(() => {
+      if (catalogInFlight.get(key) === req) catalogInFlight.delete(key);
+    });
+  if (!refresh) catalogInFlight.set(key, req);
+  return req;
+}
+
 export function youtubeSearch({
   q,
-  type = "video",
+  type = "all",
   sort = "relevance",
   date = "",
   duration = "",

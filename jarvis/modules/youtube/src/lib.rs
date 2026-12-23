@@ -34,6 +34,7 @@ struct LibraryCache {
     liked: Option<(Instant, Vec<Track>)>,
     playlists: Option<(Instant, Vec<Playlist>)>,
     items: BTreeMap<String, (Instant, Vec<Track>)>,
+    catalog: BTreeMap<String, (Instant, Value)>,
 }
 
 impl LibraryCache {
@@ -41,6 +42,7 @@ impl LibraryCache {
         self.liked = None;
         self.playlists = None;
         self.items.clear();
+        self.catalog.clear();
     }
 }
 
@@ -1545,6 +1547,10 @@ impl Youtube {
                 self.launch_query(op, args).await
             }
             "library" => self.load_library(args["refresh"] == true).await,
+            "catalog" => {
+                let mood = text(&args["mood"]).trim().to_string();
+                self.load_catalog(&mood, args["refresh"] == true).await
+            }
             "playlist_items" => {
                 let id = text(&args["id"]).trim().to_string();
                 let tracks = self
@@ -1793,6 +1799,30 @@ impl Youtube {
         Ok(out)
     }
 
+    async fn load_catalog(&self, mood: &str, refresh: bool) -> Result<Value, String> {
+        let key = if mood.trim().is_empty() {
+            "wave".to_string()
+        } else {
+            mood.trim().to_lowercase()
+        };
+        if !refresh {
+            let cache = self.library_cache.lock().await;
+            if let Some((at, val)) = cache.catalog.get(&key)
+                && at.elapsed() < Duration::from_secs(600)
+            {
+                return Ok(val.clone());
+            }
+        }
+        let headers = self.auth_headers().await.unwrap_or_default();
+        let val = self.remote.ytm_catalog(&key, headers).await?;
+        let mut cache = self.library_cache.lock().await;
+        if cache.catalog.len() >= 12 {
+            cache.catalog.clear();
+        }
+        cache.catalog.insert(key, (Instant::now(), val.clone()));
+        Ok(val)
+    }
+
     async fn load_playlist_items(&self, id: &str, refresh: bool) -> Result<Vec<Track>, String> {
         if !valid_playlist_id(id) {
             return Err("Неверный ID плейлиста YouTube".into());
@@ -1806,8 +1836,17 @@ impl Youtube {
             }
         }
         let headers = self.auth_headers().await.unwrap_or_default();
-        let tracks = if id.starts_with("RDCLAK") || id.starts_with("RDAM") {
-            match self.remote.ytm_playlist_tracks(id, 100, true).await {
+        let tracks = if id.starts_with("MPREb_")
+            || id.starts_with("OLAK5uy_")
+            || id.starts_with("RDCLAK")
+            || id.starts_with("RDAM")
+            || (!headers.is_empty() && !remote::has_bearer(&headers))
+        {
+            match self
+                .remote
+                .ytm_playlist_tracks_auth(id, headers.clone(), 100, true)
+                .await
+            {
                 Ok(t) if !t.is_empty() => t,
                 _ => self.remote.playlist_tracks(id, headers, 100).await?,
             }
@@ -1940,6 +1979,38 @@ impl Youtube {
         }
 
         let allow_long = remote::is_sleep_or_ambient_query(&raw_query);
+        let wants_album = raw_query.to_lowercase().contains("альбом");
+        if wants_album
+            && let Ok(albums) = self
+                .remote
+                .search_filtered(
+                    &raw_query,
+                    &remote::SearchFilter {
+                        kind: "albums".into(),
+                        ..Default::default()
+                    },
+                    headers.clone(),
+                )
+                .await
+        {
+            for alb in albums.into_iter().take(3) {
+                if let Ok(tracks) = self
+                    .remote
+                    .ytm_playlist_tracks_auth(&alb.id, headers.clone(), 100, true)
+                    .await
+                    && !tracks.is_empty()
+                {
+                    let (started, count) = self
+                        .play_track_list(lock, tracks, index, shuffle, queue)
+                        .await?;
+                    return Ok(json!({
+                        "track": started,
+                        "count": count,
+                        "playlist": alb.title
+                    }));
+                }
+            }
+        }
         let last_pl = self.state.lock().unwrap().last_wave_playlist.clone();
         if let Ok(mut ytm_pls) = self.remote.search_ytm_playlists(&raw_query).await
             && !ytm_pls.is_empty()
@@ -2466,7 +2537,9 @@ impl Youtube {
             return Err("Слишком длинный запрос".into());
         }
         let kind = match text(&args["type"]).trim() {
-            "playlist" => "playlist",
+            "playlist" | "playlists" => "playlists",
+            "albums" | "album" => "albums",
+            "songs" | "track" | "tracks" => "songs",
             "all" => "all",
             _ => "video",
         };

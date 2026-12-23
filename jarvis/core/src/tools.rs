@@ -1277,12 +1277,22 @@ impl Tools {
                 "Яндекс Музыка выключена в настройках: любую музыку, песню или радио включай только этим инструментом сразу."
             };
             defs.push(json!({"type": "function", "name": "play_music",
-                "description": format!("Найти песню, волну или плейлист в YouTube Music (или видео/подкаст на YouTube) и включить на колонке. {who} ВАЖНО: для конкретного трека передавай «Исполнитель - Название»; для «включи музыку» / «мою волну» — передавай «моя волна»; для «другую музыку» / «что-нибудь другое» — «другая музыка»; под настроение или занятие — «волна <настроение>» (например «волна энергия», «волна для работы», «волна для сна» — для сна допускается музыка любой продолжительности, «волна популярные хиты»); для любимых — «мои лайки вперемешку»; для «поставь следующим треком» — queue=true."),
+                "description": format!("Найти песню, альбом, волну или плейлист в YouTube Music (или видео/подкаст на YouTube) и включить на колонке. {who} ВАЖНО: для конкретного трека передавай «Исполнитель - Название»; для альбома — «альбом <название>» (или playlist_id из browse_music_catalog); для «включи музыку» / «мою волну» — «моя волна»; для «другую музыку» / «что-нибудь другое» — «другая музыка»; под настроение или занятие — «волна <настроение>» (например «волна энергия», «волна для работы», «волна для сна» — для сна допускается музыка любой продолжительности, «волна популярные хиты»); для любимых — «мои лайки вперемешку»; для «поставь следующим треком» — queue=true."),
                 "parameters": {"type": "object", "properties": {
-                    "query": {"type": "string", "description": "исполнитель и название трека (лучше всего), «мои лайки» / «понравившиеся», «плейлист <название>» или тема подкаста"},
+                    "query": {"type": "string", "description": "исполнитель и название трека (лучше всего), «альбом <название>», «мои лайки» / «понравившиеся», «плейлист <название>» или тема подкаста"},
+                    "playlist_id": {"type": "string", "description": "опционально: точный ID плейлиста или альбома из browse_music_catalog (PL..., MPREb_..., OLAK5uy_..., RDCLAK...)"},
+                    "shuffle": {"type": "boolean", "description": "true — перемешать треки плейлиста/альбома"},
                     "queue": {"type": "boolean", "description": "true — не включать сразу, а добавить следующим треком в очередь («поставь следующим», «добавь в очередь»)"},
                     "keep_talking": {"type": "boolean", "description": "true — если кроме включения музыки хозяин попросил ещё о чём-то (ответить на вопрос, рассказать, не отключаться)"}},
                     "required": ["query"]}}));
+            defs.push(json!({"type": "function", "name": "browse_music_catalog",
+                "description": "Посмотреть витрину и каталог YouTube Music: рекомендации («Быстрый выбор» и подборки), подборки по настроению (energy, focus, chill, drive, party, sleep), поиск треков/альбомов/плейлистов, или библиотеку пользователя (лайки и сохранённые плейлисты). Используй, когда хозяин спрашивает, что есть в рекомендациях/подборках/каталоге, просит посоветовать альбом или выбрать плейлист перед включением.",
+                "parameters": {"type": "object", "properties": {
+                    "action": {"type": "string", "enum": ["home", "mood", "search", "library"], "description": "home — главная витрина, mood — подборки по настроению, search — поиск по каталогу, library — лайки и плейлисты пользователя"},
+                    "mood": {"type": "string", "description": "для action=mood: wave, energy, focus, chill, drive, party, sleep"},
+                    "query": {"type": "string", "description": "для action=search: запрос"},
+                    "kind": {"type": "string", "enum": ["all", "songs", "albums", "playlists"], "description": "для action=search: фильтр типа"}
+                }, "required": ["action"]}}));
         }
         if self.music_ctl.is_some() && self.host.provider("youtube").is_ok() {
             defs.push(json!({"type": "function", "name": "music_control",
@@ -1745,10 +1755,100 @@ impl Tools {
                 Err(e) => format!("Ошибка запуска Яндекс Музыки: {e}"),
             };
         }
+        if name == "browse_music_catalog"
+            && let Some(eng) = self.engine()
+        {
+            let action = field("action");
+            let mood = field("mood");
+            let query = field("query");
+            let kind = {
+                let k = field("kind");
+                if k.is_empty() { "all".into() } else { k }
+            };
+            let res = match action.as_str() {
+                "library" => eng.music.call(&self.host, "library", json!({"refresh": false})).await,
+                "search" => {
+                    if query.is_empty() {
+                        return "Укажите запрос для поиска в каталоге YouTube Music.".into();
+                    }
+                    eng.music.call(&self.host, "search", json!({"query": query, "type": kind})).await
+                }
+                "mood" => eng.music.call(&self.host, "catalog", json!({"mood": if mood.is_empty() { "wave" } else { &mood }})).await,
+                _ => eng.music.call(&self.host, "catalog", json!({"mood": "wave"})).await,
+            };
+            return match res {
+                Ok(v) => {
+                    let mut parts = Vec::new();
+                    if let Some(arr) = v["quick_picks"].as_array().or_else(|| v["liked"].as_array()) {
+                        let list: Vec<String> = arr.iter().take(6).filter_map(|t| {
+                            let title = t["Title"].as_str().unwrap_or("").trim();
+                            if title.is_empty() { return None; }
+                            let author = t["Author"].as_str().unwrap_or("").trim();
+                            Some(if author.is_empty() { title.to_string() } else { format!("{author} — {title}") })
+                        }).collect();
+                        if !list.is_empty() {
+                            parts.push(format!("Треки: {}", list.join("; ")));
+                        }
+                    }
+                    if let Some(arr) = v["collections"].as_array().or_else(|| v["playlists"].as_array()) {
+                        let list: Vec<String> = arr.iter().take(6).filter_map(|p| {
+                            let title = p["Title"].as_str().unwrap_or("").trim();
+                            let id = p["ID"].as_str().unwrap_or("").trim();
+                            if title.is_empty() || id.is_empty() { return None; }
+                            let kind_label = if p["Kind"].as_str() == Some("album") { "альбом" } else { "плейлист" };
+                            Some(format!("{kind_label} «{title}» (id: {id})"))
+                        }).collect();
+                        if !list.is_empty() {
+                            parts.push(format!("Подборки: {}", list.join("; ")));
+                        }
+                    }
+                    if let Some(arr) = v["items"].as_array() {
+                        let list: Vec<String> = arr.iter().take(8).filter_map(|it| {
+                            let title = it["Title"].as_str().unwrap_or("").trim();
+                            let id = it["ID"].as_str().unwrap_or("").trim();
+                            if title.is_empty() { return None; }
+                            let author = it["Author"].as_str().unwrap_or("").trim();
+                            let k = it["Kind"].as_str().unwrap_or("video");
+                            if k == "album" || k == "playlist" {
+                                let kl = if k == "album" { "альбом" } else { "плейлист" };
+                                Some(format!("{kl} «{title}» (id: {id})"))
+                            } else if author.is_empty() {
+                                Some(title.to_string())
+                            } else {
+                                Some(format!("{author} — {title}"))
+                            }
+                        }).collect();
+                        if !list.is_empty() {
+                            parts.push(format!("Найдено: {}", list.join("; ")));
+                        }
+                    }
+                    if parts.is_empty() {
+                        "В каталоге YouTube Music пока пусто.".into()
+                    } else {
+                        parts.join(". ")
+                    }
+                }
+                Err(e) => format!("Не получилось открыть каталог YouTube Music: {e}"),
+            };
+        }
         if name == "play_music"
             && let Some(m) = &self.music
         {
+            let playlist_id = field("playlist_id");
             let q = field("query");
+            if !playlist_id.is_empty()
+                && let Some(eng) = self.engine()
+            {
+                let shuffle = a.get("shuffle").and_then(Value::as_bool) == Some(true);
+                let queue = a.get("queue").and_then(Value::as_bool) == Some(true);
+                if !queue {
+                    self.stop_audio_for_standalone_music();
+                }
+                return eng
+                    .music
+                    .play_playlist(&self.host, &playlist_id, shuffle, queue)
+                    .await;
+            }
             if q.is_empty() {
                 return "Не понял, что включить.".into();
             }

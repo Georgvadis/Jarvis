@@ -6,50 +6,108 @@
     music,
     playMusicAction,
     playOptimisticTrack,
+    readCachedCatalog,
     setYoutubeLike,
     subscribeLikes,
+    youtubeCatalog,
+    youtubePlaylistItems,
     youtubeSearch,
   } from "#state/player.js";
-  import qStyles from "../PlayerQueue/PlayerQueue.module.css";
   import styles from "./YouTubeSearch.module.css";
+
+  const MOODS = [
+    { id: "wave", label: "Моя волна", iconName: "radio" },
+    { id: "energy", label: "Энергия", iconName: "bolt" },
+    { id: "focus", label: "Концентрация", iconName: "spark" },
+    { id: "chill", label: "Отдых", iconName: "waves" },
+    { id: "drive", label: "В дороге", iconName: "music" },
+    { id: "party", label: "Вечеринка", iconName: "play" },
+    { id: "sleep", label: "Сон", iconName: "moon" },
+  ];
+
+  const TABS = [
+    { id: "all", label: "Всё" },
+    { id: "songs", label: "Треки" },
+    { id: "albums", label: "Альбомы" },
+    { id: "playlists", label: "Плейлисты" },
+  ];
 
   let query = $state("");
   let lastQuery = $state("");
-  let kind = $state("video");
-  let sort = $state("relevance");
-  let date = $state("");
-  let duration = $state("");
-  let live = $state(false);
-  let showFilters = $state(false);
+  let kind = $state("all");
+  let mood = $state("wave");
+  let catalog = $state.raw(readCachedCatalog("wave"));
+  let catalogLoading = $state(false);
+  let catalogError = $state("");
+
   let items = $state.raw([]);
   let loading = $state(false);
   let error = $state("");
+
+  let selectedCol = $state.raw(null);
+  let colTracks = $state.raw([]);
+  let colLoading = $state(false);
+  let colError = $state("");
+
   let busy = $state(false);
   let likedSet = $state.raw(new Set());
   let searchSeq = 0;
+  let catalogSeq = 0;
+  let colSeq = 0;
   let searchCtrl = null;
-
   let pluginReady = $derived(Boolean($speaker?.youtube?.plugin));
   let youtubeSigned = $derived(
     Boolean($speaker?.youtube?.plugin && ($speaker?.youtube?.account?.signed_in || $speaker?.youtube?.set)),
   );
-  let hasFilters = $derived(
-    kind !== "video" || sort !== "relevance" || date !== "" || (kind !== "playlist" && (duration !== "" || live)),
-  );
+
+  let qActive = $derived(Boolean(lastQuery.trim()));
+  let quickPicks = $derived(catalog?.quick_picks || []);
+  let collections = $derived(catalog?.collections || []);
+
+  let resultTracks = $derived(items.filter((it) => it.Kind !== "album" && it.Kind !== "playlist"));
+  let resultCollections = $derived(items.filter((it) => it.Kind === "album" || it.Kind === "playlist"));
 
   onMount(() => {
     const unsubLikes = subscribeLikes((ids) => {
       likedSet = new Set(ids);
     });
+    if (pluginReady) {
+      void loadCatalog("wave", false);
+    }
     return () => {
       searchCtrl?.abort();
       unsubLikes();
     };
   });
 
+  async function loadCatalog(targetMood = mood, refresh = false) {
+    if (!pluginReady) return;
+    mood = targetMood;
+    const cached = readCachedCatalog(targetMood);
+    if (cached && !refresh) {
+      catalog = cached;
+    }
+    const seq = ++catalogSeq;
+    catalogLoading = !cached || refresh;
+    catalogError = "";
+    try {
+      const data = await youtubeCatalog(targetMood, refresh);
+      if (seq !== catalogSeq) return;
+      catalog = data;
+    } catch (failure) {
+      if (seq !== catalogSeq) return;
+      if (!cached) {
+        catalogError = failure?.message || "Не удалось загрузить каталог YouTube Music";
+      }
+    } finally {
+      if (seq === catalogSeq) catalogLoading = false;
+    }
+  }
+
   async function runSearch(raw = query) {
     const q = String(raw || "").trim();
     if (!q || !pluginReady) return;
+    selectedCol = null;
     lastQuery = q;
     searchCtrl?.abort();
     const ctrl = new AbortController();
@@ -58,10 +116,7 @@
     loading = true;
     error = "";
     try {
-      const data = await youtubeSearch(
-        { q, type: kind, sort, date, duration, live },
-        { signal: ctrl.signal },
-      );
+      const data = await youtubeSearch({ q, type: kind }, { signal: ctrl.signal });
       if (seq !== searchSeq) return;
       items = data?.items || [];
     } catch (failure) {
@@ -77,20 +132,12 @@
     void runSearch(query);
   }
 
-  function onFilterChange() {
-    const activeQuery = query.trim() || lastQuery;
-    if (activeQuery) {
-      void runSearch(activeQuery);
+  function setTab(nextKind) {
+    kind = nextKind;
+    selectedCol = null;
+    if (query.trim() || lastQuery) {
+      void runSearch(query.trim() || lastQuery);
     }
-  }
-
-  function resetFilters() {
-    kind = "video";
-    sort = "relevance";
-    date = "";
-    duration = "";
-    live = false;
-    onFilterChange();
   }
 
   function clearSearch() {
@@ -100,9 +147,66 @@
     items = [];
     error = "";
     loading = false;
+    selectedCol = null;
   }
 
-  async function playVideo(item) {
+  function selectMood(nextMood) {
+    selectedCol = null;
+    void loadCatalog(nextMood, false);
+  }
+
+  async function startMoodWave() {
+    if (!pluginReady || busy) return;
+    busy = true;
+    try {
+      await playMusicAction({ action: "wave", mood: mood === "wave" ? "" : mood });
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function openCollection(col) {
+    if (!col?.ID) return;
+    selectedCol = col;
+    colTracks = [];
+    colError = "";
+    colLoading = true;
+    const seq = ++colSeq;
+    try {
+      const data = await youtubePlaylistItems(col.ID, false);
+      if (seq !== colSeq) return;
+      colTracks = data?.tracks || [];
+    } catch (failure) {
+      if (seq !== colSeq) return;
+      colError = failure?.message || "Не удалось загрузить треклист";
+    } finally {
+      if (seq === colSeq) colLoading = false;
+    }
+  }
+
+  function closeCollection() {
+    colSeq++;
+    selectedCol = null;
+    colTracks = [];
+    colError = "";
+    colLoading = false;
+  }
+
+  async function playCollection(shuffle = false) {
+    if (!selectedCol?.ID || busy) return;
+    busy = true;
+    try {
+      await playMusicAction({
+        action: "playlist",
+        id: selectedCol.ID,
+        shuffle,
+      });
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function playTrack(item) {
     if (!item?.ID || busy) return;
     busy = true;
     try {
@@ -117,342 +221,390 @@
     }
   }
 
-  function queueVideo(item) {
-    if (!item?.ID || busy) return;
-    busy = true;
-    void (async () => {
-      try {
-        const ok = await music({
-          action: "queue",
-          query: item.ID,
-          title: item.Title || "",
-          author: item.Author || "",
-        });
-        if (ok) toast("Добавлено в очередь");
-      } finally {
-        busy = false;
-      }
-    })();
+  function queueTrack(item, event) {
+    event?.stopPropagation();
+    if (!item?.ID) return;
+    void playMusicAction({
+      action: "queue",
+      query: item.ID,
+      title: item.Title || "",
+      author: item.Author || "",
+    });
+    toast(`В очереди: ${item.Title || item.ID}`);
   }
 
-  async function playPlaylist(item, shuffle = false) {
-    if (!item?.ID || busy) return;
-    busy = true;
-    try {
-      await playMusicAction({ action: "playlist", id: item.ID, shuffle });
-    } finally {
-      busy = false;
+  async function toggleLike(item, event) {
+    event?.stopPropagation();
+    if (!item?.ID) return;
+    if (!youtubeSigned) {
+      toast("Войдите в YouTube Music в разделе Подключения", true);
+      return;
     }
-  }
-
-  function toggleLike(item, event) {
-    if (!item?.ID || busy || !youtubeSigned) return;
     const nextLiked = !likedSet.has(item.ID);
-    busy = true;
-    void (async () => {
-      try {
-        await setYoutubeLike(item.ID, nextLiked, item, event?.currentTarget);
-      } finally {
-        busy = false;
-      }
-    })();
+    await setYoutubeLike(item.ID, nextLiked, item);
   }
 
-  const WAVE_TILES = [
-    { mood: "", label: "Моя волна", sub: "Под твой вкус", ic: "radio", grad: "radial-gradient(200px 140px at 25% 20%, rgba(217,155,112,0.40), rgba(30,24,20,0.86))" },
-    { mood: "sleep", label: "Сон", sub: "Тихий эмбиент", ic: "moon", grad: "radial-gradient(200px 140px at 25% 20%, rgba(124,196,246,0.34), rgba(20,24,34,0.86))" },
-    { mood: "chill", label: "Релакс", sub: "Тёплый чиллаут", ic: "waves", grad: "radial-gradient(200px 140px at 25% 20%, rgba(111,212,192,0.34), rgba(18,28,26,0.86))" },
-    { mood: "focus", label: "Фокус", sub: "Без слов", ic: "sparkles", grad: "radial-gradient(200px 140px at 25% 20%, rgba(192,174,236,0.36), rgba(24,20,34,0.86))" },
-    { mood: "energy", label: "Энергия", sub: "Быстрый ритм", ic: "bolt", grad: "radial-gradient(200px 140px at 25% 20%, rgba(242,193,102,0.34), rgba(32,26,18,0.86))" },
-    { mood: "party", label: "Хиты", sub: "Проверенное", ic: "music", grad: "radial-gradient(200px 140px at 25% 20%, rgba(240,122,143,0.34), rgba(32,20,24,0.86))" },
-  ];
-
-  async function startWave(mood = "", fresh = false) {
-    if (busy || !pluginReady) return;
-    busy = true;
-    try {
-      await playMusicAction({ action: "wave", mood, fresh });
-    } finally {
-      busy = false;
-    }
+  function trackThumb(item) {
+    return item?.Thumb || (item?.ID ? `https://i.ytimg.com/vi/${item.ID}/mqdefault.jpg` : "");
   }
 
-  function itemMeta(item) {
-    if (item.kind === "playlist") {
-      return [item.Author, item.Count || "Плейлист YouTube"].filter(Boolean).join(" · ");
-    }
-    return [item.Author, item.Views, item.Published].filter(Boolean).join(" · ");
+  function colKindLabel(col) {
+    return col?.Kind === "album" ? "Альбом" : "Плейлист";
+  }
+
+  function colSub(col) {
+    if (col?.Count) return col.Count;
+    if (col?.Author && col.Author !== col.Title) return col.Author;
+    return colKindLabel(col);
   }
 </script>
 
-{#if pluginReady}
-  <div class="ms-stage" aria-label="Поиск на YouTube">
-    <form class="ms-search-row" onsubmit={submit}>
-      <label class="mq-field">
-        {@html icon("search")}
+<section class={styles.showcase}>
+  <!-- Top Search + Segmented Music Filter -->
+  <div class={styles.topBar}>
+    <form class={styles.searchForm} onsubmit={submit}>
+      <label class={styles.searchShell}>
+        <span class={styles.searchIcon}>{@html icon("search")}</span>
         <input
           type="text"
-          placeholder="Запрос на YouTube или ссылка…"
-          autocomplete="off"
-          aria-label="Поиск на YouTube"
           bind:value={query}
+          placeholder="Трек, исполнитель, альбом или плейлист..."
+          aria-label="Поиск в каталоге YouTube Music"
         />
         {#if query || lastQuery}
           <button
-            class="ms-clear"
             type="button"
-            aria-label="Очистить поиск"
+            class={styles.clearBtn}
             onclick={clearSearch}
+            aria-label="Очистить поиск"
           >
             {@html icon("x")}
           </button>
         {/if}
       </label>
-
-      <button
-        type="button"
-        class="mq-icon-btn ms-filter-btn"
-        class:on={showFilters || hasFilters}
-        aria-label="Фильтры поиска"
-        aria-expanded={showFilters}
-        data-tip="Фильтры"
-        onclick={() => { showFilters = !showFilters; }}
-      >
-        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-          <path d="M4 7h10M18 7h2M4 17h4M12 17h8" />
-          <circle cx="16" cy="7" r="2" />
-          <circle cx="10" cy="17" r="2" />
-        </svg>
-        {#if hasFilters}<span class="ms-filter-dot" aria-hidden="true"></span>{/if}
-      </button>
-
-      <button
-        class="dj-btn-go"
-        type="submit"
-        disabled={loading || !query.trim()}
-      >
-        <span>{loading ? "Ищу…" : "Найти"}</span>
-      </button>
     </form>
 
-    {#if showFilters}
-      <div class="ms-filters">
-        <div class="dj-sleep-seg" role="group" aria-label="Тип результатов">
-          {#each [["video", "Видео"], ["playlist", "Плейлисты"], ["all", "Всё"]] as [value, label] (value)}
-            <button
-              type="button"
-              class="dj-sbtn"
-              class:on={kind === value}
-              aria-pressed={kind === value}
-              onclick={() => {
-                if (kind === value) return;
-                kind = value;
-                if (kind === "playlist") {
-                  duration = "";
-                  live = false;
-                }
-                onFilterChange();
-              }}
-            >
-              {label}
-            </button>
-          {/each}
-        </div>
-
-        <select class="ms-select" aria-label="Сортировка" bind:value={sort} onchange={onFilterChange}>
-          <option value="relevance">По релевантности</option>
-          <option value="date">По дате</option>
-          <option value="views">По просмотрам</option>
-          <option value="rating">По рейтингу</option>
-        </select>
-
-        <select class="ms-select" aria-label="Дата загрузки" bind:value={date} onchange={onFilterChange}>
-          <option value="">За всё время</option>
-          <option value="hour">За час</option>
-          <option value="today">Сегодня</option>
-          <option value="week">За неделю</option>
-          <option value="month">За месяц</option>
-          <option value="year">За год</option>
-        </select>
-
-        {#if kind !== "playlist"}
-          <select class="ms-select" aria-label="Длительность" bind:value={duration} onchange={onFilterChange}>
-            <option value="">Любая длина</option>
-            <option value="short">До 4 мин</option>
-            <option value="medium">4–20 мин</option>
-            <option value="long">Более 20 мин</option>
-          </select>
-
-          <button
-            type="button"
-            class="ms-chip"
-            class:on={live}
-            aria-pressed={live}
-            onclick={() => {
-              live = !live;
-              onFilterChange();
-            }}
-          >
-            {@html icon("radio")}<span>Эфиры</span>
-          </button>
-        {/if}
-
-        {#if hasFilters}
-          <button type="button" class="ms-chip" onclick={resetFilters}>Сбросить</button>
-        {/if}
-      </div>
-    {/if}
-
-    {#if error}
-      <p class={styles.errorNote}>{error}</p>
-    {/if}
-
-    {#if loading && !items.length}
-      <p class="mq-empty">Ищу на YouTube…</p>
-    {:else if items.length}
-      {@const featured = items[0]}
-      {@const sideItems = items.slice(1, 3)}
-      {@const restItems = items.slice(3)}
-      <div class="ms-mosaic">
+    <div class={styles.segTrack} role="tablist" aria-label="Тип поиска">
+      {#each TABS as tab}
         <button
           type="button"
-          class="ms-mosaic-big"
-          disabled={busy || !featured.ID}
-          onclick={() => (featured.kind === "playlist" ? playPlaylist(featured, false) : playVideo(featured))}
+          class={[styles.segBtn, { [styles.active]: kind === tab.id }]}
+          onclick={() => setTab(tab.id)}
         >
-          {#if featured.Thumb}<img src={featured.Thumb} alt="" loading="lazy" />{/if}
-          <span class="ms-scrim" aria-hidden="true"></span>
-          {#if featured.Duration || featured.Count}
-            <span class="ms-dur">{featured.Duration || featured.Count}</span>
-          {/if}
-          <span class="ms-tile-txt">
-            <b>{featured.Title || featured.ID}</b>
-            <small>{itemMeta(featured)}</small>
-          </span>
+          {tab.label}
         </button>
+      {/each}
+    </div>
+  </div>
 
-        <div class="ms-mosaic-side">
-          {#each sideItems as item (`${item.kind}:${item.ID}`)}
+  {#if !pluginReady}
+    <p class={styles.emptyState}>Плагин YouTube Music не активен на колонке.</p>
+  {:else if selectedCol}
+    <!-- Album / Playlist Drill-down View -->
+    <div class={styles.drilldown}>
+      <button type="button" class={styles.backBtn} onclick={closeCollection}>
+        {@html icon("chevronLeft")}
+        <span>Назад к каталогу</span>
+      </button>
+
+      <div class={styles.colHeader}>
+        <div class={styles.colCoverWrap}>
+          {#if selectedCol.Thumb}
+            <img class={styles.colCoverImg} src={selectedCol.Thumb} alt={selectedCol.Title} />
+          {:else}
+            <span class={styles.coverFallback}>{@html icon("music")}</span>
+          {/if}
+        </div>
+        <div class={styles.colMeta}>
+          <span class={styles.kindBadge}>{colKindLabel(selectedCol)}</span>
+          <h3 class={styles.colTitle}>{selectedCol.Title}</h3>
+          <p class={styles.colSub}>
+            {colSub(selectedCol)}{colTracks.length ? ` · ${colTracks.length} треков` : ""}
+          </p>
+          <div class={styles.colActions}>
             <button
               type="button"
-              class="ms-mosaic-sm"
-              disabled={busy || !item.ID}
-              onclick={() => (item.kind === "playlist" ? playPlaylist(item, false) : playVideo(item))}
+              class={[styles.actionBtn, styles.actionPrimary]}
+              disabled={busy || colLoading || !colTracks.length}
+              onclick={() => playCollection(false)}
             >
-              {#if item.Thumb}<img src={item.Thumb} alt="" loading="lazy" />{/if}
-              <span class="ms-scrim" aria-hidden="true"></span>
-              <span class="ms-tile-txt">
-                <b>{item.Title || item.ID}</b>
-                <small>{item.Author || item.Duration || item.Count || ""}</small>
-              </span>
+              {@html icon("play")}
+              <span>Слушать всё</span>
             </button>
-          {/each}
+            <button
+              type="button"
+              class={styles.actionBtn}
+              disabled={busy || colLoading || !colTracks.length}
+              onclick={() => playCollection(true)}
+            >
+              {@html icon("shuffle")}
+              <span>Вперемешку</span>
+            </button>
+          </div>
         </div>
       </div>
 
-      {#if restItems.length}
-        <div class="ms-rest-grid">
-          {#each restItems as item (`${item.kind}:${item.ID}`)}
-            {@const liked = item.kind === "video" && likedSet.has(item.ID)}
-            <div class="ms-rest-card">
-              <button
-                type="button"
-                class="ms-rest-hit"
-                disabled={busy || !item.ID}
-                onclick={() => (item.kind === "playlist" ? playPlaylist(item, false) : playVideo(item))}
-              >
-                <span class="ms-rest-art">
-                  {#if item.Thumb}<img src={item.Thumb} alt="" loading="lazy" />{:else}{@html icon("music")}{/if}
-                </span>
-                <span class="ms-rest-meta">
-                  <b>{item.Title || item.ID}</b>
-                  <small>{itemMeta(item)}</small>
-                </span>
-              </button>
-              <div class="ms-rest-acts">
-                {#if item.kind !== "playlist" && youtubeSigned}
-                  <button type="button" class={["tl-act", { liked }]} disabled={busy}
-                    aria-label={liked ? "Убрать лайк" : "Поставить лайк"}
-                    onclick={(event) => toggleLike(item, event)}>
-                    {@html icon("heart")}
-                  </button>
-                {/if}
-                {#if item.kind !== "playlist"}
-                  <button type="button" class="tl-act" disabled={busy}
-                    aria-label="В очередь" onclick={() => queueVideo(item)}>
-                    {@html icon("plus")}
-                  </button>
-                {/if}
+      {#if colLoading}
+        <p class={styles.emptyState}>Загружаю треклист…</p>
+      {:else if colError}
+        <p class={styles.errState}>{colError}</p>
+      {:else if !colTracks.length}
+        <p class={styles.emptyState}>В этой подборке пока нет доступных треков.</p>
+      {:else}
+        <div class={styles.trackList}>
+          {#each colTracks as track (track.ID)}
+            <div
+              class={[styles.trackRow, { [styles.playing]: $music?.track?.ID === track.ID }]}
+              role="button"
+              tabindex="0"
+              onclick={() => playTrack(track)}
+              onkeydown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  void playTrack(track);
+                }
+              }}
+            >
+              <div class={styles.thumbWrap}>
+                <img class={styles.thumbImg} src={trackThumb(track)} alt="" loading="lazy" />
+              </div>
+              <div class={styles.trackInfo}>
+                <span class={styles.trackTitle}>{track.Title}</span>
+                <span class={styles.trackAuthor}>{track.Author || "YouTube Music"}</span>
+              </div>
+              <div class={styles.rowBtns}>
+                <button
+                  type="button"
+                  class={[styles.iconBtn, { [styles.liked]: likedSet.has(track.ID) }]}
+                  title={likedSet.has(track.ID) ? "Убрать лайк" : "Нравится"}
+                  aria-label="Лайк"
+                  onclick={(e) => toggleLike(track, e)}
+                >
+                  {@html icon("heart")}
+                </button>
+                <button
+                  type="button"
+                  class={styles.iconBtn}
+                  title="Добавить в очередь"
+                  aria-label="В очередь"
+                  onclick={(e) => queueTrack(track, e)}
+                >
+                  {@html icon("plus")}
+                </button>
               </div>
             </div>
           {/each}
         </div>
       {/if}
-    {:else if lastQuery && !loading && !error}
-      <p class="mq-empty">По запросу «{lastQuery}» ничего не найдено</p>
+    </div>
+  {:else if qActive}
+    <!-- Search Results View -->
+    {#if loading}
+      <p class={styles.emptyState}>Ищу в YouTube Music…</p>
+    {:else if error}
+      <p class={styles.errState}>{error}</p>
+    {:else if !items.length}
+      <p class={styles.emptyState}>По запросу «{lastQuery}» ничего не найдено.</p>
     {:else}
-      <div class="ms-mosaic" role="group" aria-label="Радиоволна YouTube Music">
-        <button
-          type="button"
-          class="ms-mosaic-big wave-hero"
-          disabled={busy}
-          onclick={() => startWave("", false)}
-        >
-          <span class="ms-wave-ic" aria-hidden="true">{@html icon("radio")}</span>
-          <span class="ms-tile-txt">
-            <b>Моя волна</b>
-            <small>Под твой вкус · YouTube Music</small>
-          </span>
-        </button>
+      <div class={styles.sections}>
+        {#if resultTracks.length}
+          <div class={styles.block}>
+            <div class={styles.blockHead}>
+              <h3 class={styles.blockTitle}>Найденные треки</h3>
+              <span class={styles.blockCount}>{resultTracks.length}</span>
+            </div>
+            <div class={styles.trackGrid}>
+              {#each resultTracks as track (track.ID)}
+                <div
+                  class={[styles.trackRow, { [styles.playing]: $music?.track?.ID === track.ID }]}
+                  role="button"
+                  tabindex="0"
+                  onclick={() => playTrack(track)}
+                  onkeydown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      void playTrack(track);
+                    }
+                  }}
+                >
+                  <div class={styles.thumbWrap}>
+                    <img class={styles.thumbImg} src={trackThumb(track)} alt="" loading="lazy" />
+                  </div>
+                  <div class={styles.trackInfo}>
+                    <span class={styles.trackTitle}>{track.Title}</span>
+                    <span class={styles.trackAuthor}>{track.Author || "YouTube Music"}</span>
+                  </div>
+                  {#if track.Duration}
+                    <span class={styles.durText}>{track.Duration}</span>
+                  {/if}
+                  <div class={styles.rowBtns}>
+                    <button
+                      type="button"
+                      class={[styles.iconBtn, { [styles.liked]: likedSet.has(track.ID) }]}
+                      aria-label="Лайк"
+                      onclick={(e) => toggleLike(track, e)}
+                    >
+                      {@html icon("heart")}
+                    </button>
+                    <button
+                      type="button"
+                      class={styles.iconBtn}
+                      aria-label="В очередь"
+                      onclick={(e) => queueTrack(track, e)}
+                    >
+                      {@html icon("plus")}
+                    </button>
+                  </div>
+                </div>
+              {/each}
+            </div>
+          </div>
+        {/if}
 
-        <div class="ms-mosaic-side">
-          <button
-            type="button"
-            class="ms-mosaic-sm wave-side focus"
-            disabled={busy}
-            onclick={() => startWave("focus", false)}
-          >
-            <span class="ms-wave-ic" aria-hidden="true">{@html icon("sparkles")}</span>
-            <span class="ms-tile-txt">
-              <b>Фокус</b>
-              <small>Без слов и лишнего шума</small>
-            </span>
-          </button>
-
-          <button
-            type="button"
-            class="ms-mosaic-sm wave-side energy"
-            disabled={busy}
-            onclick={() => startWave("energy", false)}
-          >
-            <span class="ms-wave-ic" aria-hidden="true">{@html icon("bolt")}</span>
-            <span class="ms-tile-txt">
-              <b>Энергия</b>
-              <small>Быстрый ритм и драйв</small>
-            </span>
-          </button>
-        </div>
-      </div>
-
-      <div class="ms-waves" role="group" aria-label="Другие настроения">
-        <button type="button" class="ms-chip" disabled={busy} onclick={() => startWave("sleep", false)}>
-          {@html icon("moon")}<span>Сон</span>
-        </button>
-        <button type="button" class="ms-chip" disabled={busy} onclick={() => startWave("chill", false)}>
-          {@html icon("waves")}<span>Релакс</span>
-        </button>
-        <button type="button" class="ms-chip" disabled={busy} onclick={() => startWave("party", false)}>
-          {@html icon("music")}<span>Хиты</span>
-        </button>
-        <button type="button" class="ms-chip" disabled={busy} onclick={() => startWave("other", true)}>
-          {@html icon("shuffle")}<span>Другая</span>
-        </button>
+        {#if resultCollections.length}
+          <div class={[styles.block, resultTracks.length ? styles.blockDivider : ""]}>
+            <div class={styles.blockHead}>
+              <h3 class={styles.blockTitle}>Альбомы и плейлисты</h3>
+              <span class={styles.blockCount}>{resultCollections.length}</span>
+            </div>
+            <div class={styles.shelfScroll}>
+              {#each resultCollections as col (col.ID)}
+                <button type="button" class={styles.coverTile} onclick={() => openCollection(col)}>
+                  <div class={styles.tileCover}>
+                    {#if col.Thumb}
+                      <img class={styles.tileImg} src={col.Thumb} alt="" loading="lazy" />
+                    {:else}
+                      <span class={styles.coverFallback}>{@html icon("music")}</span>
+                    {/if}
+                  </div>
+                  <span class={styles.tileTitle}>{col.Title}</span>
+                  <span class={styles.tileSub}>{colSub(col)}</span>
+                </button>
+              {/each}
+            </div>
+          </div>
+        {/if}
       </div>
     {/if}
-  </div>
-{:else}
-  <section class="plg-empty">
-    <p class="muted">Плагин YouTube не подключён или выключен.</p>
-    <a class="dj-btn-go" href="/connections/youtube">{@html icon("music")} <span>Подключить YouTube</span></a>
-  </section>
-{/if}
+  {:else}
+    <!-- Idle Showcase: Mood Strip + Quick Picks + Collections Shelf -->
+    <div class={styles.moodStrip}>
+      {#each MOODS as m}
+        <button
+          type="button"
+          class={[styles.moodChip, { [styles.moodActive]: mood === m.id }]}
+          onclick={() => selectMood(m.id)}
+        >
+          {@html icon(m.iconName)}
+          <span>{m.label}</span>
+        </button>
+      {/each}
+      <button
+        type="button"
+        class={styles.waveLaunch}
+        disabled={busy}
+        title="Запустить волну выбранного настроения"
+        onclick={startMoodWave}
+      >
+        {@html icon("play")}
+        <span>Волна</span>
+      </button>
+      <button
+        type="button"
+        class={styles.refreshBtn}
+        title="Обновить каталог"
+        aria-label="Обновить каталог"
+        onclick={() => loadCatalog(mood, true)}
+      >
+        {@html icon("refresh")}
+      </button>
+    </div>
+
+    {#if catalogLoading && !quickPicks.length && !collections.length}
+      <p class={styles.emptyState}>Загружаю витрину YouTube Music…</p>
+    {:else if catalogError}
+      <p class={styles.errState}>{catalogError}</p>
+    {:else}
+      <div class={styles.sections}>
+        {#if quickPicks.length}
+          <div class={styles.block}>
+            <div class={styles.blockHead}>
+              <h3 class={styles.blockTitle}>Быстрый выбор</h3>
+              <span class={styles.blockCount}>{quickPicks.length}</span>
+            </div>
+            <div class={styles.trackGrid}>
+              {#each quickPicks.slice(0, 6) as track (track.ID)}
+                <div
+                  class={[styles.trackRow, { [styles.playing]: $music?.track?.ID === track.ID }]}
+                  role="button"
+                  tabindex="0"
+                  onclick={() => playTrack(track)}
+                  onkeydown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      void playTrack(track);
+                    }
+                  }}
+                >
+                  <div class={styles.thumbWrap}>
+                    <img class={styles.thumbImg} src={trackThumb(track)} alt="" loading="lazy" />
+                  </div>
+                  <div class={styles.trackInfo}>
+                    <span class={styles.trackTitle}>{track.Title}</span>
+                    <span class={styles.trackAuthor}>{track.Author || "YouTube Music"}</span>
+                  </div>
+                  <div class={styles.rowBtns}>
+                    <button
+                      type="button"
+                      class={[styles.iconBtn, { [styles.liked]: likedSet.has(track.ID) }]}
+                      aria-label="Лайк"
+                      onclick={(e) => toggleLike(track, e)}
+                    >
+                      {@html icon("heart")}
+                    </button>
+                    <button
+                      type="button"
+                      class={styles.iconBtn}
+                      aria-label="В очередь"
+                      onclick={(e) => queueTrack(track, e)}
+                    >
+                      {@html icon("plus")}
+                    </button>
+                  </div>
+                </div>
+              {/each}
+            </div>
+          </div>
+        {/if}
+
+        {#if collections.length}
+          <div class={[styles.block, quickPicks.length ? styles.blockDivider : ""]}>
+            <div class={styles.blockHead}>
+              <h3 class={styles.blockTitle}>Подборки и альбомы</h3>
+              <span class={styles.blockHint}>Нажмите, чтобы открыть треклист</span>
+            </div>
+            <div class={styles.shelfScroll}>
+              {#each collections as col (col.ID)}
+                <button type="button" class={styles.coverTile} onclick={() => openCollection(col)}>
+                  <div class={styles.tileCover}>
+                    {#if col.Thumb}
+                      <img class={styles.tileImg} src={col.Thumb} alt="" loading="lazy" />
+                    {:else}
+                      <span class={styles.coverFallback}>{@html icon("music")}</span>
+                    {/if}
+                  </div>
+                  <span class={styles.tileTitle}>{col.Title}</span>
+                  <span class={styles.tileSub}>{colSub(col)}</span>
+                </button>
+              {/each}
+            </div>
+          </div>
+        {/if}
+
+        {#if !quickPicks.length && !collections.length}
+          <p class={styles.emptyState}>В этом разделе пока пусто. Попробуйте другое настроение или поиск.</p>
+        {/if}
+      </div>
+    {/if}
+  {/if}
+</section>

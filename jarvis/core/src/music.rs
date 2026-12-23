@@ -437,7 +437,15 @@ impl Music {
         if !queue {
             self.pause_alice_if_playing().await;
         }
-        let args = json!({"query": query, "shuffle": shuffle, "queue": queue});
+        let is_id = query.starts_with("PL")
+            || query.starts_with("MPREb_")
+            || query.starts_with("OLAK5uy_")
+            || query.starts_with("RDCLAK");
+        let args = if is_id {
+            json!({"id": query, "shuffle": shuffle, "queue": queue})
+        } else {
+            json!({"query": query, "shuffle": shuffle, "queue": queue})
+        };
         match self.call(host, "play_playlist", args).await {
             Ok(v) => {
                 let track = v.get("track").unwrap_or(&v);
@@ -609,6 +617,7 @@ const PLAYLIST_PREFIXES: &[&str] = &[
     "сохраненный плейлист ",
     "личный плейлист ",
     "плейлист ",
+    "альбом ",
 ];
 
 fn remove_whole_phrase(padded: &str, phrase: &str) -> (String, bool) {
@@ -715,7 +724,11 @@ fn classify_target(target: &str, shuffle: bool) -> Option<PlayIntent> {
                 });
             }
             return Some(PlayIntent::Playlist {
-                query: name.to_string(),
+                query: if *prefix == "альбом " {
+                    format!("альбом {name}")
+                } else {
+                    name.to_string()
+                },
                 shuffle,
             });
         }
@@ -2053,5 +2066,11 @@ mod tests {
         assert!(is_mood_playlist_query("музыка для сна"));
         assert!(is_mood_playlist_query("расслабляющая музыка"));
         assert!(!is_mood_playlist_query("Max Richter - Dream 3"));
+
+        assert_eq!(
+            parse_query_intent("альбом Meteora"),
+            Some(PlayIntent::Playlist { query: "альбом meteora".into(), shuffle: false })
+        );
+        assert!(parse_play_intent("включи альбом Meteora и поставь таймер на 20 минут").is_none());
     }
 }

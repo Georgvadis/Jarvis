@@ -162,6 +162,27 @@ pub async fn youtube_library(
     }
 }
 
+pub async fn youtube_catalog(
+    State(app): State<App>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let refresh = q.get("refresh").is_some_and(|v| v == "1" || v == "true");
+    let mood = q.get("mood").map(String::as_str).unwrap_or("wave");
+    match app
+        .engine
+        .music
+        .call(
+            &app.plugins,
+            "catalog",
+            json!({"mood": mood, "refresh": refresh}),
+        )
+        .await
+    {
+        Ok(value) => reply(StatusCode::OK, value),
+        Err(error) => bad(error),
+    }
+}
+
 pub async fn youtube_playlist(
     State(app): State<App>,
     Path(id): Path<String>,

@@ -289,33 +289,78 @@ impl Remote {
         filter: &SearchFilter,
         mut headers: HeaderMap,
     ) -> Result<Vec<SearchItem>, String> {
-        let is_default_search = (filter.kind.is_empty() || filter.kind == "video")
-            && (filter.sort.is_empty() || filter.sort == "relevance")
-            && filter.date.is_empty()
-            && filter.duration.is_empty()
-            && !filter.live;
-        if is_default_search
-            && let Ok(songs) = self.search_music_songs(query).await
-            && !songs.is_empty()
-        {
-            let items = songs
-                .into_iter()
-                .map(|t| {
-                    let thumb = format!("https://i.ytimg.com/vi/{}/mqdefault.jpg", t.id);
-                    SearchItem {
-                        kind: "video".into(),
-                        id: t.id,
-                        title: t.title,
-                        author: t.author,
-                        duration: String::new(),
-                        views: String::new(),
-                        published: String::new(),
-                        count: String::new(),
-                        thumb,
+        let has_video_only_filters = !filter.date.is_empty()
+            || !filter.duration.is_empty()
+            || filter.live
+            || !(filter.sort.is_empty() || filter.sort == "relevance");
+        if !has_video_only_filters {
+            let ytm_params: Option<&str> = match filter.kind.as_str() {
+                "songs" | "video" | "" => Some("EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"),
+                "albums" => Some("EgWKAQIYAWoKEAkQBRAKEAMQBA%3D%3D"),
+                "playlists" | "playlist" => Some("EgeKAQQoAEABagoQAxAEEAoQCRAF"),
+                "all" => None,
+                _ => None,
+            };
+            if let Ok(client) = self.host.client().await {
+                let mut body = json!({
+                    "context": {
+                        "client": {
+                            "clientName": "WEB_REMIX",
+                            "clientVersion": YTM_VERSION,
+                            "hl": "ru",
+                            "gl": "RU"
+                        }
+                    },
+                    "query": query
+                });
+                if let Some(p) = ytm_params {
+                    body["params"] = p.into();
+                }
+                let ytm_res = if !headers.is_empty() && !has_bearer(&headers) {
+                    post_ytm_auth(
+                        &client,
+                        "search",
+                        &body,
+                        headers.clone(),
+                        "67",
+                        YTM_VERSION,
+                        WEB_AGENT,
+                    )
+                    .await
+                } else {
+                    post_ytm(&client, "search", &body).await
+                };
+                if let Ok(data) = ytm_res {
+                    self.note_visitor(&data);
+                    let items = parse_ytm_search_items(&data, &filter.kind);
+                    if !items.is_empty() {
+                        return Ok(items);
                     }
-                })
-                .collect();
-            return Ok(items);
+                }
+            }
+            if matches!(filter.kind.as_str(), "songs" | "video" | "")
+                && let Ok(songs) = self.search_music_songs(query).await
+                && !songs.is_empty()
+            {
+                let items = songs
+                    .into_iter()
+                    .map(|t| {
+                        let thumb = format!("https://i.ytimg.com/vi/{}/mqdefault.jpg", t.id);
+                        SearchItem {
+                            kind: "video".into(),
+                            id: t.id,
+                            title: t.title,
+                            author: t.author,
+                            duration: String::new(),
+                            views: String::new(),
+                            published: String::new(),
+                            count: String::new(),
+                            thumb,
+                        }
+                    })
+                    .collect();
+                return Ok(items);
+            }
         }
         strip_bearer(&mut headers);
         let mut body = json!({"context":{"client":web()},"query":query});
@@ -1193,11 +1238,22 @@ impl Remote {
         max_tracks: usize,
         allow_long: bool,
     ) -> Result<Vec<Track>, String> {
+        self.ytm_playlist_tracks_auth(playlist_id, HeaderMap::new(), max_tracks, allow_long)
+            .await
+    }
+
+    pub async fn ytm_playlist_tracks_auth(
+        &self,
+        playlist_id: &str,
+        headers: HeaderMap,
+        max_tracks: usize,
+        allow_long: bool,
+    ) -> Result<Vec<Track>, String> {
         if !valid_playlist_id(playlist_id) {
             return Err("Неверный ID плейлиста YouTube".into());
         }
         let client = self.host.client().await?;
-        let browse_id = if playlist_id.starts_with("VL") {
+        let browse_id = if playlist_id.starts_with("VL") || playlist_id.starts_with("MPREb_") {
             playlist_id.to_string()
         } else {
             format!("VL{playlist_id}")
@@ -1213,13 +1269,157 @@ impl Remote {
             },
             "browseId": browse_id
         });
-        let data = post_ytm(&client, "browse", &body).await?;
+        let data = if !headers.is_empty() && !has_bearer(&headers) {
+            post_ytm_auth(&client, "browse", &body, headers, "67", YTM_VERSION, WEB_AGENT).await?
+        } else {
+            post_ytm(&client, "browse", &body).await?
+        };
         self.note_visitor(&data);
         Ok(parse_ytm_playlist_tracks(
             &data,
             max_tracks.clamp(1, 100),
             allow_long,
         ))
+    }
+
+    pub async fn ytm_catalog(&self, mood: &str, headers: HeaderMap) -> Result<Value, String> {
+        let m = mood.trim().to_lowercase().replace('ё', "е");
+        let slug = match m.as_str() {
+            "" | "wave" | "home" | "моя волна" | "главная" => "wave",
+            "energy" | "энергия" | "бодро" | "заряд энергии" => "energy",
+            "focus" | "концентрация" | "фокус" | "работа" => "focus",
+            "chill" | "отдых" | "релакс" | "спокойная" => "chill",
+            "drive" | "в дороге" | "дорога" | "машина" => "drive",
+            "party" | "вечеринка" | "хиты" | "популярные" => "party",
+            "sleep" | "сон" | "для сна" => "sleep",
+            _ => "wave",
+        };
+        let collection_kind = |id: &str| -> &'static str {
+            if id.starts_with("MPREb_") || id.starts_with("OLAK5uy_") {
+                "album"
+            } else {
+                "playlist"
+            }
+        };
+        let map_cols = |pls: Vec<Playlist>| -> Vec<Value> {
+            pls.into_iter()
+                .map(|p| {
+                    let kind = collection_kind(&p.id);
+                    json!({
+                        "ID": p.id,
+                        "Title": p.title,
+                        "Count": p.count,
+                        "Thumb": p.thumb,
+                        "Kind": kind
+                    })
+                })
+                .collect()
+        };
+        let map_tracks = |tracks: Vec<Track>| -> Vec<Value> {
+            tracks
+                .into_iter()
+                .map(|t| {
+                    let thumb = format!("https://i.ytimg.com/vi/{}/mqdefault.jpg", t.id);
+                    json!({
+                        "ID": t.id,
+                        "Title": t.title,
+                        "Author": t.author,
+                        "Thumb": thumb
+                    })
+                })
+                .collect()
+        };
+
+        if slug == "wave" {
+            let client = self.host.client().await?;
+            let body = json!({
+                "context": {
+                    "client": {
+                        "clientName": "WEB_REMIX",
+                        "clientVersion": YTM_VERSION,
+                        "hl": "ru",
+                        "gl": "RU"
+                    }
+                },
+                "browseId": "FEmusic_home"
+            });
+            let data = if !headers.is_empty() && !has_bearer(&headers) {
+                post_ytm_auth(&client, "browse", &body, headers, "67", YTM_VERSION, WEB_AGENT)
+                    .await
+                    .ok()
+            } else {
+                post_ytm(&client, "browse", &body).await.ok()
+            };
+            let (mut quick_picks, mut cols) = if let Some(ref d) = data {
+                self.note_visitor(d);
+                parse_ytm_catalog(d)
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            if cols.is_empty()
+                && let Ok(fallback_pls) = self.ytm_mood_playlists(YTM_DISCOVERY_MOODS[1].1).await
+            {
+                cols = fallback_pls;
+            }
+            if quick_picks.is_empty()
+                && let Some(first) = cols.first()
+                && let Ok(t) = self.ytm_playlist_tracks(&first.id, 6, true).await
+            {
+                quick_picks = t;
+            }
+            return Ok(json!({
+                "mood": slug,
+                "quick_picks": map_tracks(quick_picks),
+                "collections": map_cols(cols),
+            }));
+        }
+
+        let mut cols = if slug == "sleep" {
+            self.search_ytm_playlists("музыка для сна спокойная")
+                .await
+                .unwrap_or_default()
+        } else {
+            let mood_label = match slug {
+                "energy" => "Заряд энергии",
+                "focus" => "Концентрация",
+                "chill" => "Отдых",
+                "drive" => "В дороге",
+                "party" => "Вечеринка",
+                _ => "Хорошее настроение",
+            };
+            if let Some((_, params)) = YTM_DISCOVERY_MOODS.iter().find(|(l, _)| *l == mood_label) {
+                self.ytm_mood_playlists(params).await.unwrap_or_default()
+            } else {
+                self.search_ytm_playlists(mood_label)
+                    .await
+                    .unwrap_or_default()
+            }
+        };
+        if cols.is_empty() {
+            cols = self
+                .search_ytm_playlists(match slug {
+                    "energy" => "энергичная музыка",
+                    "focus" => "музыка для работы и концентрации",
+                    "chill" => "спокойная музыка отдых",
+                    "drive" => "музыка в дорогу",
+                    "party" => "вечеринка хиты",
+                    _ => "музыка для сна",
+                })
+                .await
+                .unwrap_or_default();
+        }
+        let quick_picks = if let Some(first) = cols.first() {
+            self.ytm_playlist_tracks(&first.id, 6, slug == "sleep")
+                .await
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        Ok(json!({
+            "mood": slug,
+            "quick_picks": map_tracks(quick_picks),
+            "collections": map_cols(cols),
+        }))
     }
 
     pub async fn related(&self, id: &str, mut headers: HeaderMap) -> Result<Vec<Track>, String> {
@@ -1340,7 +1540,7 @@ async fn vr(client: &Client, id: &str, visitor: &str) -> Result<(Track, Stream),
 fn web() -> Value {
     json!({"clientName":"WEB","clientVersion":WEB_VERSION,"hl":"ru","gl":"RU"})
 }
-fn has_bearer(headers: &HeaderMap) -> bool {
+pub(crate) fn has_bearer(headers: &HeaderMap) -> bool {
     headers
         .get(reqwest::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -1861,13 +2061,23 @@ pub(crate) fn parse_ytm_mood_playlists(root: &Value) -> Vec<Playlist> {
                     let pid = raw_id.strip_prefix("VL").unwrap_or(raw_id);
                     if valid_playlist_id(pid) && !seen.contains(pid) {
                         let title = label(&it["title"]).trim().to_string();
+                        let count = label(&it["subtitle"]).trim().to_string();
+                        let thumb = it["thumbnailRenderer"]["musicThumbnailRenderer"]["thumbnail"]
+                            ["thumbnails"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|t| t["url"].as_str())
+                            .map(safe_thumb)
+                            .find(|u| !u.is_empty())
+                            .unwrap_or_default();
                         if !title.is_empty() {
                             seen.insert(pid.to_string());
                             out.push(Playlist {
                                 id: pid.to_string(),
                                 title,
-                                count: String::new(),
-                                thumb: String::new(),
+                                count,
+                                thumb,
                             });
                         }
                     }
@@ -1893,6 +2103,255 @@ pub(crate) fn parse_ytm_mood_playlists(root: &Value) -> Vec<Playlist> {
     }
     let mut out = Vec::new();
     walk(root, &mut out, &mut HashSet::new(), 0);
+    out
+}
+
+pub(crate) fn parse_ytm_catalog(root: &Value) -> (Vec<Track>, Vec<Playlist>) {
+    let quick_picks = parse_ytm_playlist_tracks(root, 12, true);
+    let mut collections = Vec::new();
+    let mut seen = HashSet::new();
+    fn push_col(
+        out: &mut Vec<Playlist>,
+        seen: &mut HashSet<String>,
+        raw_id: &str,
+        title: String,
+        count: String,
+        thumb: String,
+    ) {
+        let pid = raw_id.trim().strip_prefix("VL").unwrap_or(raw_id.trim());
+        let is_curated_rd = pid.starts_with("RDCLAK");
+        if !valid_playlist_id(pid)
+            || matches!(pid, "LM" | "LL" | "SE")
+            || (pid.starts_with("RD") && !is_curated_rd)
+            || title.is_empty()
+            || !seen.insert(pid.to_string())
+        {
+            return;
+        }
+        out.push(Playlist {
+            id: pid.to_string(),
+            title,
+            count,
+            thumb,
+        });
+    }
+    fn walk(v: &Value, out: &mut Vec<Playlist>, seen: &mut HashSet<String>, depth: u8) {
+        if out.len() >= 16 || depth > 18 {
+            return;
+        }
+        match v {
+            Value::Object(map) => {
+                if let Some(it) = map.get("musicTwoRowItemRenderer") {
+                    let raw_id = it["navigationEndpoint"]["browseEndpoint"]["browseId"]
+                        .as_str()
+                        .unwrap_or("");
+                    let title = label(&it["title"]).trim().to_string();
+                    let count = label(&it["subtitle"]).trim().to_string();
+                    let thumb = it["thumbnailRenderer"]["musicThumbnailRenderer"]["thumbnail"]
+                        ["thumbnails"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|t| t["url"].as_str())
+                        .map(safe_thumb)
+                        .find(|u| !u.is_empty())
+                        .unwrap_or_default();
+                    push_col(out, seen, raw_id, title, count, thumb);
+                    return;
+                }
+                for val in map.values() {
+                    if out.len() >= 16 {
+                        break;
+                    }
+                    walk(val, out, seen, depth + 1);
+                }
+            }
+            Value::Array(arr) => {
+                for val in arr {
+                    if out.len() >= 16 {
+                        break;
+                    }
+                    walk(val, out, seen, depth + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    walk(root, &mut collections, &mut seen, 0);
+    (quick_picks, collections)
+}
+
+pub(crate) fn parse_ytm_search_items(root: &Value, filter_kind: &str) -> Vec<SearchItem> {
+    let want_songs = matches!(filter_kind, "" | "all" | "songs" | "video");
+    let want_albums = matches!(filter_kind, "all" | "albums");
+    let want_playlists = matches!(filter_kind, "all" | "playlists" | "playlist");
+    fn walk(
+        v: &Value,
+        out: &mut Vec<SearchItem>,
+        seen: &mut HashSet<String>,
+        want_songs: bool,
+        want_albums: bool,
+        want_playlists: bool,
+        depth: u8,
+    ) {
+        if out.len() >= 30 || depth > 18 {
+            return;
+        }
+        match v {
+            Value::Object(map) => {
+                if let Some(it) = map.get("musicResponsiveListItemRenderer") {
+                    let cols = it["flexColumns"].as_array();
+                    let title = cols
+                        .and_then(|c| c.first())
+                        .map(|c| {
+                            label(&c["musicResponsiveListItemFlexColumnRenderer"]["text"])
+                                .trim()
+                                .to_string()
+                        })
+                        .unwrap_or_default();
+                    let subtitle = cols
+                        .and_then(|c| c.get(1))
+                        .map(|c| {
+                            label(&c["musicResponsiveListItemFlexColumnRenderer"]["text"])
+                                .trim()
+                                .to_string()
+                        })
+                        .unwrap_or_default();
+                    let thumb = it["thumbnail"]["musicThumbnailRenderer"]["thumbnail"]["thumbnails"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|t| t["url"].as_str())
+                        .map(safe_thumb)
+                        .find(|u| !u.is_empty())
+                        .unwrap_or_default();
+
+                    let vid = it["playlistItemData"]["videoId"]
+                        .as_str()
+                        .or_else(|| {
+                            it["overlay"]["musicItemThumbnailOverlayRenderer"]["content"]
+                                ["musicPlayButtonRenderer"]["playNavigationEndpoint"]
+                                ["watchEndpoint"]["videoId"]
+                                .as_str()
+                        })
+                        .unwrap_or("")
+                        .trim();
+
+                    if !vid.is_empty() && valid_id(vid) && !title.is_empty() {
+                        if want_songs && seen.insert(format!("v:{vid}")) {
+                            let author = subtitle
+                                .split('•')
+                                .map(str::trim)
+                                .find(|s| {
+                                    !s.is_empty()
+                                        && !matches!(
+                                            *s,
+                                            "Песня" | "Song" | "Видео" | "Video"
+                                        )
+                                        && parse_duration_secs(s) == 0
+                                })
+                                .unwrap_or("")
+                                .to_string();
+                            let duration = subtitle
+                                .split('•')
+                                .map(str::trim)
+                                .find(|s| parse_duration_secs(s) > 0)
+                                .unwrap_or("")
+                                .to_string();
+                            let final_thumb = if thumb.is_empty() {
+                                format!("https://i.ytimg.com/vi/{vid}/mqdefault.jpg")
+                            } else {
+                                thumb
+                            };
+                            out.push(SearchItem {
+                                kind: "video".into(),
+                                id: vid.to_string(),
+                                title,
+                                author,
+                                duration,
+                                views: String::new(),
+                                published: String::new(),
+                                count: String::new(),
+                                thumb: final_thumb,
+                            });
+                        }
+                        return;
+                    }
+
+                    let raw_bid = it["navigationEndpoint"]["browseEndpoint"]["browseId"]
+                        .as_str()
+                        .unwrap_or("")
+                        .trim();
+                    let pid = raw_bid.strip_prefix("VL").unwrap_or(raw_bid);
+                    if valid_playlist_id(pid)
+                        && !title.is_empty()
+                        && (pid.starts_with("MPREb_")
+                            || pid.starts_with("OLAK5uy_")
+                            || pid.starts_with("PL")
+                            || pid.starts_with("RDCLAK"))
+                    {
+                        let is_album = pid.starts_with("MPREb_") || pid.starts_with("OLAK5uy_");
+                        let allowed = if is_album { want_albums } else { want_playlists };
+                        if allowed && seen.insert(format!("p:{pid}")) {
+                            out.push(SearchItem {
+                                kind: if is_album { "album" } else { "playlist" }.into(),
+                                id: pid.to_string(),
+                                title,
+                                author: subtitle.clone(),
+                                duration: String::new(),
+                                views: String::new(),
+                                published: String::new(),
+                                count: subtitle,
+                                thumb,
+                            });
+                        }
+                    }
+                    return;
+                }
+                for val in map.values() {
+                    if out.len() >= 30 {
+                        break;
+                    }
+                    walk(
+                        val,
+                        out,
+                        seen,
+                        want_songs,
+                        want_albums,
+                        want_playlists,
+                        depth + 1,
+                    );
+                }
+            }
+            Value::Array(arr) => {
+                for val in arr {
+                    if out.len() >= 30 {
+                        break;
+                    }
+                    walk(
+                        val,
+                        out,
+                        seen,
+                        want_songs,
+                        want_albums,
+                        want_playlists,
+                        depth + 1,
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(
+        root,
+        &mut out,
+        &mut HashSet::new(),
+        want_songs,
+        want_albums,
+        want_playlists,
+        0,
+    );
     out
 }
 
@@ -3743,5 +4202,75 @@ mod tests {
         assert_eq!(pls[1].title, "В дорогу");
         assert_eq!(pls[1].count, "18 треков");
         assert_eq!(pls[1].thumb, "https://i.ytimg.com/vi/abc/hqdefault.jpg");
+    }
+
+    #[test]
+    fn parses_ytm_catalog_home_and_search_albums_playlists() {
+        assert!(valid_playlist_id("MPREb_test123"));
+        let home = json!({
+            "contents": [
+                {
+                    "musicResponsiveListItemRenderer": {
+                        "playlistItemData": {"videoId": "dQw4w9WgXcQ"},
+                        "flexColumns": [
+                            {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Never Gonna Give You Up"}]}}},
+                            {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Rick Astley"}]}}}
+                        ]
+                    }
+                },
+                {
+                    "musicTwoRowItemRenderer": {
+                        "title": {"runs": [{"text": "Супермикс 1"}]},
+                        "subtitle": {"runs": [{"text": "Для вас · 50 треков"}]},
+                        "navigationEndpoint": {"browseEndpoint": {"browseId": "VLRDCLAK5uy_curated1"}},
+                        "thumbnailRenderer": {
+                            "musicThumbnailRenderer": {
+                                "thumbnail": {"thumbnails": [{"url": "https://lh3.googleusercontent.com/mix1"}]}
+                            }
+                        }
+                    }
+                }
+            ]
+        });
+        let (picks, cols) = parse_ytm_catalog(&home);
+        assert_eq!(picks.len(), 1);
+        assert_eq!(picks[0].id, "dQw4w9WgXcQ");
+        assert_eq!(cols.len(), 1);
+        assert_eq!(cols[0].id, "RDCLAK5uy_curated1");
+        assert_eq!(cols[0].count, "Для вас · 50 треков");
+
+        let search_json = json!({
+            "contents": [
+                {
+                    "musicResponsiveListItemRenderer": {
+                        "playlistItemData": {"videoId": "BswuwCn1hBo"},
+                        "flexColumns": [
+                            {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "La femme d'argent"}]}}},
+                            {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Песня"}, {"text": " • "}, {"text": "Air"}, {"text": " • "}, {"text": "7:07"}]}}}
+                        ]
+                    }
+                },
+                {
+                    "musicResponsiveListItemRenderer": {
+                        "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_moon_safari"}},
+                        "flexColumns": [
+                            {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Moon Safari"}]}}},
+                            {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Альбом • Air • 1998"}]}}}
+                        ]
+                    }
+                }
+            ]
+        });
+        let all = parse_ytm_search_items(&search_json, "all");
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].kind, "video");
+        assert_eq!(all[0].author, "Air");
+        assert_eq!(all[0].duration, "7:07");
+        assert_eq!(all[1].kind, "album");
+        assert_eq!(all[1].id, "MPREb_moon_safari");
+
+        let albums = parse_ytm_search_items(&search_json, "albums");
+        assert_eq!(albums.len(), 1);
+        assert_eq!(albums[0].id, "MPREb_moon_safari");
     }
 }
