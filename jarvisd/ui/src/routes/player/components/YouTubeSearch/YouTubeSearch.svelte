@@ -3,7 +3,6 @@
   import { icon, toast } from "#helpers/core.js";
   import { speaker } from "#state/panelState.js";
   import {
-    music,
     playMusicAction,
     playOptimisticTrack,
     readCachedCatalog,
@@ -18,7 +17,7 @@
   const MOODS = [
     { id: "wave", label: "Моя волна", iconName: "radio" },
     { id: "energy", label: "Энергия", iconName: "bolt" },
-    { id: "focus", label: "Концентрация", iconName: "spark" },
+    { id: "focus", label: "Концентрация", iconName: "sparkles" },
     { id: "chill", label: "Отдых", iconName: "waves" },
     { id: "drive", label: "В дороге", iconName: "music" },
     { id: "party", label: "Вечеринка", iconName: "play" },
@@ -61,11 +60,12 @@
   );
 
   let qActive = $derived(Boolean(lastQuery.trim()));
-  let quickPicks = $derived(catalog?.quick_picks || []);
-  let collections = $derived(catalog?.collections || []);
+  let quickPicks = $derived(Array.isArray(catalog?.quick_picks) ? catalog.quick_picks : []);
+  let collections = $derived(Array.isArray(catalog?.collections) ? catalog.collections : []);
 
-  let resultTracks = $derived(items.filter((it) => it.Kind !== "album" && it.Kind !== "playlist"));
-  let resultCollections = $derived(items.filter((it) => it.Kind === "album" || it.Kind === "playlist"));
+  let safeItems = $derived(Array.isArray(items) ? items : []);
+  let resultTracks = $derived(safeItems.filter((it) => it && it.Kind !== "album" && it.Kind !== "playlist"));
+  let resultCollections = $derived(safeItems.filter((it) => it && (it.Kind === "album" || it.Kind === "playlist")));
 
   onMount(() => {
     const unsubLikes = subscribeLikes((ids) => {
@@ -352,9 +352,9 @@
         <p class={styles.emptyState}>В этой подборке пока нет доступных треков.</p>
       {:else}
         <div class={styles.trackList}>
-          {#each colTracks as track (track.ID)}
+          {#each colTracks as track, i (`${track?.ID || "t"}:${i}`)}
             <div
-              class={[styles.trackRow, { [styles.playing]: $music?.track?.ID === track.ID }]}
+              class={[styles.trackRow, { [styles.playing]: $speaker?.music?.track?.ID === track.ID }]}
               role="button"
               tabindex="0"
               onclick={() => playTrack(track)}
@@ -414,9 +414,9 @@
               <span class={styles.blockCount}>{resultTracks.length}</span>
             </div>
             <div class={styles.trackGrid}>
-              {#each resultTracks as track (track.ID)}
+              {#each resultTracks as track, i (`${track?.ID || "r"}:${i}`)}
                 <div
-                  class={[styles.trackRow, { [styles.playing]: $music?.track?.ID === track.ID }]}
+                  class={[styles.trackRow, { [styles.playing]: $speaker?.music?.track?.ID === track.ID }]}
                   role="button"
                   tabindex="0"
                   onclick={() => playTrack(track)}
@@ -468,7 +468,7 @@
               <span class={styles.blockCount}>{resultCollections.length}</span>
             </div>
             <div class={styles.shelfScroll}>
-              {#each resultCollections as col (col.ID)}
+              {#each resultCollections as col, i (`${col?.ID || "rc"}:${i}`)}
                 <button type="button" class={styles.coverTile} onclick={() => openCollection(col)}>
                   <div class={styles.tileCover}>
                     {#if col.Thumb}
@@ -533,9 +533,9 @@
               <span class={styles.blockCount}>{quickPicks.length}</span>
             </div>
             <div class={styles.trackGrid}>
-              {#each quickPicks.slice(0, 6) as track (track.ID)}
+              {#each quickPicks.slice(0, 6) as track, i (`${track?.ID || "qp"}:${i}`)}
                 <div
-                  class={[styles.trackRow, { [styles.playing]: $music?.track?.ID === track.ID }]}
+                  class={[styles.trackRow, { [styles.playing]: $speaker?.music?.track?.ID === track.ID }]}
                   role="button"
                   tabindex="0"
                   onclick={() => playTrack(track)}
@@ -584,7 +584,7 @@
               <span class={styles.blockHint}>Нажмите, чтобы открыть треклист</span>
             </div>
             <div class={styles.shelfScroll}>
-              {#each collections as col (col.ID)}
+              {#each collections as col, i (`${col?.ID || "c"}:${i}`)}
                 <button type="button" class={styles.coverTile} onclick={() => openCollection(col)}>
                   <div class={styles.tileCover}>
                     {#if col.Thumb}
