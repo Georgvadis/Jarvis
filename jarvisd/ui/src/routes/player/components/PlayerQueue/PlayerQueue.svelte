@@ -160,25 +160,64 @@
       </div>
     {/if}
     {#if playing || next.length}
-      <ul class={styles.list}>
+      <div class="tl-rail">
         {#if playing}
-          <li class={[styles.row, styles.current]} aria-current="true">
-            <div class={styles.track}>{@render trackInfo(current, (yandex && state.cover) || thumbnail(current), "", true)}</div>
+          {@const curImg = (yandex && state.cover) || thumbnail(current)}
+          <div class="tl-node now" aria-current="true">
+            <span class="tl-dot" aria-hidden="true"></span>
+            <span class="tl-art">
+              {#if curImg}<img src={curImg} alt="" loading="lazy">{:else}{@html icon("music")}{/if}
+            </span>
+            <span class="tl-meta">
+              <b>{current.Title || "…"}</b>
+              <span>{current.Author || ""}</span>
+            </span>
+            <span class="tl-badge now">Сейчас</span>
             {#if youtubeSigned && !yandex && isYoutubeTrack(current)}
               {@const curLiked = likedSet.has(current.ID)}
-              <button class={["ib", styles.remove, { [styles.keepVisible]: curLiked, liked: curLiked }]} type="button"
+              <button class={["tl-act", { liked: curLiked }]} type="button"
                 disabled={busy} aria-label={curLiked ? "Убрать лайк" : "Поставить лайк"} aria-pressed={curLiked}
                 data-tip={curLiked ? "Убрать лайк" : "Поставить лайк"}
                 onclick={(event) => toggleLike(current, event)}>
                 {@html icon("heart")}
               </button>
             {/if}
-          </li>
+          </div>
         {/if}
-        {#each next as track, index}
-          {@render row(track, index < queued ? String(index + 1) : state.radio ? "похожее" : "дальше", index < queued ? index : null)}
+        {#each next as track, index (track.ID + ":" + index)}
+          {@const img = thumbnail(track)}
+          {@const liked = isYoutubeTrack(track) && likedSet.has(track.ID)}
+          {@const badge = index === 0 ? "Далее" : index < queued ? `+${index + 1}` : state.radio ? "похожее" : "дальше"}
+          <div class="tl-node" class:upnext={index === 0}>
+            <span class="tl-dot" aria-hidden="true"></span>
+            <button class="tl-hit" type="button" disabled={busy || !track.ID}
+              aria-label={`Включить «${track.Title || "…"}»`}
+              onclick={() => play(track, index < queued ? index : null)}>
+              <span class="tl-art">
+                {#if img}<img src={img} alt="" loading="lazy">{:else}{@html icon("music")}{/if}
+              </span>
+              <span class="tl-meta">
+                <b>{track.Title || "…"}</b>
+                <span>{track.Author || ""}</span>
+              </span>
+            </button>
+            <span class="tl-badge">{badge}</span>
+            {#if youtubeSigned && isYoutubeTrack(track)}
+              <button class={["tl-act", { liked }]} type="button" disabled={busy}
+                aria-label={liked ? `Убрать лайк «${track.Title || "…"}»` : `Поставить лайк «${track.Title || "…"}»`}
+                aria-pressed={liked} onclick={(event) => toggleLike(track, event)}>
+                {@html icon("heart")}
+              </button>
+            {/if}
+            {#if index < queued}
+              <button class="tl-act" type="button" disabled={busy}
+                aria-label={`Убрать из очереди «${track.Title || "…"}»`} onclick={() => remove(index)}>
+                {@html icon("x")}
+              </button>
+            {/if}
+          </div>
         {/each}
-      </ul>
+      </div>
     {/if}
     {#if playing && yandex}
       <p class="mq-empty">Очередью Яндекс Музыки управляет Алиса.</p>

@@ -20,6 +20,11 @@
   let loadError = $state("");
   let filterText = $state("");
   let showFilter = $state(false);
+  let cfIdx = $state(0);
+  let plIdx = $state(0);
+  let plTrackIdx = $state(0);
+  let lastWheelAt = 0;
+
   let selectedPlaylist = $state.raw(null);
   let playlistTracks = $state.raw([]);
   let playlistLoading = $state(false);
@@ -196,6 +201,36 @@
     })();
   }
 
+  function clampIdx(idx, len) {
+    if (!len) return 0;
+    return Math.max(0, Math.min(len - 1, idx));
+  }
+
+  let likedActive = $derived(clampIdx(cfIdx, filteredLiked.length));
+  let plActive = $derived(clampIdx(plIdx, filteredPlaylists.length));
+  let plTrackActive = $derived(clampIdx(plTrackIdx, filteredPlaylistTracks.length));
+
+  function onWheelFlow(event, getIdx, setIdx, len) {
+    if (len < 2) return;
+    const now = Date.now();
+    if (now - lastWheelAt < 120) return;
+    const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+    if (Math.abs(delta) < 12) return;
+    event.preventDefault();
+    lastWheelAt = now;
+    const cur = getIdx();
+    setIdx(delta > 0 ? Math.min(len - 1, cur + 1) : Math.max(0, cur - 1));
+  }
+
+  function coverStyle(d) {
+    const abs = Math.abs(d);
+    const tx = d * 108;
+    const ry = d === 0 ? 0 : d < 0 ? 38 : -38;
+    const sc = d === 0 ? 1.05 : abs === 1 ? 0.84 : 0.68;
+    const op = d === 0 ? 1 : abs === 1 ? 0.84 : 0.44;
+    return `transform:translateX(${tx}px) rotateY(${ry}deg) scale(${sc});z-index:${10 - abs};opacity:${op}`;
+  }
+
   function thumbnail(track) {
     return track?.ID && !/^\d+$/.test(track.ID)
       ? `https://i.ytimg.com/vi/${encodeURIComponent(track.ID)}/mqdefault.jpg`
@@ -291,46 +326,39 @@
         <p class="mq-empty">Загружаю лайки…</p>
       {:else if liked.length}
         {#if filteredLiked.length}
-          <ul class={[qStyles.list, styles.scrollList]}>
-            {#each filteredLiked as { track, index } (track.ID)}
-              <li class={qStyles.row}>
+          {@const cur = filteredLiked[likedActive]}
+          <div class="cf-stage" onwheel={(e) => onWheelFlow(e, () => likedActive, (v) => { cfIdx = v; }, filteredLiked.length)}>
+            {#each filteredLiked as entry, i (entry.track.ID)}
+              {@const d = i - likedActive}
+              {#if Math.abs(d) <= 2}
                 <button
-                  class={qStyles.track}
                   type="button"
-                  aria-label={`Включить «${track.Title || "…"}»`}
-                  disabled={busy || !track.ID}
-                  onclick={() => playAction({ action: "liked", index })}
+                  class="cf-item"
+                  style={coverStyle(d)}
+                  onclick={() => (d === 0 ? playAction({ action: "liked", index: entry.index }) : (cfIdx = i))}
+                  aria-label={entry.track.Title || entry.track.ID}
                 >
-                  <img class={qStyles.image} src={thumbnail(track)} alt="" loading="lazy" />
-                  <span class={qStyles.description}>
-                    <b>{track.Title || track.ID}</b>
-                    <span>{track.Author || ""}</span>
+                  <img src={thumbnail(entry.track)} alt="" loading="lazy" />
+                  <span class="cf-scrim" aria-hidden="true"></span>
+                  <span class="cf-txt">
+                    <b>{entry.track.Title || entry.track.ID}</b>
+                    <small>{entry.track.Author || ""}</small>
                   </span>
                 </button>
-                <button
-                  class={["ib", qStyles.remove, qStyles.keepVisible, "liked"]}
-                  type="button"
-                  disabled={busy || !track.ID}
-                  aria-pressed="true"
-                  aria-label={`Убрать лайк «${track.Title || "…"}»`}
-                  data-tip="Убрать лайк"
-                  onclick={(event) => toggleLike(track, false, event)}
-                >
-                  {@html icon("heart")}
-                </button>
-                <button
-                  class={["ib", qStyles.remove]}
-                  type="button"
-                  disabled={busy || !track.ID}
-                  aria-label={`Добавить в очередь «${track.Title || "…"}»`}
-                  data-tip="В очередь"
-                  onclick={() => queueTrack(track)}
-                >
-                  {@html icon("plus")}
-                </button>
-              </li>
+              {/if}
             {/each}
-          </ul>
+          </div>
+          <div class="cf-meta">
+            <div class="cf-title">{cur.track.Title || cur.track.ID}</div>
+            <div class="cf-sub">{cur.track.Author || "YouTube"} · {likedActive + 1} / {filteredLiked.length}</div>
+            <div class="cf-controls">
+              <button type="button" class="mq-icon-btn" disabled={likedActive === 0} aria-label="Предыдущий" onclick={() => { cfIdx = Math.max(0, likedActive - 1); }}>{@html icon("left")}</button>
+              <button type="button" class="dj-btn-go" disabled={busy} onclick={() => playAction({ action: "liked", index: cur.index })}>{@html icon("play", "solid")}<span>Играть</span></button>
+              <button type="button" class="mq-icon-btn" disabled={busy} data-tip="В очередь" aria-label="В очередь" onclick={() => queueTrack(cur.track)}>{@html icon("plus")}</button>
+              <button type="button" class="mq-icon-btn liked" disabled={busy} data-tip="Убрать лайк" aria-label="Убрать лайк" onclick={(e) => toggleLike(cur.track, false, e)}>{@html icon("heart")}</button>
+              <button type="button" class="mq-icon-btn" disabled={likedActive >= filteredLiked.length - 1} aria-label="Следующий" onclick={() => { cfIdx = Math.min(filteredLiked.length - 1, likedActive + 1); }}>{@html icon("right")}</button>
+            </div>
+          </div>
         {:else}
           <p class="mq-empty">По фильтру «{filterText}» ничего не найдено</p>
         {/if}
@@ -348,6 +376,7 @@
             selectedPlaylist = null;
             playlistTracks = [];
             playlistError = "";
+            plTrackIdx = 0;
           }}
         >{@html icon("left")}</button>
         <span class="ml-pl-title" title={selectedPlaylist.Title}>{selectedPlaylist.Title}</span>
@@ -375,47 +404,40 @@
       {:else if playlistError}
         <p class={styles.errorNote}>{playlistError}</p>
       {:else if filteredPlaylistTracks.length}
-        <ul class={[qStyles.list, styles.scrollList]}>
-          {#each filteredPlaylistTracks as { track, index } (track.ID + ":" + index)}
-            {@const trackLiked = likedSet.has(track.ID)}
-            <li class={qStyles.row}>
+        {@const cur = filteredPlaylistTracks[plTrackActive]}
+        {@const trackLiked = likedSet.has(cur.track.ID)}
+        <div class="cf-stage" onwheel={(e) => onWheelFlow(e, () => plTrackActive, (v) => { plTrackIdx = v; }, filteredPlaylistTracks.length)}>
+          {#each filteredPlaylistTracks as entry, i (entry.track.ID + ":" + entry.index)}
+            {@const d = i - plTrackActive}
+            {#if Math.abs(d) <= 2}
               <button
-                class={qStyles.track}
                 type="button"
-                aria-label={`Включить «${track.Title || "…"}»`}
-                disabled={busy || !track.ID}
-                onclick={() => playAction({ action: "playlist", id: selectedPlaylist.ID, index })}
+                class="cf-item"
+                style={coverStyle(d)}
+                onclick={() => (d === 0 ? playAction({ action: "playlist", id: selectedPlaylist.ID, index: entry.index }) : (plTrackIdx = i))}
+                aria-label={entry.track.Title || entry.track.ID}
               >
-                <img class={qStyles.image} src={thumbnail(track)} alt="" loading="lazy" />
-                <span class={qStyles.description}>
-                  <b>{track.Title || track.ID}</b>
-                  <span>{track.Author || ""}</span>
+                <img src={thumbnail(entry.track)} alt="" loading="lazy" />
+                <span class="cf-scrim" aria-hidden="true"></span>
+                <span class="cf-txt">
+                  <b>{entry.track.Title || entry.track.ID}</b>
+                  <small>{entry.track.Author || ""}</small>
                 </span>
               </button>
-              <button
-                class={["ib", qStyles.remove, { [qStyles.keepVisible]: trackLiked, liked: trackLiked }]}
-                type="button"
-                disabled={busy || !track.ID}
-                aria-pressed={trackLiked}
-                aria-label={trackLiked ? `Убрать лайк «${track.Title || "…"}»` : `Поставить лайк «${track.Title || "…"}»`}
-                data-tip={trackLiked ? "Убрать лайк" : "Поставить лайк"}
-                onclick={(event) => toggleLike(track, !trackLiked, event)}
-              >
-                {@html icon("heart")}
-              </button>
-              <button
-                class={["ib", qStyles.remove]}
-                type="button"
-                disabled={busy || !track.ID}
-                aria-label={`Добавить в очередь «${track.Title || "…"}»`}
-                data-tip="В очередь"
-                onclick={() => queueTrack(track)}
-              >
-                {@html icon("plus")}
-              </button>
-            </li>
+            {/if}
           {/each}
-        </ul>
+        </div>
+        <div class="cf-meta">
+          <div class="cf-title">{cur.track.Title || cur.track.ID}</div>
+          <div class="cf-sub">{cur.track.Author || "YouTube"} · {plTrackActive + 1} / {filteredPlaylistTracks.length}</div>
+          <div class="cf-controls">
+            <button type="button" class="mq-icon-btn" disabled={plTrackActive === 0} aria-label="Предыдущий" onclick={() => { plTrackIdx = Math.max(0, plTrackActive - 1); }}>{@html icon("left")}</button>
+            <button type="button" class="dj-btn-go" disabled={busy} onclick={() => playAction({ action: "playlist", id: selectedPlaylist.ID, index: cur.index })}>{@html icon("play", "solid")}<span>Играть</span></button>
+            <button type="button" class="mq-icon-btn" disabled={busy} data-tip="В очередь" aria-label="В очередь" onclick={() => queueTrack(cur.track)}>{@html icon("plus")}</button>
+            <button type="button" class={["mq-icon-btn", { liked: trackLiked }]} disabled={busy} aria-label={trackLiked ? "Убрать лайк" : "Поставить лайк"} onclick={(e) => toggleLike(cur.track, !trackLiked, e)}>{@html icon("heart")}</button>
+            <button type="button" class="mq-icon-btn" disabled={plTrackActive >= filteredPlaylistTracks.length - 1} aria-label="Следующий" onclick={() => { plTrackIdx = Math.min(filteredPlaylistTracks.length - 1, plTrackActive + 1); }}>{@html icon("right")}</button>
+          </div>
+        </div>
       {:else if playlistTracks.length}
         <p class="mq-empty">По фильтру «{filterText}» ничего не найдено</p>
       {:else}
@@ -424,35 +446,41 @@
     {:else if loading && !library}
       <p class="mq-empty">Загружаю плейлисты…</p>
     {:else if filteredPlaylists.length}
-      <div class="ml-pl-grid">
-        {#each filteredPlaylists as pl (pl.ID)}
-          <div class="ml-pl-card">
+      {@const curPl = filteredPlaylists[plActive]}
+      <div class="cf-stage" onwheel={(e) => onWheelFlow(e, () => plActive, (v) => { plIdx = v; }, filteredPlaylists.length)}>
+        {#each filteredPlaylists as pl, i (pl.ID)}
+          {@const d = i - plActive}
+          {#if Math.abs(d) <= 2}
             <button
-              class="ml-pl-hit"
               type="button"
-              aria-label={`Открыть плейлист «${pl.Title}»`}
-              onclick={() => openPlaylist(pl)}
+              class="cf-item"
+              style={coverStyle(d)}
+              onclick={() => (d === 0 ? openPlaylist(pl) : (plIdx = i))}
+              aria-label={pl.Title}
             >
-              <span class="ml-pl-art">
-                {#if pl.Thumb}
-                  <img src={pl.Thumb} alt="" loading="lazy" />
-                {:else}
-                  {@html icon("music")}
-                {/if}
+              {#if pl.Thumb}
+                <img src={pl.Thumb} alt="" loading="lazy" />
+              {:else}
+                <span class="cf-fallback">{@html icon("music")}</span>
+              {/if}
+              <span class="cf-scrim" aria-hidden="true"></span>
+              <span class="cf-txt">
+                <b>{pl.Title}</b>
+                <small>{pl.Count || "Плейлист"}</small>
               </span>
-              <span class="ml-pl-name">{pl.Title}</span>
-              <span class="ml-pl-count">{pl.Count || "Плейлист"}</span>
             </button>
-            <button
-              class="ml-pl-play"
-              type="button"
-              disabled={busy}
-              aria-label={`Включить плейлист «${pl.Title}»`}
-              data-tip="Включить"
-              onclick={() => playAction({ action: "playlist", id: pl.ID })}
-            >{@html icon("play", "solid")}</button>
-          </div>
+          {/if}
         {/each}
+      </div>
+      <div class="cf-meta">
+        <div class="cf-title">{curPl.Title}</div>
+        <div class="cf-sub">{curPl.Count || "Плейлист"} · {plActive + 1} / {filteredPlaylists.length}</div>
+        <div class="cf-controls">
+          <button type="button" class="mq-icon-btn" disabled={plActive === 0} aria-label="Предыдущий" onclick={() => { plIdx = Math.max(0, plActive - 1); }}>{@html icon("left")}</button>
+          <button type="button" class="dj-btn-go" disabled={busy} onclick={() => playAction({ action: "playlist", id: curPl.ID })}>{@html icon("play", "solid")}<span>Играть</span></button>
+          <button type="button" class="mq-icon-btn" onclick={() => openPlaylist(curPl)} data-tip="Открыть треки" aria-label="Открыть треки">{@html icon("list")}</button>
+          <button type="button" class="mq-icon-btn" disabled={plActive >= filteredPlaylists.length - 1} aria-label="Следующий" onclick={() => { plIdx = Math.min(filteredPlaylists.length - 1, plActive + 1); }}>{@html icon("right")}</button>
+        </div>
       </div>
     {:else if playlists.length}
       <p class="mq-empty">По фильтру «{filterText}» плейлисты не найдены</p>

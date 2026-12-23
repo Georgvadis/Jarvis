@@ -157,13 +157,13 @@
     })();
   }
 
-  const WAVE_MOODS = [
-    { mood: "sleep", label: "Сон", ic: "moon" },
-    { mood: "chill", label: "Релакс", ic: "waves" },
-    { mood: "focus", label: "Фокус", ic: "sparkles" },
-    { mood: "energy", label: "Энергия", ic: "bolt" },
-    { mood: "party", label: "Хиты", ic: "music" },
-    { mood: "other", label: "Другая", ic: "shuffle", fresh: true },
+  const WAVE_TILES = [
+    { mood: "", label: "Моя волна", sub: "Под твой вкус", ic: "radio", grad: "radial-gradient(200px 140px at 25% 20%, rgba(217,155,112,0.40), rgba(30,24,20,0.86))" },
+    { mood: "sleep", label: "Сон", sub: "Тихий эмбиент", ic: "moon", grad: "radial-gradient(200px 140px at 25% 20%, rgba(124,196,246,0.34), rgba(20,24,34,0.86))" },
+    { mood: "chill", label: "Релакс", sub: "Тёплый чиллаут", ic: "waves", grad: "radial-gradient(200px 140px at 25% 20%, rgba(111,212,192,0.34), rgba(18,28,26,0.86))" },
+    { mood: "focus", label: "Фокус", sub: "Без слов", ic: "sparkles", grad: "radial-gradient(200px 140px at 25% 20%, rgba(192,174,236,0.36), rgba(24,20,34,0.86))" },
+    { mood: "energy", label: "Энергия", sub: "Быстрый ритм", ic: "bolt", grad: "radial-gradient(200px 140px at 25% 20%, rgba(242,193,102,0.34), rgba(32,26,18,0.86))" },
+    { mood: "party", label: "Хиты", sub: "Проверенное", ic: "music", grad: "radial-gradient(200px 140px at 25% 20%, rgba(240,122,143,0.34), rgba(32,20,24,0.86))" },
   ];
 
   async function startWave(mood = "", fresh = false) {
@@ -302,29 +302,6 @@
       </div>
     {/if}
 
-    <div class="ms-waves" role="group" aria-label="Радиоволна YouTube Music">
-      <button
-        type="button"
-        class="ms-wave-main"
-        disabled={busy}
-        onclick={() => startWave("", false)}
-      >
-        {@html icon("radio")}
-        <span>Моя волна</span>
-      </button>
-      {#each WAVE_MOODS as item (item.mood)}
-        <button
-          type="button"
-          class="ms-chip"
-          disabled={busy}
-          onclick={() => startWave(item.mood, Boolean(item.fresh))}
-        >
-          {@html icon(item.ic)}
-          <span>{item.label}</span>
-        </button>
-      {/each}
-    </div>
-
     {#if error}
       <p class={styles.errorNote}>{error}</p>
     {/if}
@@ -332,86 +309,108 @@
     {#if loading && !items.length}
       <p class="mq-empty">Ищу на YouTube…</p>
     {:else if items.length}
-      <ul class={[qStyles.list, styles.scrollList]}>
-        {#each items as item (`${item.kind}:${item.ID}`)}
-          {@const liked = item.kind === "video" && likedSet.has(item.ID)}
-          <li class={qStyles.row}>
+      {@const featured = items[0]}
+      {@const sideItems = items.slice(1, 3)}
+      {@const restItems = items.slice(3)}
+      <div class="ms-mosaic">
+        <button
+          type="button"
+          class="ms-mosaic-big"
+          disabled={busy || !featured.ID}
+          onclick={() => (featured.kind === "playlist" ? playPlaylist(featured, false) : playVideo(featured))}
+        >
+          {#if featured.Thumb}<img src={featured.Thumb} alt="" loading="lazy" />{/if}
+          <span class="ms-scrim" aria-hidden="true"></span>
+          {#if featured.Duration || featured.Count}
+            <span class="ms-dur">{featured.Duration || featured.Count}</span>
+          {/if}
+          <span class="ms-tile-txt">
+            <b>{featured.Title || featured.ID}</b>
+            <small>{itemMeta(featured)}</small>
+          </span>
+        </button>
+
+        <div class="ms-mosaic-side">
+          {#each sideItems as item (`${item.kind}:${item.ID}`)}
             <button
-              class={qStyles.track}
               type="button"
+              class="ms-mosaic-sm"
               disabled={busy || !item.ID}
-              aria-label={item.kind === "playlist" ? `Включить плейлист «${item.Title}»` : `Включить «${item.Title}»`}
               onclick={() => (item.kind === "playlist" ? playPlaylist(item, false) : playVideo(item))}
             >
-              <span class={styles.thumbWrap}>
-                {#if item.Thumb}
-                  <img class={styles.thumbImg} src={item.Thumb} alt="" loading="lazy" />
-                {:else}
-                  <span class={styles.thumbFallback}>{@html icon("music")}</span>
-                {/if}
-                {#if item.Duration || item.Count}
-                  <span class={styles.durBadge}>{item.Duration || item.Count}</span>
-                {/if}
-              </span>
-              <span class={qStyles.description}>
+              {#if item.Thumb}<img src={item.Thumb} alt="" loading="lazy" />{/if}
+              <span class="ms-scrim" aria-hidden="true"></span>
+              <span class="ms-tile-txt">
                 <b>{item.Title || item.ID}</b>
-                <span>{itemMeta(item)}</span>
+                <small>{item.Author || item.Duration || item.Count || ""}</small>
               </span>
             </button>
+          {/each}
+        </div>
+      </div>
 
-            <div class={styles.rowActions}>
-              {#if item.kind === "playlist"}
-                <button
-                  class={["ib", styles.actionIcon]}
-                  type="button"
-                  disabled={busy}
-                  data-tip="Включить"
-                  aria-label={`Включить плейлист «${item.Title}»`}
-                  onclick={() => playPlaylist(item, false)}
-                >
-                  {@html icon("play", "solid")}
-                </button>
-                <button
-                  class={["ib", styles.actionIcon]}
-                  type="button"
-                  disabled={busy}
-                  data-tip="Вперемешку"
-                  aria-label={`Включить плейлист «${item.Title}» вперемешку`}
-                  onclick={() => playPlaylist(item, true)}
-                >
-                  {@html icon("shuffle")}
-                </button>
-              {:else}
-                {#if youtubeSigned}
-                  <button
-                    class={["ib", styles.actionIcon, { liked }]}
-                    type="button"
-                    disabled={busy}
-                    aria-pressed={liked}
-                    data-tip={liked ? "Убрать лайк" : "Поставить лайк"}
-                    aria-label={liked ? `Убрать лайк «${item.Title}»` : `Поставить лайк «${item.Title}»`}
-                    onclick={(event) => toggleLike(item, event)}
-                  >
+      {#if restItems.length}
+        <div class="ms-rest-grid">
+          {#each restItems as item (`${item.kind}:${item.ID}`)}
+            {@const liked = item.kind === "video" && likedSet.has(item.ID)}
+            <div class="ms-rest-card">
+              <button
+                type="button"
+                class="ms-rest-hit"
+                disabled={busy || !item.ID}
+                onclick={() => (item.kind === "playlist" ? playPlaylist(item, false) : playVideo(item))}
+              >
+                <span class="ms-rest-art">
+                  {#if item.Thumb}<img src={item.Thumb} alt="" loading="lazy" />{:else}{@html icon("music")}{/if}
+                </span>
+                <span class="ms-rest-meta">
+                  <b>{item.Title || item.ID}</b>
+                  <small>{itemMeta(item)}</small>
+                </span>
+              </button>
+              <div class="ms-rest-acts">
+                {#if item.kind !== "playlist" && youtubeSigned}
+                  <button type="button" class={["tl-act", { liked }]} disabled={busy}
+                    aria-label={liked ? "Убрать лайк" : "Поставить лайк"}
+                    onclick={(event) => toggleLike(item, event)}>
                     {@html icon("heart")}
                   </button>
                 {/if}
-                <button
-                  class={["ib", styles.actionIcon]}
-                  type="button"
-                  disabled={busy}
-                  data-tip="В очередь"
-                  aria-label={`Добавить в очередь «${item.Title}»`}
-                  onclick={() => queueVideo(item)}
-                >
-                  {@html icon("plus")}
-                </button>
-              {/if}
+                {#if item.kind !== "playlist"}
+                  <button type="button" class="tl-act" disabled={busy}
+                    aria-label="В очередь" onclick={() => queueVideo(item)}>
+                    {@html icon("plus")}
+                  </button>
+                {/if}
+              </div>
             </div>
-          </li>
-        {/each}
-      </ul>
+          {/each}
+        </div>
+      {/if}
     {:else if lastQuery && !loading && !error}
       <p class="mq-empty">По запросу «{lastQuery}» ничего не найдено</p>
+    {:else}
+      <div class="ms-wave-grid" role="group" aria-label="Радиоволна YouTube Music">
+        {#each WAVE_TILES as item (item.label)}
+          <button
+            type="button"
+            class="ms-wave-tile"
+            style={`background:${item.grad}`}
+            disabled={busy}
+            onclick={() => startWave(item.mood, false)}
+          >
+            {@html icon(item.ic)}
+            <span>
+              <b>{item.label}</b>
+              <small>{item.sub}</small>
+            </span>
+          </button>
+        {/each}
+      </div>
+      <button type="button" class="ms-other-wave" disabled={busy} onclick={() => startWave("other", true)}>
+        {@html icon("shuffle")}
+        <span>Другая волна</span>
+      </button>
     {/if}
   </div>
 {:else}
