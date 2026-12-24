@@ -142,7 +142,7 @@
     return resolveAvatar3DMeta(activeProfile);
   });
   let isFullStage = $derived(Boolean(avatar3dMeta?.enabled && avatar3dMeta?.frame === "full" && !avatar3dFailed));
-  let dockLifted = $derived(Boolean(anyActive || ambActive || liveItems.length));
+  let dockLifted = $derived(Boolean(anyActive || ambActive || liveItems.length || isTalking || orbState === "listening" || orbState === "thinking" || orbState === "speaking"));
 
   function applySpeechPos() {
     const el = speechCloudEl;
@@ -293,6 +293,8 @@
         avatar3dTick += 1;
       }
     });
+    const onOpenPrompt = () => { void openPrompt(); };
+    window.addEventListener("jarvis:open-prompt", onOpenPrompt);
     const clockTimer = setInterval(() => { now = new Date(); }, 15000);
     const mq = window.matchMedia("(max-width: 860px)");
     isMobile = mq.matches;
@@ -301,6 +303,7 @@
     return () => {
       offPoll();
       offAvatar3D();
+      window.removeEventListener("jarvis:open-prompt", onOpenPrompt);
       clearInterval(clockTimer);
       if (bloomTimer) clearTimeout(bloomTimer);
       mq.removeEventListener("change", onMq);
@@ -749,9 +752,9 @@
         </div>
       {/if}
 
-      <!-- Призрачная звуковая волна (клик или «/» открывает воздушное поле ввода) -->
-      {#if !isPromptExpanded}
-        <div class="ghost-wave-wrap" class:dock-lifted={dockLifted} use:portalToBody>
+      <!-- Призрачная звуковая волна (скрывается, когда активен SpeakerDock, чтобы не перекрывать ноги) -->
+      {#if !isPromptExpanded && !dockLifted}
+        <div class="ghost-wave-wrap" use:portalToBody>
           <button
             type="button"
             class="ghost-wave-btn"
@@ -1430,7 +1433,7 @@
   /* Ghost Audio-Wave Line */
   .ghost-wave-wrap {
     position: fixed;
-    bottom: 34px;
+    bottom: 18px;
     left: 0;
     right: 0;
     margin: 0 auto;
@@ -1442,9 +1445,6 @@
     gap: 2px;
     z-index: 26;
     transition: bottom 240ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-  .ghost-wave-wrap.dock-lifted {
-    bottom: 104px;
   }
   .ghost-wave-btn {
     border: 0;
@@ -1513,7 +1513,7 @@
   }
   :global(.orbital-quick-form.is-floating) {
     position: fixed;
-    bottom: 34px;
+    bottom: 24px;
     left: 0;
     right: 0;
     margin: 0 auto;
@@ -1524,7 +1524,7 @@
     transition: bottom 240ms cubic-bezier(0.22, 1, 0.36, 1);
   }
   :global(.orbital-quick-form.is-floating.dock-lifted) {
-    bottom: 104px;
+    bottom: 88px;
   }
 
   @media (max-width: 860px) {

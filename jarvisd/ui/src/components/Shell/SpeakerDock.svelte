@@ -195,6 +195,18 @@
     <span class="dock-vol-num">{volume !== null ? `${volume}%` : "–"}</span>
   </div>
 
+  {#if autoHide}
+    <button
+      type="button"
+      class="ib dock-prompt-btn"
+      title="Написать (/)"
+      aria-label="Написать ассистенту"
+      onclick={() => { window.dispatchEvent(new CustomEvent("jarvis:open-prompt")); }}
+    >
+      {@html icon("send")}
+    </button>
+  {/if}
+
   <button type="button" class="dock-talk" class:live={isTalking} disabled={talkBusy} onclick={toggleTalk}>
     {@html icon(isTalking ? "stop" : "mic", isTalking ? "solid" : "")}
     <span>{isTalking ? "Стоп" : "Слушать"}</span>

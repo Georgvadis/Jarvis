@@ -817,6 +817,23 @@ fn local_ollama_schemas(defs: &[Value]) -> Vec<Value> {
         .collect()
 }
 
+fn has_avatar_gesture_hint(text: &str) -> bool {
+    let low = text.to_lowercase().replace('ё', "е");
+    const HINTS: &[&str] = &[
+        "помаш", "махай", "махни", "кулак", "прыг", "подпрыг", "поклон",
+        "покрут", "крут", "кивн", "покачай", "подойд", "ближе", "отойд",
+        "дальше", "улыбн", "разозл", "удив", "груст", "жест", "анимац", "эмоц",
+    ];
+    HINTS.iter().any(|kw| low.contains(kw))
+}
+
+fn local_ollama_schemas_for_text(defs: &[Value], text: &str) -> Vec<Value> {
+    if is_fast_local_eligible(text) && !has_avatar_gesture_hint(text) {
+        return Vec::new();
+    }
+    local_ollama_schemas(defs)
+}
+
 static LOCAL_FAST_HEALTH: std::sync::LazyLock<std::sync::Mutex<Option<(std::time::Instant, bool, String)>>> =
     std::sync::LazyLock::new(std::sync::Mutex::default);
 
@@ -979,7 +996,7 @@ pub async fn ask_local_ollama_stream(
 ) -> Result<AskReply, String> {
     use futures_util::StreamExt;
     let srv = crate::tools::local_voice_url(host);
-    let schemas = local_ollama_schemas(defs);
+    let schemas = local_ollama_schemas_for_text(defs, text);
     let mut messages = Vec::with_capacity(history.len() + 2);
     messages.push(json!({"role": "system", "content": instructions}));
     for turn in history {
@@ -1062,7 +1079,7 @@ pub async fn ask_local_ollama(
     defs: &[Value],
 ) -> Result<AskReply, String> {
     let srv = crate::tools::local_voice_url(host);
-    let schemas = local_ollama_schemas(defs);
+    let schemas = local_ollama_schemas_for_text(defs, text);
     let mut messages = Vec::with_capacity(history.len() + 2);
     messages.push(json!({"role": "system", "content": instructions}));
     for turn in history {
@@ -1775,5 +1792,20 @@ fn decode(id:&str,response:&Value)->Result<(String,Vec<Call>),String>{
         assert_eq!(reply.as_deref(), Ok("got:ok"));
         host.stop_all().await;
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn local_ollama_schemas_skips_heavy_tools_on_smalltalk_keeps_on_commands_and_gestures() {
+        let defs = vec![
+            json!({"type": "function", "name": "avatar_action", "description": "gesture", "parameters": {"type": "object"}}),
+            json!({"type": "function", "name": "set_timer", "description": "timer", "parameters": {"type": "object"}}),
+            json!({"type": "function", "name": "play_music", "description": "music", "parameters": {"type": "object"}}),
+        ];
+        assert!(local_ollama_schemas_for_text(&defs, "Как дела?").is_empty());
+        assert!(local_ollama_schemas_for_text(&defs, "Да, второй.").is_empty());
+        let gesture = local_ollama_schemas_for_text(&defs, "помаши рукой");
+        assert!(gesture.iter().any(|s| s["function"]["name"] == "avatar_action"));
+        assert_eq!(local_ollama_schemas_for_text(&defs, "поставь таймер на 5 минут").len(), 3);
+        assert_eq!(local_ollama_schemas_for_text(&defs, "включи музыку и поставь таймер").len(), 3);
     }
 }
