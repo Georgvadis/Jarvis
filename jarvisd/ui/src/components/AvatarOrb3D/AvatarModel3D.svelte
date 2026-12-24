@@ -2,13 +2,15 @@
   import { onMount } from "svelte";
   import { loadAvatar3DBuffer } from "#helpers/avatar3d.js";
 
-  /** @type {{ profile?: any, orbState?: string, size?: number, meta?: any, roam?: boolean, onclick?: (() => void) | null, title?: string, onerror?: ((err: any) => void) | null }} */
+  /** @type {{ profile?: any, orbState?: string, size?: number, meta?: any, roam?: boolean, fullStage?: boolean, roamBounds?: { min: number, max: number }, onclick?: (() => void) | null, title?: string, onerror?: ((err: any) => void) | null }} */
   let {
     profile = null,
     orbState = "idle",
     size = 248,
     meta = null,
     roam = true,
+    fullStage = false,
+    roamBounds = { min: -1, max: 1 },
     onclick = null,
     title = "",
     onerror = null,
@@ -29,11 +31,18 @@
   let frameRef = "waist";
   let toonRef = true;
   let accentHex = 0xd99b70;
+  let fullStageRef = false;
+  let boundsRef = { min: -1, max: 1 };
   let applyFramingFn = null;
   let applyRimFn = null;
 
   $effect(() => {
     stateRef = orbState || "idle";
+  });
+
+  $effect(() => {
+    fullStageRef = Boolean(fullStage);
+    boundsRef = roamBounds || { min: -1, max: 1 };
   });
 
   $effect(() => {
@@ -251,16 +260,23 @@
           modelRoot.rotation.y = baseYaw;
           if (vrm.lookAt) vrm.lookAt.target = lookTarget;
 
-          // Relax arms out of stiff A/T-pose into a natural standing stance
+          // Relax arms & fingers out of stiff A/T-pose into a natural standing stance
           // (@pixiv/three-vrm normalized humanoid bones are already VRM1-oriented)
           const lUpper = vrm.humanoid?.getNormalizedBoneNode?.("leftUpperArm");
           const rUpper = vrm.humanoid?.getNormalizedBoneNode?.("rightUpperArm");
           const lLower = vrm.humanoid?.getNormalizedBoneNode?.("leftLowerArm");
           const rLower = vrm.humanoid?.getNormalizedBoneNode?.("rightLowerArm");
-          if (lUpper) lUpper.rotation.z = 1.34;
-          if (rUpper) rUpper.rotation.z = -1.34;
-          if (lLower) { lLower.rotation.z = 0.08; lLower.rotation.y = 0.14; }
-          if (rLower) { rLower.rotation.z = -0.08; rLower.rotation.y = -0.14; }
+          if (lUpper) lUpper.rotation.z = 1.40;
+          if (rUpper) rUpper.rotation.z = -1.40;
+          if (lLower) { lLower.rotation.z = 0.08; lLower.rotation.y = 0.22; }
+          if (rLower) { rLower.rotation.z = -0.08; rLower.rotation.y = -0.22; }
+          const fingers = ["Index", "Middle", "Ring", "Little"];
+          for (const f of fingers) {
+            const lf = vrm.humanoid?.getNormalizedBoneNode?.(`left${f}Proximal`);
+            const rf = vrm.humanoid?.getNormalizedBoneNode?.(`right${f}Proximal`);
+            if (lf) lf.rotation.z = 0.24;
+            if (rf) rf.rotation.z = -0.24;
+          }
         } else {
           modelRoot = gltf.scene;
           if (toonRef) {
@@ -315,7 +331,32 @@
           anchorZ = hp.z;
         }
 
+        // Soft ground contact shadow under feet in full-stage mode
+        let shadowMesh = null;
+        if (fullStageRef) {
+          const shCanvas = document.createElement("canvas");
+          shCanvas.width = 128;
+          shCanvas.height = 128;
+          const shCtx = shCanvas.getContext("2d");
+          if (shCtx) {
+            const g = shCtx.createRadialGradient(64, 64, 6, 64, 64, 58);
+            g.addColorStop(0, "rgba(0, 0, 0, 0.44)");
+            g.addColorStop(0.55, "rgba(0, 0, 0, 0.16)");
+            g.addColorStop(1, "rgba(0, 0, 0, 0)");
+            shCtx.fillStyle = g;
+            shCtx.fillRect(0, 0, 128, 128);
+            const shTex = new THREE.CanvasTexture(shCanvas);
+            const shGeo = new THREE.CircleGeometry(0.42, 32);
+            const shMat = new THREE.MeshBasicMaterial({ map: shTex, transparent: true, depthWrite: false });
+            shadowMesh = new THREE.Mesh(shGeo, shMat);
+            shadowMesh.rotation.x = -Math.PI / 2;
+            shadowMesh.position.set(0, box.min.y + 0.008, anchorZ);
+            scene.add(shadowMesh);
+          }
+        }
+
         const boxH = Math.max(0.5, boxSize.y);
+        let currentCamDist = boxH * 2.02;
         applyFramingFn = (mode) => {
           let targetY = anchorY + 0.01;
           let dist = boxH * 0.50;
@@ -323,11 +364,11 @@
             targetY = anchorY - boxH * 0.12;
             dist = boxH * 1.04;
           } else if (mode === "full") {
-            targetY = boxCenter.y + boxH * 0.12;
-            dist = boxH * 2.18;
+            targetY = boxCenter.y + boxH * (fullStageRef ? 0.04 : 0.12);
+            dist = boxH * (fullStageRef ? 2.02 : 2.18);
           }
-          const finalDist = Math.max(0.60, dist * userZoom);
-          camera.position.set(0, targetY + 0.02, anchorZ + finalDist);
+          currentCamDist = Math.max(0.60, dist * userZoom);
+          camera.position.set(0, targetY + 0.02, anchorZ + currentCamDist);
           camera.lookAt(0, targetY, anchorZ);
         };
         applyFramingFn(frameRef);
@@ -397,38 +438,58 @@
 
             // === ROAMING & WALKING ===
             const roamActive = Boolean(roam && meta?.roam !== false && !reduceMotion && !dragging);
-            const maxWalkX = frameRef === "full" ? 0.90 : frameRef === "portrait" ? 0.22 : 0.52;
-            const speed = 0.42;
+            let minX = -0.52;
+            let maxX = 0.52;
+            if (fullStageRef) {
+              const halfH = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)) * currentCamDist;
+              const halfW = halfH * camera.aspect;
+              const safeHalfW = Math.max(0.45, halfW - 0.52);
+              minX = safeHalfW * boundsRef.min;
+              maxX = safeHalfW * boundsRef.max;
+            } else {
+              const limit = frameRef === "full" ? 0.90 : frameRef === "portrait" ? 0.22 : 0.52;
+              minX = -limit;
+              maxX = limit;
+            }
+            const speed = fullStageRef ? 0.56 : 0.42;
 
             if (roamActive && st === "idle") {
+              // Clamp target immediately if user opened a side wing drawer
+              if (targetX < minX) targetX = minX;
+              if (targetX > maxX) targetX = maxX;
               const dx = targetX - walkX;
               if (Math.abs(dx) > 0.025) {
                 const dir = Math.sign(dx);
                 walkX += dir * Math.min(Math.abs(dx), speed * dt);
-                walkPhase += dt * 5.2;
+                walkPhase += dt * (fullStageRef ? 5.8 : 5.2);
                 walkBlend += (1 - walkBlend) * Math.min(1, dt * 5.5);
                 facingYaw += (dir * 0.52 - facingYaw) * Math.min(1, dt * 4.5);
               } else {
                 walkBlend += (0 - walkBlend) * Math.min(1, dt * 4.5);
                 facingYaw += (0 - facingYaw) * Math.min(1, dt * 4.0);
                 if (now >= nextRoamAt) {
-                  let candidate = (Math.random() * 2 - 1) * maxWalkX;
-                  if (Math.abs(candidate - walkX) < 0.26) {
-                    candidate = walkX > 0 ? -maxWalkX * 0.72 : maxWalkX * 0.72;
+                  const span = Math.max(0.2, maxX - minX);
+                  let candidate = minX + Math.random() * span;
+                  if (Math.abs(candidate - walkX) < Math.min(0.45, span * 0.42)) {
+                    candidate = walkX > (minX + maxX) * 0.5 ? minX + span * 0.16 : maxX - span * 0.16;
                   }
                   targetX = candidate;
-                  nextRoamAt = now + 5200 + Math.random() * 4200;
+                  nextRoamAt = now + 4600 + Math.random() * 4000;
                 }
               }
             } else {
               // Stop & face user cleanly during listening/speaking/thinking or when roam disabled
-              targetX = walkX;
+              targetX = Math.max(minX, Math.min(maxX, walkX));
               walkBlend += (0 - walkBlend) * Math.min(1, dt * 6.0);
               const wantFace = st === "thinking" ? 0.14 : 0;
               facingYaw += (wantFace - facingYaw) * Math.min(1, dt * 5.5);
               if (!roamActive) {
                 walkX += (0 - walkX) * Math.min(1, dt * 4.0);
               }
+            }
+
+            if (shadowMesh) {
+              shadowMesh.position.x = walkX;
             }
 
             if (modelRoot) {
@@ -459,20 +520,20 @@
             const thinkPose = st === "thinking" && !reduceMotion ? 1 : 0;
             const armSwing = Math.sin(walkPhase) * 0.34 * walkBlend;
             if (lUpperArm) {
-              lUpperArm.rotation.z = 1.34 - speakGesture * (0.14 + Math.abs(Math.sin(elapsed * 3.1)) * 0.16);
+              lUpperArm.rotation.z = 1.40 - speakGesture * (0.14 + Math.abs(Math.sin(elapsed * 3.1)) * 0.16);
               lUpperArm.rotation.x = -armSwing - speakGesture * (0.18 + Math.sin(elapsed * 2.6) * 0.16);
             }
             if (rUpperArm) {
-              rUpperArm.rotation.z = -1.34 + speakGesture * (0.14 + Math.abs(Math.cos(elapsed * 2.8)) * 0.16) + thinkPose * 0.24;
+              rUpperArm.rotation.z = -1.40 + speakGesture * (0.14 + Math.abs(Math.cos(elapsed * 2.8)) * 0.16) + thinkPose * 0.24;
               rUpperArm.rotation.x = armSwing - speakGesture * (0.18 + Math.cos(elapsed * 2.9) * 0.16) - thinkPose * 0.42;
             }
             if (lLowerArm) {
               lLowerArm.rotation.z = 0.08 + speakGesture * 0.14;
-              lLowerArm.rotation.y = 0.14 + speakGesture * (0.28 + Math.sin(elapsed * 3.4) * 0.22);
+              lLowerArm.rotation.y = 0.22 + speakGesture * (0.28 + Math.sin(elapsed * 3.4) * 0.22);
             }
             if (rLowerArm) {
               rLowerArm.rotation.z = -0.08 - speakGesture * 0.14 - thinkPose * 0.22;
-              rLowerArm.rotation.y = -0.14 - speakGesture * (0.28 + Math.cos(elapsed * 3.2) * 0.22) - thinkPose * 0.56;
+              rLowerArm.rotation.y = -0.22 - speakGesture * (0.28 + Math.cos(elapsed * 3.2) * 0.22) - thinkPose * 0.56;
             }
 
             // Gentle idle gaze shifts when pointer is outside
