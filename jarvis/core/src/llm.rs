@@ -343,6 +343,31 @@ fn gemini_stream_client(proxy: Option<&crate::vpn::Proxy>) -> Result<reqwest::Cl
     builder.build().map_err(|e| e.to_string())
 }
 
+pub(crate) fn gemini_generation_config(model: &str, temp: f32) -> Value {
+    let low = model.trim().to_ascii_lowercase();
+    if low.contains("flash") && !low.contains("pro") {
+        json!({
+            "temperature": temp,
+            "thinkingConfig": {"thinkingBudget": 0}
+        })
+    } else {
+        json!({"temperature": temp})
+    }
+}
+
+pub(crate) fn gemini_without_thinking(body: &Value) -> Value {
+    let mut b = body.clone();
+    if let Some(cfg) = b.get_mut("generationConfig").and_then(Value::as_object_mut) {
+        cfg.remove("thinkingConfig");
+    }
+    b
+}
+
+pub(crate) fn gemini_should_retry_without_thinking(err: &str) -> bool {
+    let low = err.to_ascii_lowercase();
+    low.contains("thinking") && (low.contains("400") || low.contains("invalid") || low.contains("not supported") || low.contains("unknown"))
+}
+
 pub async fn ask_gemini_stream(
     s: &Settings,
     p: &Profile,
@@ -361,87 +386,136 @@ pub async fn ask_gemini_stream(
         return Err("Добавьте ключ Gemini в «Подключениях»".into());
     }
     let gem_models = gemini_candidate_models(p.effective_llm_model());
-    let key_and_model = if let Some(pool) = gemini_pool {
-        let cands = pool.candidates(&all_keys, &s.gemini_key, &gem_models, crate::gemini_pool::now_unix());
-        cands.into_iter().next().map(|c| (c.key, c.model))
+    let tz = jiff::tz::TimeZone::get(&s.timezone).unwrap_or(jiff::tz::TimeZone::UTC);
+    let cands: Vec<(String, usize, String)> = if let Some(pool) = gemini_pool {
+        pool.candidates(&all_keys, &s.gemini_key, &gem_models, crate::gemini_pool::now_unix())
+            .into_iter()
+            .take(3)
+            .map(|c| (c.key, c.key_index, c.model))
+            .collect()
     } else {
-        gem_models.first().cloned().map(|m| (all_keys[0].clone(), m))
+        gem_models
+            .iter()
+            .take(3)
+            .map(|m| (all_keys[0].clone(), 0, m.clone()))
+            .collect()
     };
-    let Some((key, model)) = key_and_model else {
+    if cands.is_empty() {
         return Err("Все ключи Gemini в лимите".into());
-    };
+    }
     let temp = adaptive_temperature(text, &p.reply_style);
     let mut contents: Vec<Value> = history
         .iter()
         .map(|t| json!({"role": if t.role == "assistant" { "model" } else { "user" }, "parts": [{"text": t.content}]}))
         .collect();
     contents.push(json!({"role": "user", "parts": [{"text": text}]}));
-    let declarations = crate::gemini::declarations(defs);
-    let mut body = json!({
-        "contents": contents,
-        "systemInstruction": {"parts": [{"text": instructions}]},
-        "generationConfig": {"temperature": temp}
-    });
-    if !declarations.is_empty() {
-        body["tools"] = json!([{"functionDeclarations": declarations}]);
-    }
-    let url = format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse&key={key}");
-    let resp = client
-        .post(&url)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("Gemini stream: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("Gemini stream HTTP {}", resp.status().as_u16()));
-    }
-    let mut stream = resp.bytes_stream();
-    let mut buf = String::new();
-    let mut full = String::new();
-    let mut sent_any = false;
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| format!("Gemini stream read: {e}"))?;
-        buf.push_str(&String::from_utf8_lossy(&chunk));
-        while let Some(pos) = buf.find('\n') {
-            let line = buf[..pos].trim().to_string();
-            buf.drain(..=pos);
-            let Some(data) = line.strip_prefix("data:").map(str::trim) else {
-                continue;
-            };
-            if data.is_empty() || data == "[DONE]" {
+    let skip_tools = is_fast_local_eligible(text) && !has_avatar_gesture_hint(text);
+    let declarations = if skip_tools { Vec::new() } else { crate::gemini::declarations(defs) };
+
+    let mut last_err = String::from("Все ключи Gemini в лимите");
+    for (key, key_index, model) in cands {
+        let mut body = json!({
+            "contents": contents,
+            "systemInstruction": {"parts": [{"text": instructions}]},
+            "generationConfig": gemini_generation_config(&model, temp)
+        });
+        if !declarations.is_empty() {
+            body["tools"] = json!([{"functionDeclarations": declarations}]);
+        }
+        let url = format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse&key={key}");
+        let mut resp = match client.post(&url).json(&body).send().await {
+            Ok(r) => r,
+            Err(e) => {
+                last_err = format!("Gemini stream: {e}");
                 continue;
             }
-            let Ok(val) = serde_json::from_str::<Value>(data) else {
-                continue;
-            };
-            if let Some(parts) = val.pointer("/candidates/0/content/parts").and_then(Value::as_array) {
-                for part in parts {
-                    if part.get("functionCall").is_some() {
-                        return Err("tool_call".into());
+        };
+        if resp.status().as_u16() == 400 && body["generationConfig"].get("thinkingConfig").is_some() {
+            let err_txt = resp.text().await.unwrap_or_default();
+            if gemini_should_retry_without_thinking(&err_txt) {
+                body = gemini_without_thinking(&body);
+                resp = match client.post(&url).json(&body).send().await {
+                    Ok(r) => r,
+                    Err(e) => {
+                        last_err = format!("Gemini stream: {e}");
+                        continue;
                     }
-                    if let Some(t) = part.get("text").and_then(Value::as_str)
-                        && !t.is_empty()
-                    {
-                        full.push_str(t);
-                        if delta_tx.send(t.to_string()).is_ok() {
-                            sent_any = true;
+                };
+            } else {
+                last_err = format!("Gemini stream HTTP 400: {}", err_txt.chars().take(180).collect::<String>());
+                if let Some(pool) = gemini_pool {
+                    let failure = crate::voice_error::classify("gemini", crate::voice_error::Stage::Connect, &last_err, None, false);
+                    let _ = pool.record_failure(&key, key_index, &model, &failure, crate::gemini_pool::now_unix(), &tz);
+                }
+                continue;
+            }
+        }
+        if !resp.status().is_success() {
+            let status_code = resp.status().as_u16();
+            last_err = format!("Gemini stream HTTP {status_code}");
+            if let Some(pool) = gemini_pool {
+                let failure = crate::voice_error::classify("gemini", crate::voice_error::Stage::Connect, &last_err, None, false);
+                let _ = pool.record_failure(&key, key_index, &model, &failure, crate::gemini_pool::now_unix(), &tz);
+            }
+            continue;
+        }
+        let mut stream = resp.bytes_stream();
+        let mut buf = String::new();
+        let mut full = String::new();
+        let mut sent_any = false;
+        while let Some(chunk) = stream.next().await {
+            let chunk = match chunk {
+                Ok(c) => c,
+                Err(e) => {
+                    last_err = format!("Gemini stream read: {e}");
+                    break;
+                }
+            };
+            buf.push_str(&String::from_utf8_lossy(&chunk));
+            while let Some(pos) = buf.find('\n') {
+                let line = buf[..pos].trim().to_string();
+                buf.drain(..=pos);
+                let Some(data) = line.strip_prefix("data:").map(str::trim) else {
+                    continue;
+                };
+                if data.is_empty() || data == "[DONE]" {
+                    continue;
+                }
+                let Ok(val) = serde_json::from_str::<Value>(data) else {
+                    continue;
+                };
+                if let Some(parts) = val.pointer("/candidates/0/content/parts").and_then(Value::as_array) {
+                    for part in parts {
+                        if part.get("functionCall").is_some() {
+                            return Err("tool_call".into());
+                        }
+                        if let Some(t) = part.get("text").and_then(Value::as_str)
+                            && !t.is_empty()
+                        {
+                            full.push_str(t);
+                            if delta_tx.send(t.to_string()).is_ok() {
+                                sent_any = true;
+                            }
                         }
                     }
                 }
             }
         }
+        if !full.trim().is_empty() {
+            if let Some(pool) = gemini_pool {
+                pool.record_success(&key, &model);
+            }
+            return Ok(AskReply {
+                text: full,
+                close_dialog: false,
+                final_streamed: sent_any,
+            });
+        }
+        if last_err.is_empty() || last_err == "Все ключи Gemini в лимите" {
+            last_err = "Gemini stream: пустой ответ".into();
+        }
     }
-    if full.trim().is_empty() {
-        return Err("Gemini stream: пустой ответ".into());
-    }
-    if let Some(pool) = gemini_pool {
-        pool.record_success(&key, &model);
-    }
-    Ok(AskReply {
-        text: full,
-        close_dialog: false,
-        final_streamed: sent_any,
-    })
+    Err(last_err)
 }
 
 pub async fn ask_with_history_detail_pool(host:&Host,s:&Settings,p:&Profile,instructions:&str,history:&[Turn],text:&str,tools:&Tools,defs:Vec<Value>,gemini_pool:Option<&crate::gemini_pool::GeminiPool>)->Result<AskReply,String>{
@@ -600,16 +674,25 @@ async fn ask_cloud_provider(
                         let mut reply = None;
                         let mut last_err = String::from("Все ключи Gemini в лимите");
                         for (i, cand) in cands.iter().enumerate() {
-                            let primary_body = body_with_search.as_ref().unwrap_or(&body_no_search);
+                            let mut cand_body = body_with_search.as_ref().unwrap_or(&body_no_search).clone();
+                            cand_body["generationConfig"] = gemini_generation_config(&cand.model, temp);
                             let attempt = match provider
-                                .request(id, json!({"op": "text", "key": &cand.key, "model": &cand.model, "body": primary_body}), Duration::from_secs(60))
+                                .request(id, json!({"op": "text", "key": &cand.key, "model": &cand.model, "body": &cand_body}), Duration::from_secs(60))
                                 .await
                             {
                                 Ok(val) => Ok(val),
+                                Err(err) if gemini_should_retry_without_thinking(&err) => {
+                                    let no_think = gemini_without_thinking(&cand_body);
+                                    provider
+                                        .request(id, json!({"op": "text", "key": &cand.key, "model": &cand.model, "body": &no_think}), Duration::from_secs(60))
+                                        .await
+                                }
                                 Err(err) if use_web && gemini_should_retry_without_search(&err) => {
                                     log::warn!("Gemini ({}) googleSearch отклонён ({err}), повторяю без поиска", cand.model);
+                                    let mut no_search = body_no_search.clone();
+                                    no_search["generationConfig"] = gemini_generation_config(&cand.model, temp);
                                     provider
-                                        .request(id, json!({"op": "text", "key": &cand.key, "model": &cand.model, "body": &body_no_search}), Duration::from_secs(60))
+                                        .request(id, json!({"op": "text", "key": &cand.key, "model": &cand.model, "body": &no_search}), Duration::from_secs(60))
                                         .await
                                 }
                                 Err(err) => Err(err),
@@ -1807,5 +1890,19 @@ fn decode(id:&str,response:&Value)->Result<(String,Vec<Call>),String>{
         assert!(gesture.iter().any(|s| s["function"]["name"] == "avatar_action"));
         assert_eq!(local_ollama_schemas_for_text(&defs, "поставь таймер на 5 минут").len(), 3);
         assert_eq!(local_ollama_schemas_for_text(&defs, "включи музыку и поставь таймер").len(), 3);
+    }
+
+    #[test]
+    fn gemini_generation_config_disables_thinking_on_flash_models_only() {
+        let flash36 = gemini_generation_config("gemini-3.6-flash", 0.75);
+        assert_eq!(flash36["thinkingConfig"]["thinkingBudget"], 0);
+        let lite25 = gemini_generation_config("gemini-2.5-flash-lite", 0.75);
+        assert_eq!(lite25["thinkingConfig"]["thinkingBudget"], 0);
+        let pro25 = gemini_generation_config("gemini-2.5-pro", 0.75);
+        assert!(pro25.get("thinkingConfig").is_none());
+        let neon = gemini_generation_config("gemini-4-neon", 0.75);
+        assert!(neon.get("thinkingConfig").is_none());
+        let stripped = gemini_without_thinking(&json!({"generationConfig": flash36}));
+        assert!(stripped["generationConfig"].get("thinkingConfig").is_none());
     }
 }

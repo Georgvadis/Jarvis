@@ -330,6 +330,21 @@ mod tests {
         let grok_ids: Vec<&str> = grok_list.iter().map(|v| v["id"].as_str().unwrap()).collect();
         assert_eq!(grok_ids, vec!["grok-4-1-fast-non-reasoning", "grok-3-mini"]);
     }
+
+    #[test]
+    fn preserves_order_when_filtering_live_gemini_models() {
+        let mut results = vec![
+            (2usize, Some(json!({"id": "gemini-3.5-flash-lite", "name": "Lite"}))),
+            (0usize, Some(json!({"id": "gemini-4-neon", "name": "Neon"}))),
+            (1usize, None),
+        ];
+        let live = collect_live_gemini_models(&mut results);
+        let ids: Vec<&str> = live.iter().map(|v| v["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, vec!["gemini-4-neon", "gemini-3.5-flash-lite"]);
+
+        let mut empty = vec![(0usize, None), (1usize, None)];
+        assert!(collect_live_gemini_models(&mut empty).is_empty());
+    }
 }
 
 static LLM_MODELS_CACHE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, Value)>>> =
@@ -508,6 +523,50 @@ fn parse_grok_models(val: &Value) -> Vec<Value> {
     items.into_iter().map(|(_, id)| json!({"id": id, "name": id})).collect()
 }
 
+fn collect_live_gemini_models(results: &mut [(usize, Option<Value>)]) -> Vec<Value> {
+    results.sort_by_key(|(idx, _)| *idx);
+    results.iter_mut().filter_map(|(_, val)| val.take()).collect()
+}
+
+async fn probe_live_gemini_models(prov: &crate::plugins::Runtime, key: &str, models: Vec<Value>) -> Vec<Value> {
+    use futures_util::stream::{self, StreamExt};
+    let mut results: Vec<(usize, Option<Value>)> = stream::iter(models.into_iter().enumerate())
+        .map(|(idx, item)| {
+            let p = prov.clone();
+            let k = key.to_string();
+            async move {
+                let id = item["id"].as_str().unwrap_or_default().trim().to_string();
+                if id.is_empty() {
+                    return (idx, None);
+                }
+                let mut gen_cfg = crate::llm::gemini_generation_config(&id, 0.0);
+                gen_cfg["maxOutputTokens"] = json!(1);
+                let body = json!({
+                    "contents": [{"role": "user", "parts": [{"text": "1"}]}],
+                    "generationConfig": gen_cfg,
+                });
+                let res = p
+                    .request("gemini", json!({"op": "text", "key": &k, "model": &id, "body": &body}), Duration::from_secs(6))
+                    .await;
+                let ok = match res {
+                    Ok(_) => true,
+                    Err(err) if crate::llm::gemini_should_retry_without_thinking(&err) => {
+                        let no_think = crate::llm::gemini_without_thinking(&body);
+                        p.request("gemini", json!({"op": "text", "key": &k, "model": &id, "body": &no_think}), Duration::from_secs(6))
+                            .await
+                            .is_ok()
+                    }
+                    Err(_) => false,
+                };
+                (idx, if ok { Some(item) } else { None })
+            }
+        })
+        .buffer_unordered(6)
+        .collect()
+        .await;
+    collect_live_gemini_models(&mut results)
+}
+
 pub async fn llm_models(
     State(app): State<App>,
     axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
@@ -520,10 +579,15 @@ pub async fn llm_models(
     } else {
         requested.clone()
     };
+    let cache_ttl = if provider == "gemini" {
+        Duration::from_secs(1800)
+    } else {
+        Duration::from_secs(300)
+    };
     if !refresh
         && let Ok(c) = LLM_MODELS_CACHE.lock()
         && let Some((at, val)) = c.get(&provider)
-        && at.elapsed() < Duration::from_secs(300)
+        && at.elapsed() < cache_ttl
     {
         let mut out = val.clone();
         if let Some(o) = out.as_object_mut() {
@@ -569,8 +633,31 @@ pub async fn llm_models(
                 json!({"provider": "gemini", "requested": requested, "source": "error", "models": [], "error": "Добавьте ключ Gemini в «Подключениях»"})
             } else {
                 match app.plugins.provider("gemini") {
-                    Ok(prov) => match prov.request("gemini", json!({"op": "models", "key": key}), Duration::from_secs(15)).await {
-                        Ok(val) => json!({"provider": "gemini", "requested": requested, "source": "api", "models": parse_gemini_models(&val)}),
+                    Ok(prov) => match prov.request("gemini", json!({"op": "models", "key": &key}), Duration::from_secs(15)).await {
+                        Ok(val) => {
+                            let parsed = parse_gemini_models(&val);
+                            let all_keys = crate::gemini_pool::effective_keys(&s.gemini_keys, &s.gemini_key);
+                            let now = crate::gemini_pool::now_unix();
+                            let candidates: Vec<Value> = if !refresh {
+                                parsed
+                                    .iter()
+                                    .filter(|m| {
+                                        let id = m["id"].as_str().unwrap_or_default().to_string();
+                                        !app.engine.gemini_pool.candidates(&all_keys, &s.gemini_key, &[id], now).is_empty()
+                                    })
+                                    .cloned()
+                                    .collect()
+                            } else {
+                                parsed.clone()
+                            };
+                            let probe_input = if candidates.is_empty() { parsed.clone() } else { candidates };
+                            let live = probe_live_gemini_models(&prov, &key, probe_input).await;
+                            if !live.is_empty() {
+                                json!({"provider": "gemini", "requested": requested, "source": "api", "models": live})
+                            } else {
+                                json!({"provider": "gemini", "requested": requested, "source": "api", "models": parsed, "error": "Нет доступных моделей Gemini (проверь ключ/VPN)"})
+                            }
+                        }
                         Err(e) => json!({"provider": "gemini", "requested": requested, "source": "error", "models": [], "error": e}),
                     },
                     Err(e) => json!({"provider": "gemini", "requested": requested, "source": "error", "models": [], "error": e}),
