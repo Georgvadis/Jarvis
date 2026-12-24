@@ -5,6 +5,22 @@
     ["media", "Звук и музыка"],
   ];
   const preferences = { source: "jarvis", query: "", autoRefresh: true };
+
+  function classifyEntry(parsed) {
+    if (parsed.level === "bad" || /ошибк|error|fail|panic|fatal/i.test(parsed.message)) return "bad";
+    if (parsed.level === "warn" || /warn|таймаут|timeout|отклонил/i.test(parsed.message)) return "warn";
+    if (/джарвис:|разговор|stt|tts|активац|ответ|wake/i.test(parsed.message)) return "voice";
+    return "info";
+  }
+
+  function splitHighlight(text, q) {
+    const trimmed = String(q || "").trim();
+    if (!trimmed) return [{ text, hit: false }];
+    const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const re = new RegExp(`(${escaped})`, "ig");
+    const parts = String(text || "").split(re);
+    return parts.filter((p) => p.length > 0).map((p, i) => ({ text: p, hit: i % 2 === 1 && p.toLowerCase() === trimmed.toLowerCase() }));
+  }
 </script>
 
 <script>
@@ -13,18 +29,28 @@
   import { api, copyText, icon, toast } from "#helpers/core.js";
   import { parseLogLine } from "#helpers/logs.js";
   import { getPanel } from "#state/panelContext.js";
-  import styles from "./Logs.module.css";
 
   let source = $state(preferences.source);
   let query = $state(preferences.query);
   let levelFilter = $state("all");
   let autoRefresh = $state(preferences.autoRefresh);
+  let wrapLines = $state(true);
   let lines = $state.raw([]);
-  let entries = $derived(lines.map((line, idx) => ({ key: `${idx}:${line}`, ...parseLogLine(line) })).filter((e) => {
-    if (levelFilter === "err") return e.level === "bad" || e.level === "warn" || /ошибк|error|fail|warn/i.test(e.message);
-    if (levelFilter === "voice") return /джарвис:|разговор|stt|tts|активац|ответ/i.test(e.message);
+
+  let parsedLines = $derived(lines.map((line, idx) => {
+    const p = parseLogLine(line);
+    const sev = classifyEntry(p);
+    return { key: `${idx}:${line}`, ...p, sev, raw: line };
+  }));
+  let allCount = $derived(parsedLines.length);
+  let voiceCount = $derived(parsedLines.filter((e) => e.sev === "voice").length);
+  let errCount = $derived(parsedLines.filter((e) => e.sev === "bad" || e.sev === "warn").length);
+  let entries = $derived(parsedLines.filter((e) => {
+    if (levelFilter === "err") return e.sev === "bad" || e.sev === "warn";
+    if (levelFilter === "voice") return e.sev === "voice";
     return true;
   }));
+
   let emptyText = $state("Загружаю…");
   let logbox = $state();
   let request;
@@ -63,7 +89,7 @@
       emptyText = nextEmptyText;
       if (pinned) {
         await tick();
-        if (!signal.aborted) logbox.scrollTop = logbox.scrollHeight;
+        if (!signal.aborted && logbox) logbox.scrollTop = logbox.scrollHeight;
       }
     } catch (error) {
       if (!signal.aborted && (force || !lines.length)) {
@@ -92,13 +118,23 @@
     }, 250);
   }
 
-  function changeAutoRefresh(event) {
-    autoRefresh = preferences.autoRefresh = event.currentTarget.checked;
+  function toggleLive() {
+    autoRefresh = preferences.autoRefresh = !autoRefresh;
+    if (autoRefresh) void refresh(true);
+  }
+
+  async function copyLine(raw) {
+    try {
+      await copyText(raw);
+      toast("Строка скопирована");
+    } catch {
+      toast("Не получилось скопировать", true);
+    }
   }
 
   async function copyLogs() {
     try {
-      await copyText(logbox.innerText);
+      await copyText(lines.join("\n"));
       toast("Лог скопирован");
     } catch {
       toast("Не получилось скопировать", true);
@@ -118,41 +154,70 @@
 
 <SystemNav current="logs" />
 
-<header class="section-head">
-  <h1>Журнал</h1>
-  <div class="seg" role="group" aria-label="Источник логов">
-    {#each sources as [id, label] (id)}
-      <button type="button" class:on={source === id} aria-pressed={source === id} onclick={() => selectSource(id)}>
-        {label}
+<section class="logc-shell" aria-label="Журнал">
+  <header class="logc-head">
+    <div class="logc-head-left">
+      <h1 class="logc-title">Журнал</h1>
+      <div class="seg" role="group" aria-label="Источник логов">
+        {#each sources as [id, label] (id)}
+          <button type="button" class:on={source === id} aria-pressed={source === id} onclick={() => selectSource(id)}>
+            {label}
+          </button>
+        {/each}
+      </div>
+      <button type="button" class="logc-live" class:on={autoRefresh} aria-pressed={autoRefresh} onclick={toggleLive}>
+        <span class="logc-live-dot" aria-hidden="true"></span>
+        <span>{autoRefresh ? "LIVE" : "ПАУЗА"}</span>
       </button>
-    {/each}
-  </div>
-</header>
-
-<section class={["card", styles.card]}>
-  <div class={styles.toolbar}>
-    <label class={styles.search}>
-      {@html icon("search")}
-      <input type="search" aria-label="Найти в логе" placeholder="Поиск по логам" value={query} oninput={search} autocomplete="off">
-    </label>
-    <div class="seg" role="group" aria-label="Фильтр">
-      <button type="button" class:on={levelFilter === "all"} onclick={() => { levelFilter = "all"; }}>Все</button>
-      <button type="button" class:on={levelFilter === "voice"} onclick={() => { levelFilter = "voice"; }}>Голос</button>
-      <button type="button" class:on={levelFilter === "err"} onclick={() => { levelFilter = "err"; }}>Ошибки</button>
     </div>
-    <label class="sw">
-      <input type="checkbox" checked={autoRefresh} onchange={changeAutoRefresh}>
-      <span class="tr"></span>
-      Авто
+
+    <div class="logc-actions">
+      <button class="btn sm" type="button" onclick={copyLogs}>{@html icon("copy")}<span>Копировать</span></button>
+      <button class="btn sm ghost" type="button" onclick={downloadLogs} aria-label="Скачать лог">{@html icon("download")}<span>Скачать</span></button>
+    </div>
+  </header>
+
+  <div class="logc-tools">
+    <label class="logc-search">
+      {@html icon("search")}
+      <input type="search" aria-label="Найти в логе" placeholder="Поиск по логам…" value={query} oninput={search} autocomplete="off">
     </label>
-    <button class="btn sm" type="button" onclick={copyLogs}>{@html icon("copy")}Копировать</button>
-    <button class="btn sm ghost" type="button" onclick={downloadLogs} aria-label="Скачать лог">{@html icon("download")}Скачать</button>
+
+    <div class="logc-tools-right">
+      <div class="seg" role="group" aria-label="Фильтр">
+        <button type="button" class:on={levelFilter === "all"} onclick={() => { levelFilter = "all"; }}>
+          <span>Все</span>
+          <span class="logc-cnt">{allCount}</span>
+        </button>
+        <button type="button" class:on={levelFilter === "voice"} onclick={() => { levelFilter = "voice"; }}>
+          <span>Голос</span>
+          <span class="logc-cnt">{voiceCount}</span>
+        </button>
+        <button type="button" class:on={levelFilter === "err"} onclick={() => { levelFilter = "err"; }}>
+          <span>Ошибки</span>
+          <span class="logc-cnt">{errCount}</span>
+        </button>
+      </div>
+      <button class="btn sm ghost logc-wrap-btn" type="button" onclick={() => { wrapLines = !wrapLines; }}>
+        {wrapLines ? "Перенос: вкл" : "Перенос: выкл"}
+      </button>
+    </div>
   </div>
-  <div class={styles.logbox} bind:this={logbox}>
-    {#each entries as { key, time, message, level } (key)}
-      <div class={[styles.line, styles[level]]}><span class={styles.time}>{time}</span>{message}</div>
+
+  <div class="logc-stream" bind:this={logbox}>
+    {#each entries as entry (entry.key)}
+      <button type="button" class={["logc-row", `sev-${entry.sev}`, { nowrap: !wrapLines }]}
+        title="Нажмите, чтобы скопировать строку" onclick={() => copyLine(entry.raw)}>
+        <span class="logc-time">{entry.time}</span>
+        <span class={["logc-sev", `sev-${entry.sev}`]}>{entry.sev === "bad" ? "ERR" : entry.sev.toUpperCase()}</span>
+        <span class="logc-msg">
+          {#each splitHighlight(entry.message, query) as seg}
+            {#if seg.hit}<mark>{seg.text}</mark>{:else}{seg.text}{/if}
+          {/each}
+        </span>
+      </button>
     {:else}
-      <p class={["empty", styles.empty]}>{emptyText}</p>
+      <p class="logc-empty">{emptyText}</p>
     {/each}
   </div>
 </section>
