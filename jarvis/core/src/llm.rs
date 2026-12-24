@@ -14,12 +14,12 @@ fn configured<'a>(s:&'a Settings,id:&str)->&'a str {
 
 pub const MEMORY_PROVIDERS: [&str; 4] = ["chatgpt", "grok", "gemini", "openai"];
 pub const GROK_TEXT_MODEL: &str = "grok-4.7";
-pub const GEMINI_TEXT_MODEL: &str = "gemini-3.6-flash";
+pub const GEMINI_TEXT_MODEL: &str = "gemini-3.1-flash-lite";
 pub const GEMINI_FALLBACK_MODELS: &[&str] = &[
+    "gemini-3.1-flash-lite",
+    "gemini-3-flash-preview",
     "gemini-3.6-flash",
     "gemini-3.5-flash-lite",
-    "gemini-3.5-flash",
-    "gemini-3-flash-preview",
 ];
 
 pub fn memory_available(host: &Host, settings: &Settings, provider: &str) -> bool {
@@ -333,7 +333,7 @@ fn gemini_stream_client(proxy: Option<&crate::vpn::Proxy>) -> Result<reqwest::Cl
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(8))
-        .timeout(Duration::from_secs(60));
+        .timeout(Duration::from_secs(18));
     if let Some((ref socks, ref user, ref pass)) = tun_key {
         let p = reqwest::Proxy::all(format!("socks5h://{socks}"))
             .map_err(|e| e.to_string())?
