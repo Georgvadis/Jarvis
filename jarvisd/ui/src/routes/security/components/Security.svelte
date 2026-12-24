@@ -14,6 +14,9 @@
   let confirmLanOpen = $state(false);
   let checks = $state.raw(S.security);
 
+  let openCount = $derived((checks || []).filter((c) => c.open).length);
+  let closedCount = $derived((checks || []).length - openCount);
+
   async function changePassword(event) {
     event.preventDefault();
     if (changingPassword) return;
@@ -54,77 +57,93 @@
 
 <SystemNav current="security" />
 
-<header class="ph">
-  <h1>Бэкап и доступ</h1>
-  <button class="btn sm ghost" type="button" onclick={() => wizOpen(0)}>
-    {@html icon("wand")}<span>Мастер настройки</span>
-  </button>
-</header>
+<section class={["vault-room", { open: !lanOnly }]} aria-label="Бэкап и доступ">
+  <aside class="vault-rail">
+    <div class="vault-shield-orb" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l7 3v5c0 4.8-3 8.8-7 10-4-1.2-7-5.2-7-10V6l7-3z" />
+        {#if lanOnly}
+          <path d="M9 12.2l2 2 4-4.2" />
+        {:else}
+          <path d="M12 8.5v4" />
+          <path d="M12 15.5h.01" />
+        {/if}
+      </svg>
+    </div>
 
-<div class="bento-2">
-  <section class="card bento-card">
-    <h2>{@html icon("archive")} Резервная копия</h2>
-    <Backup />
-  </section>
+    <h1 class="vault-title">{lanOnly ? "Периметр защищён" : "Открытый доступ"}</h1>
+    <p class="vault-meta">{openCount} открыто · {closedCount} закрыто · v{S.speaker?.version || "1.0.0"}</p>
 
-  <section class="card bento-card">
-    <h2>{@html icon("refresh")} Обновления</h2>
-    <Updates />
-  </section>
+    <div class="vault-lan-box">
+      <label class="sw vault-sw">
+        <input type="checkbox" checked={lanOnly} disabled={changingAccess} onchange={changeAccess}>
+        <span class="tr"></span>
+        Только из LAN
+        {@html tip("Настройки открываются только с устройств в вашей Wi-Fi сети. После 5 неверных паролей вход временно блокируется.")}
+      </label>
 
-  <section class="card bento-card">
-    <h2>{@html icon("lock")} Пароль и сеть</h2>
-    <form class="studio-stack" onsubmit={changePassword}>
-      <div class="grid g2">
+      {#if confirmLanOpen}
+        <div class="vault-confirm" role="alert">
+          <span>Разрешить вход не только из домашней сети?</span>
+          <div class="vault-confirm-actions">
+            <button class="btn danger sm" type="button" disabled={changingAccess} onclick={() => applyAccess(false)}>
+              {@html icon("check")}Разрешить
+            </button>
+            <button class="btn ghost sm" type="button" disabled={changingAccess} onclick={() => { confirmLanOpen = false; }}>
+              {@html icon("x")}Отмена
+            </button>
+          </div>
+        </div>
+      {/if}
+    </div>
+
+    <button class="btn sm ghost vault-wiz-btn" type="button" onclick={() => wizOpen(0)}>
+      {@html icon("wand")}<span>Мастер настройки</span>
+    </button>
+  </aside>
+
+  <div class="vault-stack">
+    <section class="vault-card">
+      <h2 class="vault-card-title">{@html icon("archive")} Резервная копия</h2>
+      <Backup />
+    </section>
+
+    <section class="vault-card">
+      <h2 class="vault-card-title">{@html icon("refresh")} Обновления</h2>
+      <Updates />
+    </section>
+
+    <section class="vault-card">
+      <h2 class="vault-card-title">{@html icon("lock")} Пароль и служебные входы</h2>
+      <form class="vault-pw-grid" onsubmit={changePassword}>
         <div class="f">
-          <label for="pw-old">Текущий пароль</label>
+          <label for="pw-old">Текущий</label>
           <input type="password" id="pw-old" autocomplete="current-password" bind:value={currentPassword} disabled={changingPassword}>
         </div>
         <div class="f">
           <label for="pw-new">Новый {@html tip("Минимум 6 символов.")}</label>
           <input type="password" id="pw-new" autocomplete="new-password" bind:value={newPassword} disabled={changingPassword}>
         </div>
-      </div>
-      <div><button class="btn sm primary" type="submit" disabled={changingPassword}>{@html icon("save")}Сменить пароль</button></div>
-    </form>
+        <button class="btn sm primary vault-pw-btn" type="submit" disabled={changingPassword}>
+          {@html icon("save")}Сменить
+        </button>
+      </form>
 
-    <div class="nav-sep"></div>
+      <div class="vault-sep"></div>
 
-    <div class="studio-stack">
-      <label class="sw">
-        <input type="checkbox" checked={lanOnly} disabled={changingAccess} onchange={changeAccess}>
-        <span class="tr"></span>
-        Только из домашней сети
-        {@html tip("Настройки открываются только с устройств в вашей Wi-Fi сети. После 5 неверных паролей вход временно блокируется.")}
-      </label>
-      {#if confirmLanOpen}
-        <div class="inline-confirm" role="alert">
-          <span>Разрешить вход не только из домашней сети?</span>
-          <button class="btn danger sm" type="button" disabled={changingAccess} onclick={() => applyAccess(false)}>
-            {@html icon("check")}Разрешить
-          </button>
-          <button class="btn ghost sm" type="button" disabled={changingAccess} onclick={() => { confirmLanOpen = false; }}>
-            {@html icon("x")}Отмена
-          </button>
-        </div>
-      {/if}
-    </div>
-  </section>
-
-  <section class="card bento-card bento-full">
-    <h2>{@html icon("radar")} Служебные входы</h2>
-    <div class="checks">
-      {#each checks as check}
-        <div class="check">
-          <div class="body">
-            <b>{check.title}</b>
-            <small>{check.hint}</small>
+      <div class="vault-audits">
+        {#each checks as check}
+          <div class="vault-audit-row">
+            <div class="vault-audit-copy">
+              <b>{check.title}</b>
+              <small>{check.hint}</small>
+            </div>
+            <span class={["vault-st-pill", check.open ? "warn" : "ok"]}>{check.open ? "открыт" : "закрыт"}</span>
           </div>
-          <span class={["st", check.open ? "warn" : "ok"]}>{check.open ? "открыт" : "закрыт"}</span>
-        </div>
-      {:else}
-        <p class="note">Проверять нечего</p>
-      {/each}
-    </div>
-  </section>
-</div>
+        {:else}
+          <p class="note">Проверять нечего</p>
+        {/each}
+      </div>
+    </section>
+  </div>
+</section>
