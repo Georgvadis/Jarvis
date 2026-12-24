@@ -814,9 +814,10 @@
               shadowMesh.scale.set(shS, shS, 1);
             }
 
+            const mixamoPlaying = Boolean(activeMixamo && now < activeMixamoUntil && !reduceMotion);
             if (modelRoot) {
               modelRoot.position.x = walkX;
-              modelRoot.position.y = baseModelY + actJumpY;
+              modelRoot.position.y = baseModelY + (mixamoPlaying ? 0 : actJumpY);
               const wantZ = promptRef && !reduceMotion ? 0.14 : 0;
               approachZ += (wantZ - approachZ) * Math.min(1, dt * 4.2);
               modelRoot.position.z = approachZ;
@@ -858,7 +859,6 @@
               ? { hipX: 0, hipYaw: 0, hipRoll: 0, spineRoll: 0, chestYaw: 0, chestPitch: 0, shoulderLift: 0, headBob: 0, armSwayZ: 0, armSwayX: 0, kneeL: 0, kneeR: 0 }
               : computeContrapposto(elapsed, walkBlend, musicRef, nightRef);
 
-            const mixamoPlaying = Boolean(activeMixamo && now < activeMixamoUntil && !reduceMotion);
             const mixamoWeight = mixamoPlaying
               ? Math.min(1, (now - activeMixamoStart) / 280, (activeMixamoUntil - now) / 300)
               : 0;
@@ -872,6 +872,7 @@
             }
 
             if (!usingVrma && mixamoWeight < 0.95) {
+              vrm.humanoid?.resetNormalizedPose?.();
               // Procedural humanoid stride + ankle pitch + hip/chest counter-twist
               const actDance = actNow === "dance" ? 1 : 0;
               const actFight = actNow === "fight" ? 1 : 0;

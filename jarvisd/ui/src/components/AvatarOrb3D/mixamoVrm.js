@@ -83,10 +83,14 @@ export async function loadMixamoClip(buffer, THREE, FBXLoader) {
     if (!bones.has(norm)) bones.set(norm, obj);
   });
 
-  // Snapshot rest world rotations BEFORE evaluating the animation
-  const restWorld = new Map();
+  // Snapshot rest world rotations & parent rest world rotations BEFORE evaluating the animation
+  const restData = new Map();
   for (const [key, bone] of bones) {
-    restWorld.set(key, bone.getWorldQuaternion(new THREE.Quaternion()));
+    const restRotInv = bone.getWorldQuaternion(new THREE.Quaternion()).invert();
+    const parentRestWorld = bone.parent
+      ? bone.parent.getWorldQuaternion(new THREE.Quaternion())
+      : new THREE.Quaternion();
+    restData.set(key, { restRotInv, parentRestWorld });
   }
 
   const mixer = new THREE.AnimationMixer(scene);
@@ -108,9 +112,25 @@ export async function loadMixamoClip(buffer, THREE, FBXLoader) {
     action,
     duration: Math.max(0.1, Number(clip.duration) || 1),
     bones,
-    restWorld,
+    restData,
     dispose,
   };
+}
+
+/**
+ * Official Pixiv Mixamo -> VRM normalized bone quaternion formula.
+ * @param {any} parentRestWorld
+ * @param {any} mixLocalQuat
+ * @param {any} restRotInv
+ * @param {boolean} isVrm0
+ * @param {any} outQuat
+ */
+export function retargetMixamoQuaternion(parentRestWorld, mixLocalQuat, restRotInv, isVrm0, outQuat) {
+  outQuat.copy(parentRestWorld).multiply(mixLocalQuat).multiply(restRotInv);
+  if (isVrm0) {
+    outQuat.set(-outQuat.x, outQuat.y, -outQuat.z, outQuat.w);
+  }
+  return outQuat;
 }
 
 /**
@@ -124,32 +144,19 @@ export async function loadMixamoClip(buffer, THREE, FBXLoader) {
 export function applyMixamoToVrm(clipState, vrm, timeSec, weight, THREE) {
   if (!clipState || !vrm?.humanoid || weight <= 0.001) return;
   const clampedW = Math.max(0, Math.min(1, weight));
+  const isVrm0 = vrm?.meta?.metaVersion === "0";
   clipState.action.time = ((timeSec % clipState.duration) + clipState.duration) % clipState.duration;
   clipState.mixer.update(0);
-  clipState.scene.updateMatrixWorld(true);
 
-  vrm.scene.updateMatrixWorld(true);
-  const rootInv = vrm.scene.getWorldQuaternion(new THREE.Quaternion()).invert();
-  const mixCur = new THREE.Quaternion();
-  const delta = new THREE.Quaternion();
-  const parentWorld = new THREE.Quaternion();
-  const parentInRoot = new THREE.Quaternion();
   const targetLocal = new THREE.Quaternion();
 
   for (const [mixKey, vrmBoneName] of Object.entries(MIXAMO_TO_VRM)) {
     const mixBone = clipState.bones.get(mixKey);
-    const mixRest = clipState.restWorld.get(mixKey);
+    const rest = clipState.restData.get(mixKey);
     const vrmBone = vrm.humanoid.getNormalizedBoneNode?.(vrmBoneName);
-    if (!mixBone || !mixRest || !vrmBone || !vrmBone.parent) continue;
+    if (!mixBone || !rest || !vrmBone) continue;
 
-    mixBone.getWorldQuaternion(mixCur);
-    delta.copy(mixCur).multiply(mixRest.clone().invert());
-
-    vrmBone.parent.updateMatrixWorld(true);
-    vrmBone.parent.getWorldQuaternion(parentWorld);
-    parentInRoot.copy(rootInv).multiply(parentWorld);
-    targetLocal.copy(parentInRoot).invert().multiply(delta);
-
+    retargetMixamoQuaternion(rest.parentRestWorld, mixBone.quaternion, rest.restRotInv, isVrm0, targetLocal);
     vrmBone.quaternion.slerp(targetLocal, clampedW);
   }
 }

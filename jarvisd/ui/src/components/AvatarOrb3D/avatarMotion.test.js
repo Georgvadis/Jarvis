@@ -8,7 +8,7 @@ import {
   computeContrapposto,
   createSaccadeController,
 } from "./avatarMotion.js";
-import { MIXAMO_TO_VRM, stripMixamoPrefix } from "./mixamoVrm.js";
+import { MIXAMO_TO_VRM, retargetMixamoQuaternion, stripMixamoPrefix } from "./mixamoVrm.js";
 
 test("buildSpeechTrack maps Russian/Latin vowels and detects punctuation mood", () => {
   const q = buildSpeechTrack("Привет, как дела?");
@@ -76,4 +76,35 @@ test("mixamoVrm strips Mixamo prefixes and maps full humanoid skeleton", () => {
   assert.equal(MIXAMO_TO_VRM.LeftArm, "leftUpperArm");
   assert.equal(MIXAMO_TO_VRM.RightHandIndex1, "rightIndexProximal");
   assert.ok(Object.keys(MIXAMO_TO_VRM).length >= 50);
+});
+
+test("retargetMixamoQuaternion maps rest to identity and flips X/Z for VRM0", () => {
+  const mkQ = (x = 0, y = 0, z = 0, w = 1) => ({
+    x, y, z, w,
+    copy(q) { this.x = q.x; this.y = q.y; this.z = q.z; this.w = q.w; return this; },
+    set(nx, ny, nz, nw) { this.x = nx; this.y = ny; this.z = nz; this.w = nw; return this; },
+    multiply(b) {
+      const ax = this.x, ay = this.y, az = this.z, aw = this.w;
+      const bx = b.x, by = b.y, bz = b.z, bw = b.w;
+      this.x = ax * bw + aw * bx + ay * bz - az * by;
+      this.y = ay * bw + aw * by + az * bx - ax * bz;
+      this.z = az * bw + aw * bz + ax * by - ay * bx;
+      this.w = aw * bw - ax * bx - ay * by - az * bz;
+      return this;
+    },
+  });
+
+  // Identity rest -> identity output for both VRM1 and VRM0
+  const id1 = retargetMixamoQuaternion(mkQ(), mkQ(), mkQ(), false, mkQ());
+  const id0 = retargetMixamoQuaternion(mkQ(), mkQ(), mkQ(), true, mkQ());
+  assert.deepEqual([id1.x, id1.y, id1.z, id1.w], [0, 0, 0, 1]);
+  assert.deepEqual([id0.x, id0.y, id0.z, id0.w], [-0, 0, -0, 1]);
+
+  // Non-identity rotation -> VRM0 negates X and Z while preserving Y and W
+  const r1 = retargetMixamoQuaternion(mkQ(), mkQ(0.2, 0.3, 0.4, 0.8), mkQ(), false, mkQ());
+  const r0 = retargetMixamoQuaternion(mkQ(), mkQ(0.2, 0.3, 0.4, 0.8), mkQ(), true, mkQ());
+  assert.equal(r0.x, -r1.x);
+  assert.equal(r0.y, r1.y);
+  assert.equal(r0.z, -r1.z);
+  assert.equal(r0.w, r1.w);
 });
