@@ -144,8 +144,7 @@
   }
 </script>
 
-<section class="card bento-card">
-  <h2>{@html icon("cloud")} Яндекс Диск и фон</h2>
+<div class="halo-cloud-panel">
   <div class="studio-stack">
     {#if result?.connected}
       <div class="cn-ok">
@@ -221,4 +220,4 @@
       <div><button type="button" class="btn" disabled={reading} onclick={refresh}>{@html icon("refresh")}Повторить</button></div>
     {/if}
   </div>
-</section>
+</div>

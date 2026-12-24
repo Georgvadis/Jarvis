@@ -5,7 +5,6 @@
 
 <SystemNav current="training" />
 
-<header class="section-head"><h1>Обучение слова</h1></header>
 {#if enabled}
   <div class="studio-stack">
     {#await import("./Training.svelte") then { default: Training }}

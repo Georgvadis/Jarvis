@@ -10,9 +10,38 @@
 
   function sampleInstructions(count, word) {
     const label = word?.trim() || defaultPhrase;
-    if (count === totalSamples) return "Все записи готовы — нажмите «Обучить модель».";
+    if (count === totalSamples) return "Все записи готовы — нажмите на сферу, чтобы обучить модель.";
     if (count >= positives) return `Фон ${count - positives + 1} из ${negatives}: скажите обычную фразу без «${label}».`;
-    return `Дубль ${count + 1} из ${positives}: нажмите «Записать» и скажите «${label}».`;
+    return `Дубль ${count + 1} из ${positives}: нажмите на сферу и скажите «${label}».`;
+  }
+
+  function ringArcPath(index, total) {
+    const cx = 110;
+    const cy = 110;
+    const r = 92;
+    const step = (Math.PI * 2) / total;
+    const gap = 0.09;
+    const a0 = -Math.PI / 2 + index * step + gap / 2;
+    const a1 = -Math.PI / 2 + (index + 1) * step - gap / 2;
+    const x0 = cx + r * Math.cos(a0);
+    const y0 = cy + r * Math.sin(a0);
+    const x1 = cx + r * Math.cos(a1);
+    const y1 = cy + r * Math.sin(a1);
+    return `M ${x0.toFixed(1)} ${y0.toFixed(1)} A ${r} ${r} 0 0 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`;
+  }
+
+  function peakToNorm(val) {
+    if (!val || val <= 0) return 0.08;
+    const norm = Math.sqrt(Math.min(val, 6000) / 6000);
+    return Math.max(0.08, Math.min(1, norm));
+  }
+
+  function barH(val) {
+    return Math.round(peakToNorm(val) * 26);
+  }
+
+  function barY(val) {
+    return 27 - barH(val);
   }
 </script>
 
@@ -22,7 +51,6 @@
   import { api, icon, toast, upload } from "#helpers/core.js";
   import { reload, speaker } from "#state/panelState.js";
   import { PROFILES, loadWakeProfiles, modelLabel, recordWakeSample, selectWakeProfile, wakeSampleUrl } from "#helpers/wake-training.js";
-  import styles from "./WakeTraining.module.css";
 
   const controller = new AbortController();
   const { signal } = controller;
@@ -54,11 +82,10 @@
     return Math.max(6, Math.min(100, Math.round(norm * 100)));
   }
 
-  let thresholdPct = $derived(peakToPct(micThreshold));
+  let thresholdY = $derived(barY(micThreshold));
 
   let assistants = $derived($speaker?.profiles || []);
   let complete = $derived(samples.length === totalSamples);
-  let progressPct = $derived(Math.round((samples.length / totalSamples) * 100));
   let instructions = $derived(
     busy === "train" ? "Обучаю и проверяю модель…" : prompt || sampleInstructions(samples.length, phrase),
   );
@@ -279,190 +306,206 @@
 {:else if !data}
   <div class="card plg-empty" role="status"><span class="spin"></span><p class="muted">Загружаю фразы…</p></div>
 {:else}
-  <div class="bento-2">
-    <section class="card bento-card">
-      <h2>{@html icon("mic")} Сохранённые слова</h2>
-      <div class={["studio-stack", styles.fields]}>
-        <div class="f">
-          <label for="wake-pick">Общее слово колонки</label>
-          <select id="wake-pick" value={data.selected} disabled={!!busy} onchange={changeProfile}>
+  <section class={["halo-stage", { recording: recordingLive, complete }]} aria-label="Обучение слова">
+    {#if assistants.length}
+      <div class="halo-assts" role="group" aria-label="Выбор персонажа">
+        {#each assistants as asst (asst.id)}
+          <button
+            type="button"
+            class="halo-asst-pill"
+            class:on={assignProfileId === asst.id}
+            disabled={!!busy || samples.length > 0}
+            onclick={() => pickAssistant(asst)}
+          >
+            <span class={"av sm c" + (asst.color || 1)} class:av-img={Boolean(asst.avatar)}>
+              {#if asst.avatar}<img src={asst.avatar} alt="">{:else}{(asst.name || "?").trim()[0] || "?"}{/if}
+            </span>
+            <span>{asst.name}</span>
+          </button>
+        {/each}
+      </div>
+    {/if}
+
+    <div class="halo-phrase-wrap">
+      <input
+        id="wake-phrase"
+        class="halo-phrase-input"
+        type="text"
+        maxlength="48"
+        autocomplete="off"
+        aria-label="Слово или фраза"
+        placeholder="Например: Рюк"
+        bind:this={phraseInput}
+        bind:value={phrase}
+        readonly={!!busy || samples.length > 0}
+      >
+    </div>
+
+    <p class="halo-hint" role="status">{instructions}</p>
+
+    {#if data.training}
+      <div class="halo-orb-wrap">
+        <div class="halo-glow" aria-hidden="true"></div>
+        <svg class="halo-ring" viewBox="0 0 220 220" role="group" aria-label="Записанные дубли">
+          {#each Array.from({ length: totalSamples }, (_, idx) => idx) as idx (idx)}
+            {@const recorded = idx < samples.length}
+            {@const isNeg = idx >= positives}
+            {#if recorded && !busy}
+              <path
+                d={ringArcPath(idx, totalSamples)}
+                class={["halo-seg", { rec: true, neg: isNeg, sel: reviewed === idx }]}
+                role="button"
+                tabindex="0"
+                aria-label={sampleLabel(idx)}
+                onclick={() => listen(idx)}
+                onkeydown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); listen(idx); } }}
+              >
+                <title>{sampleLabel(idx)}</title>
+              </path>
+            {:else}
+              <path
+                d={ringArcPath(idx, totalSamples)}
+                class={["halo-seg", { rec: recorded, neg: isNeg, sel: recorded && reviewed === idx }]}
+              >
+                <title>{sampleLabel(idx)}</title>
+              </path>
+            {/if}
+          {/each}
+        </svg>
+
+        <button
+          class="halo-orb-btn"
+          type="button"
+          disabled={!!busy}
+          onclick={() => (complete ? train() : record(samples.length))}
+        >
+          {@html icon(complete ? "sparkles" : "mic")}
+          <span class="halo-orb-count">{samples.length}/{totalSamples}</span>
+          <span class="halo-orb-lbl">
+            {#if busy === "record"}Запись…{:else if busy === "train"}Обучаю…{:else if complete}Обучить{:else if samples.length >= positives}Фон{:else}Записать{/if}
+          </span>
+        </button>
+      </div>
+
+      <div class="halo-capsule">
+        <span
+          class="halo-dot"
+          class:on={micHeard}
+          class:rec={recordingLive}
+          class:off={!micOnline}
+          title={!micOnline ? "Микрофон недоступен" : micHeard ? "Слышу голос" : "Микрофон колонки"}
+        ></span>
+
+        <svg class="halo-wave" viewBox="0 0 240 28" preserveAspectRatio="none" aria-label="Уровень микрофона колонки">
+          <line class="halo-thresh" x1="0" y1={thresholdY} x2="240" y2={thresholdY}></line>
+          {#each micHistory as val, i (i)}
+            <rect
+              class="halo-bar"
+              class:hot={val >= micThreshold}
+              x={i * 6.66}
+              y={barY(val)}
+              width="4.2"
+              height={barH(val)}
+              rx="2"
+            ></rect>
+          {/each}
+        </svg>
+
+        <span class="halo-peak">{micPeak}</span>
+
+        {#if samples.length > 0}
+          <button
+            class="btn sm ghost"
+            type="button"
+            disabled={!!busy}
+            onclick={() => record(reviewed)}
+            title={`Перезаписать ${sampleLabel(reviewed)}`}
+          >
+            {@html icon("refresh")}
+          </button>
+          <button
+            class="ib danger"
+            type="button"
+            disabled={!!busy}
+            title="Сбросить все записи"
+            aria-label="Сбросить все записи"
+            onclick={resetSamples}
+          >
+            {@html icon("trash")}
+          </button>
+        {/if}
+      </div>
+
+      {#if previewUrl}
+        <div class="halo-preview">
+          <span class="meta">{sampleLabel(reviewed)}</span>
+          <audio bind:this={audio} src={previewUrl} controls preload="metadata"></audio>
+        </div>
+      {/if}
+    {/if}
+
+    <div class="halo-shelf-wrap">
+      <div class="halo-shelf-head">
+        <h2 class="halo-shelf-title">{@html icon("mic")} Сохранённые слова</h2>
+        <div class="halo-shelf-tools">
+          <select id="wake-pick" class="halo-select" aria-label="Общее слово колонки" value={data.selected} disabled={!!busy} onchange={changeProfile}>
             {#each data.profiles as profile (profile.id)}
               <option value={profile.id}>{modelLabel(profile)}</option>
             {/each}
           </select>
-        </div>
-
-        {#if savedCustom.length}
-          <div class={styles.savedList}>
-            {#each savedCustom as profile (profile.id)}
-              {@const res = results.get(profile.id)}
-              {@const linked = assignedTo(profile.id)}
-              <div class={styles.savedRow}>
-                <div class={styles.savedMeta}>
-                  <b class={styles.savedPhrase}>{profile.phrase}</b>
-                  <div class={styles.savedBadges}>
-                    {#if profile.id === data.selected}
-                      <span class="chip">Общее</span>
-                    {/if}
-                    {#each linked as a (a.id)}
-                      <span class="chip">{a.name}</span>
-                    {/each}
-                    {#if res}
-                      <span class={["badge", res.tone === "ok" ? "ok" : res.tone === "bad" ? "bad" : "acc"]}>{res.text}</span>
-                    {/if}
-                  </div>
-                </div>
-                <div class={styles.savedActs}>
-                  {#if data.training}
-                    <button class="btn sm ghost" type="button" disabled={!!busy} onclick={() => testProfile(profile)}>
-                      {@html icon("mic")} Проверить
-                    </button>
-                  {/if}
-                  {#if confirmRemoveId === profile.id}
-                    <button class="ib danger" type="button" disabled={!!busy} aria-label="Подтвердить удаление" onclick={() => removeProfile(profile)}>
-                      {@html icon("check")}
-                    </button>
-                    <button class="ib" type="button" disabled={!!busy} aria-label="Отмена" onclick={() => { confirmRemoveId = ""; }}>
-                      {@html icon("x")}
-                    </button>
-                  {:else}
-                    <button class="ib danger" type="button" disabled={!!busy} title="Удалить модель" aria-label="Удалить модель" onclick={() => { confirmRemoveId = profile.id; }}>
-                      {@html icon("trash")}
-                    </button>
-                  {/if}
-                </div>
-              </div>
-            {/each}
-          </div>
-        {:else}
-          <p class="empty-msg">Обученные слова появятся здесь — их можно привязать к конкретным персонажам.</p>
-        {/if}
-      </div>
-    </section>
-
-    <section class="card bento-card">
-      <h2>{@html icon("sparkles")} Обучить слово</h2>
-      <div class={["studio-stack", styles.fields]}>
-        {#if assistants.length}
-          <div class="f">
-            <span class="lbl">Для персонажа</span>
-            <div class={styles.asstPicks}>
-              {#each assistants as asst (asst.id)}
-                <button
-                  type="button"
-                  class={styles.asstPick}
-                  class:on={assignProfileId === asst.id}
-                  disabled={!!busy || samples.length > 0}
-                  onclick={() => pickAssistant(asst)}
-                >
-                  <span class={"av sm c" + (asst.color || 1)} class:av-img={Boolean(asst.avatar)}>
-                    {#if asst.avatar}<img src={asst.avatar} alt="">{:else}{(asst.name || "?").trim()[0] || "?"}{/if}
-                  </span>
-                  <span>{asst.name}</span>
-                </button>
-              {/each}
-            </div>
-          </div>
-        {/if}
-
-        <div class="f">
-          <label for="wake-phrase">Слово или фраза</label>
-          <input id="wake-phrase" type="text" maxlength="48" autocomplete="off" placeholder="Например: Рюк или Аянами"
-            bind:this={phraseInput} bind:value={phrase} readonly={!!busy || samples.length > 0}>
-        </div>
-
-        {#if data.training}
-          <div class={styles.recorder}>
-            <div class={styles.stage} class:live={recordingLive} class:done={complete}>
-              <div class={styles.stageTop}>
-                <span class={styles.stageIcon}>{@html icon(complete ? "check" : "mic")}</span>
-                <p class={styles.stageText} role="status">{instructions}</p>
-                <span class={styles.stageCount}>{samples.length}/{totalSamples}</span>
-              </div>
-
-              <div class={styles.micBox} aria-label="Уровень микрофона колонки">
-                <div class={styles.micHead}>
-                  <span class={styles.micDot} class:on={micHeard} class:off={!micOnline}></span>
-                  <span class={styles.micLabel}>
-                    {!micOnline ? "Микрофон недоступен" : micHeard ? "Слышу голос" : "Микрофон колонки"}
-                  </span>
-                  <span class={styles.micVal}>{micPeak}</span>
-                </div>
-                <div class={styles.micWave}>
-                  <span class={styles.micThresh} style:bottom={`${thresholdPct}%`} title={`Порог речи: ${micThreshold}`}></span>
-                  {#each micHistory as val, i (i)}
-                    <span
-                      class={styles.micBar}
-                      class:hot={val >= micThreshold}
-                      style:height={`${peakToPct(val)}%`}
-                    ></span>
-                  {/each}
-                </div>
-              </div>
-
-              <div class={styles.slots} role="group" aria-label="Записанные дубли">
-                {#each Array.from({ length: totalSamples }, (_, idx) => idx) as idx (idx)}
-                  {@const recorded = idx < samples.length}
-                  {@const isNeg = idx >= positives}
-                  <button
-                    type="button"
-                    class={styles.slot}
-                    class:rec={recorded}
-                    class:neg={isNeg}
-                    class:sel={recorded && reviewed === idx}
-                    disabled={!recorded || !!busy}
-                    title={sampleLabel(idx)}
-                    aria-label={sampleLabel(idx)}
-                    onclick={() => listen(idx)}
-                  ></button>
-                {/each}
-              </div>
-
-              <div class={styles.bar}><span style:width={`${progressPct}%`}></span></div>
-            </div>
-
-            <div class="row">
-              {#if !complete}
-                <button class="btn primary" type="button" disabled={!!busy} onclick={() => record(samples.length)}>
-                  {@html icon("mic")}
-                  <span>{busy === "record" ? "Записываю…" : samples.length < positives ? `Записать слово (${samples.length + 1}/${positives})` : `Записать фон (${samples.length - positives + 1}/${negatives})`}</span>
-                </button>
-              {:else}
-                <button class="btn primary" type="button" disabled={!!busy} onclick={train}>
-                  {@html icon("sparkles")}
-                  <span>{busy === "train" ? "Обучаю…" : "Обучить модель"}</span>
-                </button>
-              {/if}
-
-              {#if samples.length > 0}
-                <button class="btn ghost" type="button" disabled={!!busy} onclick={() => record(reviewed)} title={`Перезаписать ${sampleLabel(reviewed)}`}>
-                  {@html icon("refresh")} Перезаписать ({sampleLabel(reviewed)})
-                </button>
-                <button class="ib danger" type="button" disabled={!!busy} title="Сбросить все записи" aria-label="Сбросить все записи" onclick={resetSamples}>
-                  {@html icon("trash")}
-                </button>
-              {/if}
-            </div>
-
-            {#if previewUrl}
-              <div class={styles.preview}>
-                <span class="meta">{sampleLabel(reviewed)}</span>
-                <audio bind:this={audio} src={previewUrl} controls preload="metadata"></audio>
-              </div>
-            {/if}
-          </div>
-        {/if}
-
-        <div class="nav-sep"></div>
-
-        <div class={styles.uploadRow}>
-          <label class="btn sm ghost" class:disabled={!!busy || samples.length > 0}>
+          <label class="btn sm ghost halo-upload" class:disabled={!!busy || samples.length > 0}>
             {@html icon("upload")}
-            <span>Загрузить готовую .bin модель</span>
+            <span>Загрузить .bin</span>
             <input type="file" accept=".bin,application/octet-stream" hidden disabled={!!busy || samples.length > 0} onchange={uploadModel}>
           </label>
         </div>
       </div>
-    </section>
-  </div>
+
+      {#if savedCustom.length}
+        <div class="halo-shelf">
+          {#each savedCustom as profile (profile.id)}
+            {@const res = results.get(profile.id)}
+            {@const linked = assignedTo(profile.id)}
+            <div class="halo-word-card">
+              <div class="halo-word-meta">
+                <b>{profile.phrase}</b>
+                <div class="halo-word-badges">
+                  {#if profile.id === data.selected}
+                    <span class="chip">Общее</span>
+                  {/if}
+                  {#each linked as a (a.id)}
+                    <span class="chip">{a.name}</span>
+                  {/each}
+                  {#if res}
+                    <span class={["badge", res.tone === "ok" ? "ok" : res.tone === "bad" ? "bad" : "acc"]}>{res.text}</span>
+                  {/if}
+                </div>
+              </div>
+              <div class="halo-word-acts">
+                {#if data.training}
+                  <button class="btn sm ghost" type="button" disabled={!!busy} onclick={() => testProfile(profile)}>
+                    {@html icon("mic")} Тест
+                  </button>
+                {/if}
+                {#if confirmRemoveId === profile.id}
+                  <button class="ib danger" type="button" disabled={!!busy} aria-label="Подтвердить удаление" onclick={() => removeProfile(profile)}>
+                    {@html icon("check")}
+                  </button>
+                  <button class="ib" type="button" disabled={!!busy} aria-label="Отмена" onclick={() => { confirmRemoveId = ""; }}>
+                    {@html icon("x")}
+                  </button>
+                {:else}
+                  <button class="ib danger" type="button" disabled={!!busy} title="Удалить модель" aria-label="Удалить модель" onclick={() => { confirmRemoveId = profile.id; }}>
+                    {@html icon("trash")}
+                  </button>
+                {/if}
+              </div>
+            </div>
+          {/each}
+        </div>
+      {:else}
+        <p class="empty-msg">Обученные слова появятся здесь — их можно привязать к конкретным персонажам.</p>
+      {/if}
+    </div>
+  </section>
 {/if}

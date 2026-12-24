@@ -18,6 +18,7 @@
   let error = $state("");
   let pending = $state(false);
   let connected = $state(null);
+  let activeTab = $state("records");
   let view = $state.raw(archiveView);
   let autoplay = $state(false);
   let audio = $state();
@@ -179,58 +180,163 @@
 {/if}
 
 {#if data}
-  <div class="bento-2">
-    <section class="card bento-card">
-      <h2>{@html icon("mic")} Короткие записи</h2>
-      <div class="studio-stack">
-        <label class="sw">
+  <section class="halo-archive" aria-label="Архив и дообучение">
+    <header class="halo-archive-head">
+      <div class="halo-archive-title">
+        <h2>{@html icon("archive")} Архив и дообучение</h2>
+        {#if clips.length}<span class="badge">{clips.length}</span>{/if}
+      </div>
+      <div class="seg" role="tablist" aria-label="Разделы архива">
+        <button type="button" role="tab" aria-selected={activeTab === "records"} class:on={activeTab === "records"} onclick={() => { activeTab = "records"; }}>
+          Записи и проверка
+        </button>
+        <button type="button" role="tab" aria-selected={activeTab === "finetune"} class:on={activeTab === "finetune"} onclick={() => { activeTab = "finetune"; }}>
+          Дообучение на ПК
+        </button>
+        <button type="button" role="tab" aria-selected={activeTab === "cloud"} class:on={activeTab === "cloud"} onclick={() => { activeTab = "cloud"; }}>
+          {#if hasCloud}<span class="halo-cloud-dot" aria-hidden="true"></span>{/if}
+          Яндекс Диск
+        </button>
+      </div>
+    </header>
+
+    <div class="halo-tab-pane" hidden={activeTab !== "records"}>
+      <div class="halo-rec-bar">
+        <label class="sw halo-rec-sw">
           <input type="checkbox" checked={data.mode} disabled={busy}
             onchange={(event) => changeSettings(event, "mode", event.currentTarget.checked)}>
           <span class="tr"></span>Собирать примеры
         </label>
-        <div class="f">
-          <label for="train-limit">Лимит на колонке <b class="val">{(data.used_kb / 1024).toFixed(1)} МБ занято</b></label>
-          <select id="train-limit" value={data.limit_mb} disabled={busy}
+
+        <div class="halo-rec-limit">
+          <label for="train-limit">Лимит</label>
+          <select id="train-limit" class="halo-select" value={data.limit_mb} disabled={busy}
             onchange={(event) => changeSettings(event, "limit_mb", Number(event.currentTarget.value))}>
             {#each limitOptions as megabytes (megabytes)}
               <option value={megabytes}>{megabytes} МБ</option>
             {/each}
           </select>
+          <span class="halo-rec-used">{(data.used_kb / 1024).toFixed(1)} МБ занято</span>
         </div>
-        {#if data.max_limit_mb && data.max_limit_mb < 100}
-          <p class="note">Доступно до {data.max_limit_mb} МБ из 100 МБ.</p>
-        {/if}
+
+        <button type="button" class="btn sm ghost halo-rec-cloud-btn" onclick={() => { activeTab = "cloud"; }}>
+          {@html icon("cloud")}
+          <span>{hasCloud ? "Диск подключён" : "Подключить Диск"}</span>
+        </button>
+      </div>
+
+      {#if hasCloud && offload.error}
+        <p class="note err">{offload.error}. Новые записи пока сохраняются на колонке.</p>
+      {:else if data.legacy_kb}
+        <p class="note">Старый архив занимает {(data.legacy_kb / 1024).toFixed(1)} МБ.</p>
+      {:else if hasCloud && (data.remote || offload.running || offload.sent)}
         <p class="note">
-          {hasCloud
-            ? "Проверенные записи и фон выгружаются на Яндекс Диск."
-            : "Подключите Яндекс Диск рядом для автовыгрузки записей."}
-          {hasCloud && data.remote ? ` На Диске: ${data.remote}.` : ""}
+          {data.remote ? `На Диске: ${data.remote}.` : ""}
           {offload.running ? " Выгружаю…" : ""}
           {offload.sent ? ` Выгружено: ${offload.sent}.` : ""}
         </p>
-        {#if hasCloud && offload.error}<p class="note err">{offload.error}. Новые записи пока сохраняются на колонке.</p>{/if}
-        {#if data.legacy_kb}<p class="note">Старый архив занимает {(data.legacy_kb / 1024).toFixed(1)} МБ.</p>{/if}
-      </div>
-    </section>
+      {/if}
 
-    <BackgroundRecording onconnection={handleConnection} />
-
-    <section class="card bento-card">
-      <h2>{@html icon("check")} Проверка записей</h2>
-      <div class="studio-stack">
-        {#if current}
+      {#if current}
+        <div class="halo-review-box">
           {#key clipKey(current)}
             <RecordReview clip={current} remaining={queue.length} {autoplay} {archivePlaying} {busy} onanswer={answer}
               onplay={() => { autoplay = true; stopArchive(); }} />
           {/key}
-        {:else}
-          <div class={styles.done}>{@html icon("done")}<b>Всё проверено</b></div>
+        </div>
+      {:else}
+        <div class="halo-done-row">
+          {@html icon("done")}
+          <b>Всё проверено</b>
+          <span class="muted">· очередь пуста</span>
+        </div>
+      {/if}
+
+      <div class="halo-sep"></div>
+
+      <div class="studio-stack">
+        <audio
+          bind:this={audio}
+          use:archiveAudio
+          preload="none"
+          onplay={() => { archivePlaying = true; }}
+          onpause={() => { archivePlaying = false; }}
+          onended={() => { archivePlaying = false; }}
+          onerror={(e) => {
+            if (selectedKey && e.currentTarget.getAttribute("src")) {
+              toast("Не удалось воспроизвести запись.", true);
+            }
+          }}
+        ></audio>
+        <div class="row halo-filter-row">
+          <div class="seg {styles.filters}" role="group" aria-label="Фильтр записей">
+            {#each filters as [value, name, count] (value)}
+              <button type="button" class:on={view.filter === value} aria-pressed={view.filter === value}
+                onclick={() => saveView({ filter: value, limit: pageSize })}>{name} <small>{count}</small></button>
+            {/each}
+          </div>
+          <span class="spacer"></span>
+          {#if hasCloud}
+            <button class="btn sm ghost" type="button" disabled={busy} onclick={() => run(() => refresh(true))}>Обновить</button>
+          {/if}
+          {#if clips.length}
+            <button class="btn sm ghost danger" type="button" disabled={busy} onclick={() => { confirmClear = true; }}>{@html icon("trash")}Удалить все</button>
+          {/if}
+        </div>
+        {#if confirmClear && clips.length}
+          <div class="inline-confirm" role="alert">
+            <span>{hasCloud ? "Удалить все записи с колонки и Яндекс Диска?" : "Удалить все записи для обучения?"}</span>
+            <button class="btn danger sm" type="button" disabled={busy} onclick={clearRecords}>
+              {@html icon("check")}Удалить все
+            </button>
+            <button class="btn ghost sm" type="button" disabled={busy} onclick={() => { confirmClear = false; }}>
+              {@html icon("x")}Отмена
+            </button>
+          </div>
+        {/if}
+        <div class={styles.list}>
+          {#each visibleClips.slice(0, view.limit) as clip (clipKey(clip))}
+            {@const playing = selectedKey === clipKey(clip) && archivePlaying}
+            <div class={styles.clip}>
+              <button class="ib {styles.play}" class:playing type="button" aria-label={playing ? "Пауза" : "Прослушать"}
+                onclick={() => playClip(clip)}>{@html icon(playing ? "pause" : "play", "solid")}</button>
+              <span class={styles.meta}>
+                <b>
+                  {clipWhen(clip)}
+                  {#if clip.remote}
+                    <span class="on-cloud" title="На Яндекс Диске — колонка докачает при прослушивании"
+                      aria-label="На Яндекс Диске" role="img">{@html icon("cloud")}</span>
+                  {/if}
+                </b>
+                <small>{clipSec(clip).toFixed(1)} с{clipProb(clip) ? ` · ${clipProb(clip)}%` : ""}{clip.reviewed ? " · проверено" : ""}</small>
+              </span>
+              <div class="seg sm {styles.labels}">
+                {#if clip.kind === "bg"}
+                  <button type="button" class="on" disabled>Фон</button>
+                {:else}
+                  <button type="button" class:on={clip.kind === "pos"} aria-pressed={clip.kind === "pos"} disabled={busy}
+                    onclick={() => clip.kind !== "pos" && moveClip(clip, "pos")}>Джарвис</button>
+                  <button type="button" class:on={clip.kind === "false"} aria-pressed={clip.kind === "false"} disabled={busy}
+                    onclick={() => clip.kind !== "false" && moveClip(clip, "false")}>Не Джарвис</button>
+                {/if}
+              </div>
+              <button class="ib {styles.delete}" type="button" aria-label="Удалить" disabled={busy}
+                onclick={() => moveClip(clip, "delete")}>{@html icon("x")}</button>
+            </div>
+          {:else}
+            <p class="note">Здесь пока пусто</p>
+          {/each}
+        </div>
+        {#if visibleClips.length > view.limit}
+          {@const remaining = visibleClips.length - view.limit}
+          <button class="btn sm ghost" type="button" onclick={() => saveView({ limit: view.limit + pageSize })}>
+            Показать ещё {Math.min(pageSize, remaining)} из {remaining}
+          </button>
         {/if}
       </div>
-    </section>
+    </div>
 
-    <section class="card bento-card">
-      <h2>{@html icon("download")} Дообучение на ПК</h2>
+    <div class="halo-tab-pane" hidden={activeTab !== "finetune"}>
       <div class={["studio-stack", styles.finetune]}>
         <div class="row">
           <div class="chips">
@@ -248,98 +354,18 @@
         <ol class="steps">
           <li>Распакуйте архив — записи уже разложены по ответам.</li>
           <li>Выполните <code>pip install torch numpy</code> и <code>python finetune.py</code>.</li>
-          <li>Загрузите <code>wake_new.bin</code> в карточке «Обучить фразу».</li>
+          <li>Загрузите <code>wake_new.bin</code> на полке «Сохранённые слова» выше.</li>
         </ol>
         {#if data.prev_model}
           <div><button class="btn sm ghost {styles.restore}" type="button" disabled={busy} onclick={restoreModel}>Вернуть прежнюю модель</button></div>
         {/if}
       </div>
-    </section>
-
-    <section class="card bento-card bento-full">
-      <h2>{@html icon("list")} Все записи {#if clips.length}<span class="badge">{clips.length}</span>{/if}</h2>
-      <div class="studio-stack">
-      <audio
-        bind:this={audio}
-        use:archiveAudio
-        preload="none"
-        onplay={() => { archivePlaying = true; }}
-        onpause={() => { archivePlaying = false; }}
-        onended={() => { archivePlaying = false; }}
-        onerror={(e) => {
-          if (selectedKey && e.currentTarget.getAttribute("src")) {
-            toast("Не удалось воспроизвести запись.", true);
-          }
-        }}
-      ></audio>
-      <div class="row">
-        <div class="seg {styles.filters}" role="group" aria-label="Фильтр записей">
-          {#each filters as [value, name, count] (value)}
-            <button type="button" class:on={view.filter === value} aria-pressed={view.filter === value}
-              onclick={() => saveView({ filter: value, limit: pageSize })}>{name} <small>{count}</small></button>
-          {/each}
-        </div>
-        <span class="spacer"></span>
-        {#if hasCloud}
-          <button class="btn sm ghost" type="button" disabled={busy} onclick={() => run(() => refresh(true))}>Обновить</button>
-        {/if}
-        {#if clips.length}
-          <button class="btn sm ghost danger" type="button" disabled={busy} onclick={() => { confirmClear = true; }}>{@html icon("trash")}Удалить все</button>
-        {/if}
-      </div>
-      {#if confirmClear && clips.length}
-        <div class="inline-confirm" role="alert">
-          <span>{hasCloud ? "Удалить все записи с колонки и Яндекс Диска?" : "Удалить все записи для обучения?"}</span>
-          <button class="btn danger sm" type="button" disabled={busy} onclick={clearRecords}>
-            {@html icon("check")}Удалить все
-          </button>
-          <button class="btn ghost sm" type="button" disabled={busy} onclick={() => { confirmClear = false; }}>
-            {@html icon("x")}Отмена
-          </button>
-        </div>
-      {/if}
-      <div class={styles.list}>
-        {#each visibleClips.slice(0, view.limit) as clip (clipKey(clip))}
-          {@const playing = selectedKey === clipKey(clip) && archivePlaying}
-          <div class={styles.clip}>
-            <button class="ib {styles.play}" class:playing type="button" aria-label={playing ? "Пауза" : "Прослушать"}
-              onclick={() => playClip(clip)}>{@html icon(playing ? "pause" : "play", "solid")}</button>
-            <span class={styles.meta}>
-              <b>
-                {clipWhen(clip)}
-                {#if clip.remote}
-                  <span class="on-cloud" title="На Яндекс Диске — колонка докачает при прослушивании"
-                    aria-label="На Яндекс Диске" role="img">{@html icon("cloud")}</span>
-                {/if}
-              </b>
-              <small>{clipSec(clip).toFixed(1)} с{clipProb(clip) ? ` · ${clipProb(clip)}%` : ""}{clip.reviewed ? " · проверено" : ""}</small>
-            </span>
-            <div class="seg sm {styles.labels}">
-              {#if clip.kind === "bg"}
-                <button type="button" class="on" disabled>Фон</button>
-              {:else}
-                <button type="button" class:on={clip.kind === "pos"} aria-pressed={clip.kind === "pos"} disabled={busy}
-                  onclick={() => clip.kind !== "pos" && moveClip(clip, "pos")}>Джарвис</button>
-                <button type="button" class:on={clip.kind === "false"} aria-pressed={clip.kind === "false"} disabled={busy}
-                  onclick={() => clip.kind !== "false" && moveClip(clip, "false")}>Не Джарвис</button>
-              {/if}
-            </div>
-            <button class="ib {styles.delete}" type="button" aria-label="Удалить" disabled={busy}
-              onclick={() => moveClip(clip, "delete")}>{@html icon("x")}</button>
-          </div>
-        {:else}
-          <p class="note">Здесь пока пусто</p>
-        {/each}
-      </div>
-      {#if visibleClips.length > view.limit}
-        {@const remaining = visibleClips.length - view.limit}
-        <button class="btn sm ghost" type="button" onclick={() => saveView({ limit: view.limit + pageSize })}>
-          Показать ещё {Math.min(pageSize, remaining)} из {remaining}
-        </button>
-      {/if}
     </div>
-    </section>
-  </div>
+
+    <div class="halo-tab-pane" hidden={activeTab !== "cloud"}>
+      <BackgroundRecording onconnection={handleConnection} />
+    </div>
+  </section>
 {:else if pending}
   <p class="note" role="status">Загружаю записи…</p>
 {/if}
