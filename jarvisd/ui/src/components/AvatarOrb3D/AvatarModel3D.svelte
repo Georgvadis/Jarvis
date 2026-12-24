@@ -133,8 +133,19 @@
     event.preventDefault();
     event.stopPropagation();
     lastInteractAt = performance.now();
-    const step = event.deltaY > 0 ? 1.07 : 0.93;
-    userZoom = Math.max(0.65, Math.min(1.65, userZoom * step));
+
+    // Horizontal two-finger swipe on touchpad (without pinch ctrlKey) smoothly orbits character
+    if (!event.ctrlKey && Math.abs(event.deltaX) > Math.abs(event.deltaY) * 1.15) {
+      const dx = Math.max(-80, Math.min(80, event.deltaX));
+      userYaw += dx * 0.0055;
+      return;
+    }
+
+    // Proportional zoom for both mouse wheel and touchpad pinch / vertical scroll
+    const unit = event.deltaMode === 1 ? 18 : event.deltaMode === 2 ? 120 : 1;
+    const dy = Math.max(-120, Math.min(120, event.deltaY * unit));
+    const sens = event.ctrlKey ? 0.006 : 0.0018;
+    userZoom = Math.max(0.65, Math.min(1.65, userZoom * Math.exp(dy * sens)));
     applyFramingFn(frameRef);
   }
 

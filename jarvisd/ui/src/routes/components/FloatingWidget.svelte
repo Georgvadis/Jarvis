@@ -111,6 +111,7 @@
   function beginDrag(event) {
     if (isMobile || event.button !== 0) return;
     if (event.target?.closest?.("button, a, input, textarea, select")) return;
+    event.preventDefault();
     onFocus?.(id);
     interaction = "drag";
     start = { px: event.clientX, py: event.clientY, x: rect.x, y: rect.y, w: rect.w, h: rect.h };
@@ -119,6 +120,7 @@
 
   function beginResize(kind, event) {
     if (isMobile || event.button !== 0) return;
+    event.preventDefault();
     event.stopPropagation();
     onFocus?.(id);
     interaction = kind;
@@ -159,6 +161,7 @@
   class:is-headless={noHeader}
   style={isMobile ? `z-index: ${zIndex};` : `left: ${rect.x}px; top: ${rect.y}px; width: ${rect.w}px; height: ${rect.h}px; z-index: ${zIndex};`}
   role="dialog"
+  tabindex="-1"
   aria-label={title || id}
   use:portalToBody
   onpointerdown={() => onFocus?.(id)}

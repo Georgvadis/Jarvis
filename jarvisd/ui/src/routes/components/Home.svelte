@@ -37,6 +37,28 @@
     };
   }
 
+  function portalIf(node, enabled) {
+    const parent = node.parentNode;
+    const next = node.nextSibling;
+    const apply = (on) => {
+      if (typeof document === "undefined") return;
+      if (on) {
+        if (node.parentNode !== document.body) document.body.appendChild(node);
+      } else if (parent && node.parentNode !== parent) {
+        parent.insertBefore(node, next);
+      }
+    };
+    apply(enabled);
+    return {
+      update(on) {
+        apply(on);
+      },
+      destroy() {
+        if (node.parentNode === document.body) document.body.removeChild(node);
+      },
+    };
+  }
+
   const { poll, onPoll } = getPanel();
   let overview = $state.raw(readOverview(S));
   let profiles = $state.raw(S.profiles || []);
@@ -896,6 +918,7 @@
       <form
         class="orbital-quick-form glass-island"
         class:is-floating={isFullStage}
+        use:portalIf={isFullStage}
         onsubmit={sendQuick}
         onfocusout={(e) => { if (!e.currentTarget.contains(e.relatedTarget) && !quickDraft.trim()) promptOpen = false; }}
       >
@@ -933,10 +956,10 @@
       iconName="flame"
       defaultX={24}
       defaultY={76}
-      defaultW={368}
-      defaultH={455}
-      minW={320}
-      minH={360}
+      defaultW={376}
+      defaultH={505}
+      minW={330}
+      minH={430}
       zIndex={widgetZ("ambient")}
       {isMobile}
       onFocus={focusWidget}
@@ -954,14 +977,15 @@
       defaultX={24}
       defaultY={76}
       defaultW={348}
-      defaultH={256}
+      defaultH={218}
       minW={300}
-      minH={210}
+      minH={190}
       zIndex={widgetZ("tools")}
       {isMobile}
       onFocus={focusWidget}
       onClose={closeWidget}
     >
+      <div class="fw-tools-stack">
       <div class="lounge-section-lbl">
         <span>Быстрый таймер</span>
         <a class="quick-link" href="/studio?tab=schedule">Расписание {@html icon("right")}</a>
@@ -1032,6 +1056,7 @@
           {@html icon("right")}
         </a>
       {/if}
+      </div>
     </FloatingWidget>
   {/if}
 
@@ -1044,8 +1069,8 @@
       defaultY={76}
       defaultW={400}
       defaultH={520}
-      minW={330}
-      minH={340}
+      minW={340}
+      minH={360}
       noHeader={true}
       zIndex={widgetZ("chat")}
       {isMobile}
@@ -1072,14 +1097,15 @@
       defaultX={typeof window !== "undefined" ? window.innerWidth - 372 : 1068}
       defaultY={76}
       defaultW={348}
-      defaultH={392}
+      defaultH={404}
       minW={300}
-      minH={280}
+      minH={300}
       zIndex={widgetZ("scenes")}
       {isMobile}
       onFocus={focusWidget}
       onClose={closeWidget}
     >
+      <div class="fw-scenes-stack">
       <div class="orbital-scenes-head">
         <button type="button" class="btn hearth-pill-btn" class:on={focusRunning} disabled={busy === "focus"} onclick={toggleFocus}>
           {@html icon("bolt")}
@@ -1109,6 +1135,7 @@
             </span>
           </button>
         {/each}
+      </div>
       </div>
     </FloatingWidget>
   {/if}
@@ -1219,7 +1246,7 @@
   }
   .mag-edge.left { left: 0; top: 120px; bottom: 120px; width: 56px; justify-content: flex-start; padding-left: 12px; overflow: visible; }
   .mag-edge.right { right: 0; top: 120px; bottom: 120px; width: 56px; justify-content: flex-end; padding-right: 12px; overflow: visible; }
-  .mag-edge.top { top: 0; left: 220px; right: 220px; height: 58px; align-items: flex-start; padding-top: 12px; }
+  .mag-edge.top { top: 0; right: 24px; left: auto; width: 220px; height: 52px; justify-content: flex-end; align-items: flex-start; padding-top: 10px; overflow: visible; }
 
   .mag-line {
     position: absolute;
@@ -1231,7 +1258,7 @@
   }
   .mag-edge.left .mag-line { left: 6px; width: 3px; height: 52px; }
   .mag-edge.right .mag-line { right: 6px; width: 3px; height: 52px; }
-  .mag-edge.top .mag-line { top: 6px; height: 3px; width: 64px; }
+  .mag-edge.top .mag-line { top: 8px; right: 16px; left: auto; height: 3px; width: 48px; }
 
   .mag-rail {
     display: flex;
@@ -1322,6 +1349,22 @@
     padding: 10px 8px;
     white-space: nowrap;
   }
+  :global(.fw-body .fw-tools-stack) {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  :global(.fw-body .fw-tools-stack .lounge-section-lbl) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 0;
+  }
+  :global(.fw-body .fw-scenes-stack) {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
   :global(.fw-body .fw-scenes-grid) {
     display: grid;
     grid-template-columns: 1fr;
@@ -1350,7 +1393,7 @@
     left: 50%;
     transform: translateX(-50%);
     width: min(92vw, 520px);
-    z-index: 36;
+    z-index: 38;
   }
 
   @media (max-width: 860px) {

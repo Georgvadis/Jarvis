@@ -3094,7 +3094,8 @@ body.hearth-lit {
   .orbital-wing.left { left: 16px; }
   .orbital-wing.right { right: 16px; }
 }
-.orbital-wing.chat-wing .tg {
+.orbital-wing.chat-wing .tg,
+.fw-window .tg {
   height: 100% !important;
   min-height: 0 !important;
   border: 0 !important;
@@ -3102,22 +3103,27 @@ body.hearth-lit {
   background: transparent !important;
   box-shadow: none !important;
 }
-.orbital-wing .tg-h {
+.orbital-wing .tg-h,
+.fw-window .tg-h {
   background: var(--glass-bg-dense);
   border-bottom: 1px solid var(--glass-sep);
   flex: none;
 }
-.orbital-wing .tg-body {
+.orbital-wing .tg-body,
+.fw-window .tg-body {
   background: transparent;
 }
-.orbital-wing .tg-f {
+.orbital-wing .tg-f,
+.fw-window .tg-f {
   padding: 8px 12px 12px;
   background: var(--glass-bg-dense);
   flex: none;
 }
 /* Remove redundant hollow ring circle beside name inside chat header */
-.orbital-wing .tg-h .tg-av .ringbox { display: none !important; }
-.orbital-wing .tg-h .tg-av {
+.orbital-wing .tg-h .tg-av .ringbox,
+.fw-window .tg-h .tg-av .ringbox { display: none !important; }
+.orbital-wing .tg-h .tg-av,
+.fw-window .tg-h .tg-av {
   width: 30px;
   height: 30px;
   border-radius: 9px;
@@ -3126,13 +3132,17 @@ body.hearth-lit {
   place-items: center;
   flex: none;
 }
-.orbital-wing .tg-h .tg-av .av {
+.orbital-wing .tg-h .tg-av .av,
+.fw-window .tg-h .tg-av .av {
   width: 30px;
   height: 30px;
   border-radius: 9px;
 }
 .orbital-wing .tg-f {
   padding: 8px 12px 12px;
+}
+.fw-window .tg-f {
+  padding: 8px 22px 12px 12px;
 }
 
 @media (max-width: 860px) {
@@ -8593,7 +8603,7 @@ body.hearth-lit {
 .atmo-win {
   position: relative;
   width: 100%;
-  min-height: 156px;
+  min-height: 138px;
   padding: 14px;
   box-sizing: border-box;
   border-radius: 14px;
@@ -8604,7 +8614,7 @@ body.hearth-lit {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 14px;
+  gap: 12px;
   overflow: hidden;
   transition: background 0.35s ease, border-color 0.25s ease;
 }
@@ -8675,24 +8685,24 @@ body.hearth-lit {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
-  padding: 6px;
-  border-radius: 12px;
-  background: rgba(24, 21, 18, 0.68);
-  -webkit-backdrop-filter: blur(20px) saturate(165%);
-  backdrop-filter: blur(20px) saturate(165%);
-  border: 1px solid rgba(255, 255, 255, 0.10);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 0;
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;
 }
 
 .atmo-dock-btn {
-  height: 32px;
-  padding: 0 10px;
-  border-radius: 8px;
-  border: 0;
-  background: transparent;
-  color: var(--fg-secondary, rgba(244, 239, 232, 0.72));
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--fg-secondary, rgba(244, 239, 232, 0.78));
   font-size: 12px;
   font-weight: 550;
   display: inline-flex;
@@ -8702,15 +8712,18 @@ body.hearth-lit {
   white-space: nowrap;
   cursor: pointer;
   min-width: 0;
-  transition: background-color 0.16s ease, color 0.16s ease;
+  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
 }
 
 .atmo-dock-btn:hover:not(:disabled) {
   color: var(--fg, #f4efe8);
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.16);
 }
 
 .atmo-dock-btn.on {
   background: rgba(var(--atmo-rgb, 217 155 112) / 0.24);
+  border-color: rgba(var(--atmo-rgb, 217 155 112) / 0.42);
   color: var(--fg, #f4efe8);
 }
 
@@ -8723,7 +8736,7 @@ body.hearth-lit {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .atmo-rchip-wrap {
