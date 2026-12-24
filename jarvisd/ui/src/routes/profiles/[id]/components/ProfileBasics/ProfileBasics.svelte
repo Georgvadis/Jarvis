@@ -1,6 +1,16 @@
 <script>
   import { onMount, untrack } from "svelte";
   import { resizeAvatarFile } from "#helpers/avatar.js";
+  import {
+    TEST_VRM_NAME,
+    TEST_VRM_URL,
+    clearAvatar3D,
+    getAvatar3DMeta,
+    onAvatar3DChange,
+    saveAvatar3DFile,
+    saveAvatar3DUrl,
+    updateAvatar3DOptions,
+  } from "#helpers/avatar3d.js";
   import { icon, tip, toast } from "#helpers/core.js";
   import { loadWakeProfiles } from "#helpers/wake-training.js";
   import { S } from "#state/panelState.js";
@@ -34,6 +44,76 @@
   let uploading = $state(false);
   let wakeModels = $state.raw([]);
   let wakeTrainingEnabled = $derived(Boolean(S.settings?.wake_training));
+  let avatar3d = $state(getAvatar3DMeta(untrack(() => initial)?.id));
+  let avatar3dBusy = $state(false);
+  let avatar3dUrl = $state("");
+
+  $effect(() => {
+    const pid = draft.id || initial?.id;
+    avatar3d = getAvatar3DMeta(pid);
+  });
+
+  onMount(() => {
+    return onAvatar3DChange((pid) => {
+      if (!pid || pid === (draft.id || initial?.id)) {
+        avatar3d = getAvatar3DMeta(draft.id || initial?.id);
+      }
+    });
+  });
+
+  async function pick3DFile(event) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    input.value = "";
+    const pid = draft.id || initial?.id;
+    if (!file || !pid || avatar3dBusy) return;
+    avatar3dBusy = true;
+    try {
+      const meta = await saveAvatar3DFile(pid, file);
+      avatar3d = meta;
+      toast(`3D-аватар загружен: ${meta.name}`);
+    } catch (e) {
+      toast(e.message, true);
+    } finally {
+      avatar3dBusy = false;
+    }
+  }
+
+  async function load3DFromUrl(url, name) {
+    const pid = draft.id || initial?.id;
+    if (!pid || avatar3dBusy) return;
+    avatar3dBusy = true;
+    try {
+      const meta = await saveAvatar3DUrl(pid, url, name ? { name } : {});
+      avatar3d = meta;
+      avatar3dUrl = "";
+      toast(`3D-модель подключена: ${meta.name}`);
+    } catch (e) {
+      toast(e.message, true);
+    } finally {
+      avatar3dBusy = false;
+    }
+  }
+
+  function set3DFrame(frame) {
+    const pid = draft.id || initial?.id;
+    if (!pid) return;
+    avatar3d = updateAvatar3DOptions(pid, { frame });
+  }
+
+  function toggle3DToon() {
+    const pid = draft.id || initial?.id;
+    if (!pid || !avatar3d) return;
+    avatar3d = updateAvatar3DOptions(pid, { toon: avatar3d.toon === false });
+  }
+
+  async function remove3D() {
+    const pid = draft.id || initial?.id;
+    if (!pid || avatar3dBusy) return;
+    await clearAvatar3D(pid);
+    avatar3d = null;
+    toast("3D-аватар убран — возвращён 2.5D орб");
+  }
 
   let initialLetter = $derived((draft.name || "?").trim()[0] || "?");
   let auraRgb = $derived(AURA_RGB[draft.color || 1] || AURA_RGB[1]);
@@ -184,6 +264,71 @@
     </div>
   </div>
 
+  {#if draft.id || initial?.id}
+    <div class="sheet-3d" id="profile-avatar3d">
+      <div class="sheet-3d-head">
+        <span class="sheet-field-lbl">3D-аватар (.vrm / .glb) {@html tip("Модель хранится локально в браузере (IndexedDB) и не занимает 87 МБ флеша колонки. Формат .vrm поддерживает моргание, взгляд за курсором и липсинк.")}</span>
+        <span class="sheet-3d-badge" class:on={Boolean(avatar3d?.enabled)}>
+          {#if avatar3d?.enabled}
+            {avatar3d.format?.toUpperCase() || "3D"} · {avatar3d.name}
+          {:else}
+            2.5D орб
+          {/if}
+        </span>
+      </div>
+
+      <div class="sheet-3d-actions">
+        <label class="btn sm ghost" class:disabled={avatar3dBusy}>
+          {@html icon("upload")}
+          <span>{avatar3dBusy ? "Загрузка…" : "Файл .vrm/.glb"}</span>
+          <input type="file" accept=".vrm,.glb" hidden disabled={avatar3dBusy} onchange={pick3DFile}>
+        </label>
+        <button
+          type="button"
+          class="btn sm ghost"
+          disabled={avatar3dBusy}
+          onclick={() => load3DFromUrl(TEST_VRM_URL, TEST_VRM_NAME)}
+        >
+          {@html icon("sparkles")}
+          <span>Тест (Аниме VRM)</span>
+        </button>
+        {#if avatar3d?.enabled}
+          <div class="sheet-3d-seg" role="group" aria-label="Кадр 3D-аватара">
+            <button type="button" class:on={(avatar3d.frame || "portrait") === "portrait"} onclick={() => set3DFrame("portrait")}>Портрет</button>
+            <button type="button" class:on={avatar3d.frame === "waist"} onclick={() => set3DFrame("waist")}>Пояс</button>
+          </div>
+          {#if avatar3d.format === "glb"}
+            <button type="button" class="btn sm ghost" class:on={avatar3d.toon !== false} onclick={toggle3DToon}>
+              Аниме-шейдер
+            </button>
+          {/if}
+          <button type="button" class="btn sm ghost sheet-3d-rm" disabled={avatar3dBusy} onclick={remove3D}>
+            {@html icon("trash")}
+            <span>Убрать</span>
+          </button>
+        {/if}
+      </div>
+
+      <div class="sheet-3d-url">
+        <input
+          type="url"
+          placeholder="https://…/avatar.vrm или .glb"
+          bind:value={avatar3dUrl}
+          disabled={avatar3dBusy}
+          aria-label="Ссылка на 3D-модель"
+        >
+        <button
+          type="button"
+          class="btn sm ghost"
+          disabled={avatar3dBusy || !avatar3dUrl.trim()}
+          onclick={() => load3DFromUrl(avatar3dUrl)}
+        >
+          Загрузить
+        </button>
+      </div>
+    </div>
+  {/if}
+
   <div class="sheet-field">
     <span class="sheet-field-lbl">Ритм речи {@html tip("Определяет, насколько коротко или развёрнуто персонаж отвечает и рассказывает истории.")}</span>
     <div class="sheet-rhythm" role="group" aria-label="Стиль ответов">
@@ -243,3 +388,88 @@
     </div>
   {/if}
 </section>
+
+<style>
+  .sheet-3d {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    border: 1px solid var(--glass-border, rgba(255, 248, 240, 0.10));
+    background: var(--field-bg, rgba(0, 0, 0, 0.24));
+  }
+  .sheet-3d-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .sheet-3d-badge {
+    font-size: 12px;
+    padding: 2px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--glass-border, rgba(255, 248, 240, 0.10));
+    color: var(--fg-muted, #9e978c);
+    max-width: 240px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sheet-3d-badge.on {
+    color: var(--status-ok, #63b06a);
+    border-color: rgba(99, 176, 106, 0.35);
+    background: rgba(99, 176, 106, 0.10);
+  }
+  .sheet-3d-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .sheet-3d-seg {
+    display: inline-flex;
+    padding: 2px;
+    border-radius: 9px;
+    background: var(--track-bg, rgba(0, 0, 0, 0.35));
+    border: 1px solid var(--track-border, rgba(255, 248, 240, 0.08));
+  }
+  .sheet-3d-seg button {
+    height: 26px;
+    padding: 0 10px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--fg-secondary, #cdc7bc);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .sheet-3d-seg button.on {
+    background: var(--thumb-bg, rgba(255, 248, 240, 0.14));
+    border-color: var(--thumb-border, rgba(255, 248, 240, 0.16));
+    color: var(--fg-primary, #f4f1ea);
+  }
+  .sheet-3d-url {
+    display: flex;
+    gap: 8px;
+  }
+  .sheet-3d-url input {
+    flex: 1;
+    min-width: 0;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 8px;
+    border: 1px solid var(--field-border, rgba(255, 248, 240, 0.10));
+    background: var(--field-bg, rgba(0, 0, 0, 0.30));
+    color: var(--fg-primary, #f4f1ea);
+    font-size: 12px;
+  }
+  .sheet-3d-rm {
+    margin-left: auto;
+  }
+  .btn.disabled {
+    opacity: 0.55;
+    pointer-events: none;
+  }
+</style>

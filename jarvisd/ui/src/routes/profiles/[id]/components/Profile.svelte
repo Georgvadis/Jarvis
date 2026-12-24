@@ -343,6 +343,7 @@
     <div class="forge-wing-body">
       <div class:hidden={openNode !== "persona"}>
         <ProfileBasics bind:this={basics} initial={{
+          id: initial.id,
           name: initial.name,
           tagline: initial.tagline,
           avatar: initial.avatar,

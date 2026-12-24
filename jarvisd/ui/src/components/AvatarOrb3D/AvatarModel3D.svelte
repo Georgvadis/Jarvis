@@ -1,0 +1,474 @@
+<script>
+  import { onMount } from "svelte";
+  import { loadAvatar3DBuffer } from "#helpers/avatar3d.js";
+
+  /** @type {{ profile?: any, orbState?: string, size?: number, meta?: any, onclick?: (() => void) | null, title?: string, onerror?: ((err: any) => void) | null }} */
+  let {
+    profile = null,
+    orbState = "idle",
+    size = 248,
+    meta = null,
+    onclick = null,
+    title = "",
+    onerror = null,
+  } = $props();
+
+  const COLOR_HEX = {
+    1: 0xd99b70,
+    2: 0x94d6b0,
+    3: 0xe2b86d,
+    4: 0xeb9e96,
+    5: 0x9cc4f2,
+    6: 0xc0aeec,
+  };
+
+  let canvas = $state();
+  let loading = $state(true);
+  let stateRef = "idle";
+  let frameRef = "portrait";
+  let toonRef = true;
+  let accentHex = 0xd99b70;
+  let applyFramingFn = null;
+  let applyRimFn = null;
+
+  $effect(() => {
+    stateRef = orbState || "idle";
+  });
+
+  $effect(() => {
+    const nextFrame = meta?.frame || "portrait";
+    const nextToon = meta?.toon !== false;
+    frameRef = nextFrame;
+    toonRef = nextToon;
+    if (applyFramingFn) applyFramingFn(nextFrame);
+  });
+
+  $effect(() => {
+    accentHex = COLOR_HEX[Number(profile?.color || 1)] || COLOR_HEX[1];
+    if (applyRimFn) applyRimFn(accentHex);
+  });
+
+  // Pointer orbit + gaze state
+  let pointerX = 0;
+  let pointerY = 0;
+  let pointerInside = false;
+  let dragging = false;
+  let movedDist = 0;
+  let dragStartX = 0;
+  let dragStartY = 0;
+  let dragYawBase = 0;
+  let dragPitchBase = 0;
+  let userYaw = 0;
+  let userPitch = 0;
+
+  function onPointerDown(event) {
+    dragging = true;
+    movedDist = 0;
+    dragStartX = event.clientX;
+    dragStartY = event.clientY;
+    dragYawBase = userYaw;
+    dragPitchBase = userPitch;
+    try { event.currentTarget.setPointerCapture(event.pointerId); } catch {}
+  }
+
+  function onPointerMove(event) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    pointerX = ((event.clientX - rect.left) / Math.max(rect.width, 1)) * 2 - 1;
+    pointerY = ((event.clientY - rect.top) / Math.max(rect.height, 1)) * 2 - 1;
+    pointerInside = true;
+    if (dragging) {
+      const dx = event.clientX - dragStartX;
+      const dy = event.clientY - dragStartY;
+      movedDist = Math.hypot(dx, dy);
+      if (movedDist > 4) {
+        userYaw = dragYawBase + dx * 0.012;
+        userPitch = Math.max(-0.35, Math.min(0.35, dragPitchBase + dy * 0.006));
+      }
+    }
+  }
+
+  function onPointerUp() {
+    dragging = false;
+  }
+
+  function onPointerLeave() {
+    pointerInside = false;
+    dragging = false;
+  }
+
+  function onClick() {
+    if (movedDist > 6) return;
+    onclick?.();
+  }
+
+  function onDoubleClick(event) {
+    event.stopPropagation();
+    userYaw = 0;
+    userPitch = 0;
+  }
+
+  onMount(() => {
+    const profileId = profile?.id;
+    if (!canvas || !profileId) return;
+
+    let disposed = false;
+    let raf = 0;
+    let renderer = null;
+    let scene = null;
+    let modelRoot = null;
+    let vrm = null;
+    let lookTarget = null;
+    let toonGradient = null;
+    let resizeObs = null;
+
+    const cleanup = () => {
+      disposed = true;
+      cancelAnimationFrame(raf);
+      applyFramingFn = null;
+      applyRimFn = null;
+      document.removeEventListener("visibilitychange", onVis);
+      resizeObs?.disconnect();
+      if (scene) {
+        scene.traverse((obj) => {
+          if (obj.geometry?.dispose) obj.geometry.dispose();
+          const mats = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : [];
+          for (const mat of mats) {
+            if (mat.map?.dispose) mat.map.dispose();
+            if (mat.normalMap?.dispose) mat.normalMap.dispose();
+            if (mat.emissiveMap?.dispose) mat.emissiveMap.dispose();
+            if (mat.gradientMap?.dispose) mat.gradientMap.dispose();
+            mat.dispose?.();
+          }
+        });
+      }
+      toonGradient?.dispose?.();
+      renderer?.dispose?.();
+    };
+
+    const onVis = () => {
+      if (!document.hidden && !disposed && renderer) {
+        lastTs = performance.now();
+        cancelAnimationFrame(raf);
+        raf = requestAnimationFrame(renderLoop);
+      }
+    };
+
+    let lastTs = performance.now();
+    let elapsed = 0;
+    let nextBlinkAt = performance.now() + 2600;
+    let renderLoop = () => {};
+
+    (async () => {
+      try {
+        loading = true;
+        const [THREE, { GLTFLoader }, vrmMod, buffer] = await Promise.all([
+          import("three"),
+          import("three/examples/jsm/loaders/GLTFLoader.js"),
+          import("@pixiv/three-vrm"),
+          loadAvatar3DBuffer(profileId),
+        ]);
+
+        if (disposed) return;
+        if (!buffer) throw new Error("Файл 3D-модели не найден");
+
+        const { VRMLoaderPlugin, VRMUtils } = vrmMod;
+
+        renderer = new THREE.WebGLRenderer({
+          canvas,
+          alpha: true,
+          antialias: true,
+          powerPreference: "high-performance",
+        });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+        renderer.setSize(size, size, false);
+        renderer.outputColorSpace = THREE.SRGBColorSpace;
+        renderer.toneMapping = THREE.NoToneMapping;
+
+        scene = new THREE.Scene();
+
+        // Narrow anime portrait FOV (28°) avoids wide-angle distortion on faces
+        const camera = new THREE.PerspectiveCamera(28, 1, 0.1, 20);
+
+        const hemi = new THREE.HemisphereLight(0xfffaf2, 0x2f2824, 1.15);
+        scene.add(hemi);
+
+        const keyLight = new THREE.DirectionalLight(0xfff6ea, 1.05);
+        keyLight.position.set(1.2, 2.2, 2.5);
+        scene.add(keyLight);
+
+        const rimLight = new THREE.DirectionalLight(accentHex, 1.35);
+        rimLight.position.set(-1.6, 1.6, -2.0);
+        scene.add(rimLight);
+        applyRimFn = (hex) => { rimLight.color.setHex(hex); };
+
+        lookTarget = new THREE.Object3D();
+        lookTarget.position.set(0, 1.4, 2.0);
+        scene.add(lookTarget);
+
+        const loader = new GLTFLoader();
+        loader.register((parser) => new VRMLoaderPlugin(parser));
+
+        const gltf = await new Promise((resolve, reject) => {
+          loader.parse(buffer, "", resolve, reject);
+        });
+
+        if (disposed) return;
+
+        let baseYaw = 0;
+        vrm = gltf.userData?.vrm || null;
+        if (vrm) {
+          VRMUtils.removeUnnecessaryVertices?.(gltf.scene);
+          VRMUtils.removeUnnecessaryJoints?.(gltf.scene);
+          if (vrm.meta?.metaVersion === "0") {
+            VRMUtils.rotateVRM0(vrm);
+            baseYaw = Math.PI;
+          }
+          modelRoot = vrm.scene;
+          modelRoot.rotation.y = baseYaw;
+          if (vrm.lookAt) vrm.lookAt.target = lookTarget;
+
+          // Relax arms out of T-pose into a natural standing portrait pose
+          // (@pixiv/three-vrm normalized humanoid bones are already VRM1-oriented)
+          const lUpper = vrm.humanoid?.getNormalizedBoneNode?.("leftUpperArm");
+          const rUpper = vrm.humanoid?.getNormalizedBoneNode?.("rightUpperArm");
+          const lLower = vrm.humanoid?.getNormalizedBoneNode?.("leftLowerArm");
+          const rLower = vrm.humanoid?.getNormalizedBoneNode?.("rightLowerArm");
+          if (lUpper) lUpper.rotation.z = 1.18;
+          if (rUpper) rUpper.rotation.z = -1.18;
+          if (lLower) lLower.rotation.z = 0.12;
+          if (rLower) rLower.rotation.z = -0.12;
+        } else {
+          modelRoot = gltf.scene;
+          if (toonRef) {
+            const ramp = new Uint8Array([118, 196, 255]);
+            toonGradient = new THREE.DataTexture(ramp, 3, 1, THREE.RedFormat);
+            toonGradient.minFilter = THREE.NearestFilter;
+            toonGradient.magFilter = THREE.NearestFilter;
+            toonGradient.needsUpdate = true;
+
+            modelRoot.traverse((obj) => {
+              if (!obj.isMesh || !obj.material) return;
+              const srcMats = Array.isArray(obj.material) ? obj.material : [obj.material];
+              const mapped = srcMats.map((m) => {
+                if (!m || m.isMeshToonMaterial) return m;
+                const toon = new THREE.MeshToonMaterial({
+                  color: m.color ? m.color.clone() : new THREE.Color(0xffffff),
+                  map: m.map || null,
+                  transparent: Boolean(m.transparent),
+                  opacity: typeof m.opacity === "number" ? m.opacity : 1,
+                  side: m.side,
+                  gradientMap: toonGradient,
+                });
+                m.dispose?.();
+                return toon;
+              });
+              obj.material = Array.isArray(obj.material) ? mapped : mapped[0];
+            });
+          }
+        }
+
+        // Disable frustum culling to avoid disappearing meshes during head animation
+        modelRoot.traverse((obj) => {
+          if (obj.isMesh) obj.frustumCulled = false;
+        });
+
+        scene.add(modelRoot);
+
+        // Compute framing anchor (head bone for VRM, top 22% of bbox for GLB)
+        const box = new THREE.Box3().setFromObject(modelRoot);
+        const boxSize = new THREE.Vector3();
+        const boxCenter = new THREE.Vector3();
+        box.getSize(boxSize);
+        box.getCenter(boxCenter);
+
+        let anchorY = box.max.y - boxSize.y * 0.14;
+        let anchorZ = boxCenter.z;
+        const headNode = vrm?.humanoid?.getNormalizedBoneNode?.("head");
+        if (headNode) {
+          const hp = new THREE.Vector3();
+          headNode.getWorldPosition(hp);
+          anchorY = hp.y + 0.04;
+          anchorZ = hp.z;
+        }
+
+        const baseDist = Math.max(0.68, boxSize.y * (vrm ? 0.50 : 0.72));
+        applyFramingFn = (mode) => {
+          const waist = mode === "waist";
+          const yOff = waist ? -0.14 : -0.01;
+          const dist = waist ? baseDist * 1.52 : baseDist;
+          camera.position.set(0, anchorY + yOff, anchorZ + dist);
+          camera.lookAt(0, anchorY + yOff - 0.02, anchorZ);
+        };
+        applyFramingFn(frameRef);
+
+        const spineNode = vrm?.humanoid?.getNormalizedBoneNode?.("spine") || vrm?.humanoid?.getNormalizedBoneNode?.("chest");
+        const neckNode = vrm?.humanoid?.getNormalizedBoneNode?.("neck");
+
+        resizeObs = new ResizeObserver(() => {
+          if (disposed || !renderer) return;
+          const rect = canvas.getBoundingClientRect();
+          const w = Math.max(120, Math.round(rect.width || size));
+          const h = Math.max(120, Math.round(rect.height || size));
+          renderer.setSize(w, h, false);
+          camera.aspect = w / h;
+          camera.updateProjectionMatrix();
+        });
+        resizeObs.observe(canvas);
+
+        const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+        let curHeadYaw = 0;
+        let curHeadPitch = 0;
+        let curMouth = 0;
+
+        renderLoop = (now) => {
+          if (disposed) return;
+          const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+          lastTs = now;
+          elapsed += reduceMotion ? 0 : dt;
+
+          // Root orbit rotation from user drag (preserve VRM0 facing baseYaw)
+          if (modelRoot) {
+            const targetRootYaw = baseYaw + userYaw;
+            modelRoot.rotation.y += (targetRootYaw - modelRoot.rotation.y) * Math.min(1, dt * 10);
+            modelRoot.rotation.x += (userPitch - modelRoot.rotation.x) * Math.min(1, dt * 10);
+          }
+
+          if (vrm) {
+            const st = stateRef;
+            // Breathing motion
+            const breathFreq = st === "speaking" ? 2.6 : st === "listening" ? 2.0 : 1.3;
+            const breath = reduceMotion ? 0 : Math.sin(elapsed * breathFreq) * 0.018;
+            if (spineNode) {
+              spineNode.rotation.x = breath;
+            }
+
+            // Head & gaze reaction to state + pointer
+            const targetYaw = st === "thinking" ? 0.16 : pointerInside ? pointerX * 0.22 : Math.sin(elapsed * 0.6) * 0.04;
+            const targetPitch = st === "listening" ? 0.07 : st === "thinking" ? -0.09 : pointerInside ? -pointerY * 0.12 : Math.sin(elapsed * 0.45) * 0.02;
+            curHeadYaw += (targetYaw - curHeadYaw) * Math.min(1, dt * 5.5);
+            curHeadPitch += (targetPitch - curHeadPitch) * Math.min(1, dt * 5.5);
+
+            if (neckNode) {
+              neckNode.rotation.y = curHeadYaw * 0.6;
+              neckNode.rotation.x = curHeadPitch * 0.6;
+            }
+            if (headNode) {
+              headNode.rotation.y = curHeadYaw * 0.4;
+              headNode.rotation.x = curHeadPitch * 0.4 + (st === "speaking" && !reduceMotion ? Math.sin(elapsed * 6.5) * 0.025 : 0);
+            }
+            if (lookTarget) {
+              lookTarget.position.set(
+                (st === "thinking" ? 0.45 : pointerInside ? pointerX * 0.55 : 0),
+                anchorY + (st === "thinking" ? 0.22 : pointerInside ? -pointerY * 0.35 : 0),
+                anchorZ + 1.8,
+              );
+            }
+
+            // Natural blinking
+            let blinkVal = 0;
+            if (!reduceMotion && now >= nextBlinkAt) {
+              const bElapsed = now - nextBlinkAt;
+              if (bElapsed < 85) blinkVal = bElapsed / 85;
+              else if (bElapsed < 175) blinkVal = 1 - (bElapsed - 85) / 90;
+              else nextBlinkAt = now + 2600 + Math.random() * 2600;
+            }
+            const em = vrm.expressionManager;
+            if (em) {
+              em.setValue("blink", blinkVal);
+              const wantSpeak = st === "speaking" && !reduceMotion;
+              const env = wantSpeak
+                ? Math.max(0, Math.sin(elapsed * 11.2) * 0.55 + Math.sin(elapsed * 18.4) * 0.4 + 0.3)
+                : 0;
+              curMouth += (Math.min(1, env) - curMouth) * Math.min(1, dt * 16);
+              em.setValue("aa", curMouth * 0.85);
+              em.setValue("ih", wantSpeak ? Math.max(0, Math.sin(elapsed * 7.8)) * 0.28 : 0);
+              em.setValue("ou", wantSpeak ? Math.max(0, Math.cos(elapsed * 5.9)) * 0.22 : 0);
+            }
+
+            vrm.update(dt);
+          } else if (modelRoot && !reduceMotion) {
+            // Subtle idle breath sway for static .glb busts
+            modelRoot.position.y = Math.sin(elapsed * 1.4) * 0.015;
+          }
+
+          renderer.render(scene, camera);
+
+          if (!document.hidden && !disposed) {
+            raf = requestAnimationFrame(renderLoop);
+          }
+        };
+
+        loading = false;
+        document.addEventListener("visibilitychange", onVis);
+        lastTs = performance.now();
+        raf = requestAnimationFrame(renderLoop);
+      } catch (err) {
+        loading = false;
+        if (!disposed) onerror?.(err);
+      }
+    })();
+
+    return cleanup;
+  });
+</script>
+
+<div
+  class="avatar3d-stage"
+  role="button"
+  tabindex="0"
+  aria-label={title || "Поговорить с ассистентом"}
+  title={title}
+  onpointerdown={onPointerDown}
+  onpointermove={onPointerMove}
+  onpointerup={onPointerUp}
+  onpointercancel={onPointerUp}
+  onpointerleave={onPointerLeave}
+  onclick={onClick}
+  ondblclick={onDoubleClick}
+  onkeydown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onclick?.(); } }}
+>
+  <canvas bind:this={canvas} class="avatar3d-canvas"></canvas>
+  {#if loading}
+    <span class="avatar3d-loading" aria-live="polite">3D…</span>
+  {/if}
+</div>
+
+<style>
+  .avatar3d-stage {
+    position: relative;
+    z-index: 3;
+    width: 100%;
+    height: 100%;
+    border-radius: 999px;
+    overflow: hidden;
+    cursor: grab;
+    touch-action: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    user-select: none;
+  }
+  .avatar3d-stage:active {
+    cursor: grabbing;
+  }
+  .avatar3d-canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  .avatar3d-loading {
+    position: absolute;
+    bottom: 22px;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: var(--fg-primary, #f4f1ea);
+    background: rgba(24, 22, 19, 0.72);
+    border: 1px solid rgba(255, 248, 240, 0.14);
+    pointer-events: none;
+  }
+</style>

@@ -1,6 +1,8 @@
 <script>
   import { onMount } from "svelte";
+  import { getAvatar3DMeta, onAvatar3DChange } from "#helpers/avatar3d.js";
   import { icon } from "#helpers/core.js";
+  import AvatarModel3D from "./AvatarModel3D.svelte";
 
   /** @type {{ profile?: any, orbState?: string, size?: number, switchDir?: string, onclick?: (() => void) | null, title?: string }} */
   let {
@@ -27,6 +29,25 @@
   let tiltX = $state(0);
   let tiltY = $state(0);
   let hovering = $state(false);
+  let meta3d = $state(null);
+  let failed3d = $state(false);
+
+  let show3D = $derived(Boolean(meta3d?.enabled && !failed3d && profile?.id));
+
+  $effect(() => {
+    const pid = profile?.id;
+    meta3d = getAvatar3DMeta(pid);
+    failed3d = false;
+  });
+
+  onMount(() => {
+    return onAvatar3DChange((pid) => {
+      if (!pid || pid === profile?.id) {
+        meta3d = getAvatar3DMeta(profile?.id);
+        failed3d = false;
+      }
+    });
+  });
 
   $effect(() => {
     stateRef = orbState || "idle";
@@ -163,6 +184,43 @@
   });
 </script>
 
+{#if show3D}
+  <div
+    class="orb3d-btn orb3d-is-model"
+    class:swap-left={switchDir === "left"}
+    class:swap-right={switchDir === "right"}
+    class:swap-pop={switchDir === "pop"}
+    data-s={orbState}
+    style="--orb-size: {size}px; --orb-rgb: {rgbCss};"
+  >
+    <span class="orb3d-ring" aria-hidden="true"></span>
+    <span class="orb3d-ring r2" aria-hidden="true"></span>
+    <canvas bind:this={canvas} class="orb3d-canvas" aria-hidden="true"></canvas>
+    <span class="orb3d-medallion orb3d-medallion-3d">
+      {#key `${profile?.id}:${meta3d?.updatedAt || 0}`}
+        <AvatarModel3D
+          {profile}
+          {orbState}
+          {size}
+          meta={meta3d}
+          {onclick}
+          {title}
+          onerror={() => { failed3d = true; }}
+        />
+      {/key}
+    </span>
+    <button
+      type="button"
+      class="orb3d-voice-badge orb3d-voice-btn"
+      class:active={orbState === "listening" || orbState === "speaking"}
+      aria-label={title || (orbState === "listening" ? "Остановить прослушивание" : "Поговорить с ассистентом")}
+      title={title}
+      onclick={() => onclick?.()}
+    >
+      {@html icon(orbState === "listening" || orbState === "speaking" ? "stop" : "mic", orbState === "listening" || orbState === "speaking" ? "solid" : "")}
+    </button>
+  </div>
+{:else}
 <button
   type="button"
   class="orb3d-btn"
@@ -196,3 +254,17 @@
     {@html icon(orbState === "listening" || orbState === "speaking" ? "stop" : "mic", orbState === "listening" || orbState === "speaking" ? "solid" : "")}
   </span>
 </button>
+{/if}
+
+<style>
+  .orb3d-medallion-3d {
+    overflow: hidden;
+    padding: 0;
+  }
+  .orb3d-voice-btn {
+    border: 0;
+    cursor: pointer;
+    padding: 0;
+    z-index: 6;
+  }
+</style>
