@@ -25,6 +25,17 @@
   const dateFmt = new Intl.DateTimeFormat("ru-RU", { weekday: "long", day: "numeric", month: "long" });
   const timeFmt = new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" });
 
+  function portalToBody(node) {
+    if (typeof document !== "undefined") {
+      document.body.appendChild(node);
+    }
+    return {
+      destroy() {
+        if (node.parentNode) node.parentNode.removeChild(node);
+      },
+    };
+  }
+
   const { poll, onPoll } = getPanel();
   let overview = $state.raw(readOverview(S));
   let profiles = $state.raw(S.profiles || []);
@@ -94,6 +105,11 @@
   let dateText = $derived(dateFmt.format(now));
   let avatar3dTick = $state(0);
   let avatar3dFailed = $state(false);
+  let avatarAction = $state(S.avatar_action || null);
+  let radialOpen = $state(false);
+  let radialPos = $state({ x: 50, y: 50 });
+  let waveCanvas = $state();
+  let stageWrapEl = $state();
   let avatar3dMeta = $derived.by(() => {
     void avatar3dTick;
     return resolveAvatar3DMeta(activeProfile);
@@ -108,6 +124,98 @@
           ? { min: -0.12, max: 0.95 }
           : { min: -0.95, max: 0.95 },
   );
+
+  function openRadialAt(event) {
+    if (radialOpen) {
+      radialOpen = false;
+      return;
+    }
+    const rect = stageWrapEl?.getBoundingClientRect();
+    if (!rect || !event) {
+      radialPos = { x: 50, y: 50 };
+    } else {
+      const px = Math.max(122, Math.min(rect.width - 122, event.clientX - rect.left));
+      const py = Math.max(122, Math.min(rect.height - 122, event.clientY - rect.top));
+      radialPos = { x: px, y: py };
+    }
+    radialOpen = true;
+  }
+
+  function closeRadial() {
+    radialOpen = false;
+  }
+
+  function nextProfile() {
+    if (!neighborProfiles.length) return;
+    void switchProfile(neighborProfiles[0], "pop");
+    radialOpen = false;
+  }
+
+  $effect(() => {
+    const c = waveCanvas;
+    if (!c || !isFullStage) return;
+    const ctx = c.getContext("2d");
+    if (!ctx) return;
+    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+    let raf = 0;
+    let disposed = false;
+    const start = performance.now();
+    const COLOR_RGB = {
+      1: "217, 155, 112",
+      2: "148, 214, 176",
+      3: "226, 184, 109",
+      4: "235, 158, 150",
+      5: "156, 196, 242",
+      6: "192, 174, 236",
+    };
+
+    const draw = (now) => {
+      if (disposed) return;
+      const t = reduceMotion ? 0.5 : (now - start) * 0.001;
+      const w = c.width;
+      const h = c.height;
+      const rgb = COLOR_RGB[Number(activeProfile?.color || 1)] || COLOR_RGB[1];
+      const activeVoice = orbState === "speaking" || orbState === "listening" || isTalking;
+      const amp = activeVoice ? 9.5 : promptOpen ? 4.5 : 3.0;
+      const speed = activeVoice ? 8.0 : 2.1;
+
+      ctx.clearRect(0, 0, w, h);
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.lineWidth = activeVoice ? 2.4 : 1.8;
+      const g = ctx.createLinearGradient(0, 0, w, 0);
+      g.addColorStop(0, `rgba(${rgb}, 0)`);
+      g.addColorStop(0.5, `rgba(${rgb}, 0.95)`);
+      g.addColorStop(1, `rgba(${rgb}, 0)`);
+      ctx.strokeStyle = g;
+      ctx.beginPath();
+      for (let x = 0; x <= w; x += 4) {
+        const env = Math.sin((x / w) * Math.PI);
+        const y = h * 0.5 + Math.sin(x * 0.065 + t * speed) * amp * env * (0.65 + 0.35 * Math.cos(x * 0.03 - t * 3.1));
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      if (!reduceMotion && !document.hidden) {
+        raf = requestAnimationFrame(draw);
+      }
+    };
+    const onVis = () => {
+      if (!document.hidden && !reduceMotion && !disposed) {
+        cancelAnimationFrame(raf);
+        raf = requestAnimationFrame(draw);
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    raf = requestAnimationFrame(draw);
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(raf);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  });
   let arcTagline = $derived.by(() => {
     const raw = (activeProfile?.tagline || "").trim();
     if (!raw) return "";
@@ -143,6 +251,7 @@
     sys = S.sys || {};
     isTalking = Boolean(S.speaker?.talking);
     orbState = readOrb().state;
+    avatarAction = S.avatar_action || null;
     lastAnswer = readLastAnswer();
     chat?.refresh();
   }
@@ -400,7 +509,8 @@
   <!-- Постоянно центрированный ассистент ИЛИ полноэкранная живая сцена для режима «Рост» -->
   <section class="orbital-hero" class:is-full-stage={isFullStage} aria-label="Активный ассистент">
     {#if isFullStage}
-      <div class="living-stage-wrap">
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div class="living-stage-wrap" bind:this={stageWrapEl} onkeydown={(e) => { if (e.key === "Escape") closeRadial(); }}>
         {#key `${activeProfile?.id || "default"}:${avatar3dMeta?.url || ""}:${avatar3dMeta?.updatedAt || 0}`}
           <AvatarModel3D
             profile={activeProfile}
@@ -410,11 +520,49 @@
             roam={avatar3dMeta?.roam !== false}
             fullStage={true}
             {roamBounds}
-            title={isTalking ? "Остановить разговор" : "Нажмите, чтобы поговорить"}
+            {avatarAction}
+            title="Кликни для меню · тяни для 360°"
+            onstageclick={openRadialAt}
             onclick={toggleTalk}
             onerror={() => { avatar3dFailed = true; }}
           />
         {/key}
+
+        {#if radialOpen}
+          <button type="button" class="radial-backdrop" aria-label="Закрыть меню" onclick={closeRadial}></button>
+          <div
+            class="radial-menu open"
+            style={`left: ${radialPos.x}px; top: ${radialPos.y}px;`}
+            role="menu"
+            aria-label="Радиальный компас"
+          >
+            <button type="button" class="radial-petal glass-over-media" style="left: 50%; top: 10%;" onclick={() => { closeRadial(); toggleLeft("ambient"); }}>
+              {@html icon("flame")}<span>Уют</span>
+            </button>
+            <button type="button" class="radial-petal glass-over-media" style="left: 89%; top: 39%;" onclick={() => { closeRadial(); toggleRight("chat"); }}>
+              {@html icon("send")}<span>Диалог</span>
+            </button>
+            <button type="button" class="radial-petal glass-over-media" style="left: 75%; top: 84%;" onclick={() => { closeRadial(); toggleRight("scenes"); }}>
+              {@html icon("sparkles")}<span>Сцены</span>
+            </button>
+            <button type="button" class="radial-petal glass-over-media" style="left: 25%; top: 84%;" onclick={nextProfile}>
+              {@html icon("users")}<span>Герои</span>
+            </button>
+            <button type="button" class="radial-petal glass-over-media" style="left: 11%; top: 39%;" onclick={() => { closeRadial(); toggleLeft("tools"); }}>
+              {@html icon("clock")}<span>Таймер</span>
+            </button>
+            <button
+              type="button"
+              class="radial-core"
+              class:live={isTalking}
+              onclick={() => { closeRadial(); toggleTalk(); }}
+              title={isTalking ? "Остановить" : "Говорить"}
+              aria-label={isTalking ? "Остановить" : "Говорить"}
+            >
+              {@html icon(isTalking ? "stop" : "mic", isTalking ? "solid" : "")}
+            </button>
+          </div>
+        {/if}
 
         {#if showComicBubble}
           <div class="comic-bubble living-comic glass-over-media" role="status" aria-live="polite">
@@ -444,75 +592,77 @@
         {/if}
       </div>
 
-      <div class="living-dock glass-over-media" role="region" aria-label="Управление ассистентом">
-        <div class="living-dock-id">
+      <!-- Магнитные грани экрана (десктоп): портал в body, чтобы position: fixed всегда привязывался к окну -->
+      {#if !isMobile}
+        <div class="mag-edges-portal" use:portalToBody>
+          <div class="mag-edge left" aria-label="Уют и таймеры">
+            <span class="mag-line" aria-hidden="true"></span>
+            <div class="mag-rail glass-over-media">
+              <button type="button" class="mag-item" class:on={leftPanel === "ambient"} onclick={() => toggleLeft("ambient")}>
+                {@html icon("flame")}<span>Уют</span>
+                {#if ambActive}<span class="sdot ok"></span>{/if}
+              </button>
+              <button type="button" class="mag-item" class:on={leftPanel === "tools"} onclick={() => toggleLeft("tools")}>
+                {@html icon("clock")}<span>Таймеры</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="mag-edge right" aria-label="Диалог и сценарии">
+            <span class="mag-line" aria-hidden="true"></span>
+            <div class="mag-rail glass-over-media">
+              <button type="button" class="mag-item" class:on={rightPanel === "chat"} onclick={() => toggleRight("chat")}>
+                {@html icon("send")}<span>Диалог</span>
+              </button>
+              <button type="button" class="mag-item" class:on={rightPanel === "scenes"} onclick={() => toggleRight("scenes")}>
+                {@html icon("sparkles")}<span>Сцены</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="mag-edge top" aria-label="Персонажи">
+            <span class="mag-line" aria-hidden="true"></span>
+            <div class="mag-rail mag-top-rail glass-over-media">
+              {#each profiles as p (p.id)}
+                <button
+                  type="button"
+                  class="mag-item mag-hero"
+                  class:on={p.id === activeProfile?.id}
+                  disabled={Boolean(busy)}
+                  onclick={() => switchProfile(p, "pop")}
+                >
+                  <span class={"sdot c" + (p.color || 1)} class:ok={p.id === activeProfile?.id}></span>
+                  <span>{p.name}</span>
+                </button>
+              {/each}
+              <a class="mag-item" href={profilePath("new")} title="Новый ассистент" aria-label="Новый ассистент">
+                {@html icon("plus")}
+              </a>
+              {#if anyActive}
+                <button type="button" class="mag-item danger-soft" disabled={busy === "stopall"} onclick={stopAll}>
+                  {@html icon("stop", "solid")}<span>Стоп</span>
+                </button>
+              {/if}
+            </div>
+          </div>
+        </div>
+      {/if}
+
+      <!-- Призрачная звуковая волна (клик или «/» открывает воздушное поле ввода) -->
+      {#if !isPromptExpanded}
+        <div class="ghost-wave-wrap">
           <button
             type="button"
-            class="living-mic-btn"
-            class:live={isTalking}
-            disabled={busy === "talk"}
-            onclick={toggleTalk}
-            title={isTalking ? "Остановить разговор" : "Поговорить"}
-            aria-label={isTalking ? "Остановить разговор" : "Поговорить"}
+            class="ghost-wave-btn"
+            onclick={openPrompt}
+            title={`Написать ${activeProfile?.name || "ассистенту"} (/)`}
+            aria-label="Открыть ввод команды"
           >
-            {@html icon(isTalking ? "stop" : "mic", isTalking ? "solid" : "")}
+            <canvas bind:this={waveCanvas} width="220" height="32" class="ghost-wave-canvas"></canvas>
           </button>
-          <div class="living-name-col">
-            <span class="living-name">{activeProfile?.name || "Jarvis"}</span>
-            {#if activeProfile?.tagline}
-              <span class="living-tagline">{activeProfile.tagline}</span>
-            {/if}
-          </div>
-          {#if anyActive}
-            <button type="button" class="btn sm hearth-pill-btn danger-soft" disabled={busy === "stopall"} onclick={stopAll}>
-              {@html icon("stop", "solid")}
-              <span>Стоп</span>
-            </button>
-          {/if}
+          <span class="ghost-hint">{activeProfile?.name || "Jarvis"} · кликни сцену или волну</span>
         </div>
-
-        <span class="living-sep" aria-hidden="true"></span>
-
-        <div class="living-sats" role="tablist" aria-label="Панели">
-          <button type="button" class="living-sat-btn" class:on={leftPanel === "ambient"} onclick={() => toggleLeft("ambient")} aria-pressed={leftPanel === "ambient"}>
-            {@html icon("flame")}<span>Уют</span>
-            {#if ambActive}<span class="sdot ok"></span>{/if}
-          </button>
-          <button type="button" class="living-sat-btn" class:on={leftPanel === "tools"} onclick={() => toggleLeft("tools")} aria-pressed={leftPanel === "tools"}>
-            {@html icon("clock")}<span>Таймеры</span>
-            {#if activeTimers.length || nonAmbientLive.length}<span class="sdot"></span>{/if}
-          </button>
-          <button type="button" class="living-sat-btn" class:on={rightPanel === "chat"} onclick={() => toggleRight("chat")} aria-pressed={rightPanel === "chat"}>
-            {@html icon("send")}<span>Диалог</span>
-          </button>
-          <button type="button" class="living-sat-btn" class:on={rightPanel === "scenes"} onclick={() => toggleRight("scenes")} aria-pressed={rightPanel === "scenes"}>
-            {@html icon("sparkles")}<span>Сценарии</span>
-            {#if focusRunning}<span class="sdot ok"></span>{/if}
-          </button>
-        </div>
-
-        {#if neighborProfiles.length}
-          <span class="living-sep" aria-hidden="true"></span>
-          <div class="living-roster" aria-label="Другие ассистенты">
-            {#each neighborProfiles as p (p.id)}
-              <button
-                type="button"
-                class="living-av-btn"
-                disabled={Boolean(busy)}
-                title={`Переключиться на «${p.name}»`}
-                onclick={() => switchProfile(p, "pop")}
-              >
-                <span class={"av sm c" + (p.color || 1)} class:av-img={Boolean(p.avatar)}>
-                  {#if p.avatar}<img src={p.avatar} alt={p.name}>{:else}{(p.name || "?")[0]}{/if}
-                </span>
-              </button>
-            {/each}
-            <a class="living-av-add" href={profilePath("new")} title="Новый ассистент" aria-label="Новый ассистент">
-              {@html icon("plus")}
-            </a>
-          </div>
-        {/if}
-      </div>
+      {/if}
     {:else}
     <div
       class="orbital-focal"
@@ -716,7 +866,7 @@
           {@html icon("send")}
         </button>
       </form>
-    {:else}
+    {:else if !isFullStage}
       <button type="button" class="orbital-prompt-trigger" onclick={openPrompt} aria-label="Написать ассистенту">
         {@html icon("send")}
         <span>Написать {activeProfile?.name || "ассистенту"}</span>
@@ -892,159 +1042,196 @@
   .orbital-hero.is-full-stage {
     width: 100%;
     max-width: none;
-    gap: 10px;
+    gap: 6px;
     padding-top: 0;
   }
   .living-stage-wrap {
     position: relative;
-    width: 100%;
-    height: min(64vh, 570px);
-    min-height: 360px;
+    width: 100vw;
+    max-width: 100vw;
+    margin-left: calc(50% - 50vw);
+    margin-right: calc(50% - 50vw);
+    height: min(74vh, 690px);
+    min-height: 380px;
     display: flex;
     align-items: center;
     justify-content: center;
+    overflow: hidden;
   }
   .living-comic {
     top: 24px;
     right: max(20px, 6vw);
   }
-  .living-dock {
-    position: relative;
-    z-index: 4;
+
+  /* Radial Pie Compass */
+  .radial-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 28;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    cursor: default;
+  }
+  .radial-menu {
+    position: absolute;
+    width: 224px;
+    height: 224px;
+    transform: translate(-50%, -50%) scale(1);
+    z-index: 30;
+    pointer-events: auto;
+  }
+  .radial-petal {
+    position: absolute;
+    width: 74px;
+    height: 48px;
+    transform: translate(-50%, -50%);
+    border-radius: 12px;
+    border: 1px solid var(--glass-border, rgba(255, 248, 240, 0.12));
+    color: var(--fg-primary, #f4f1ea);
+    font-size: 12px;
+    font-weight: 500;
     display: flex;
-    flex-wrap: nowrap;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 12px;
-    max-width: min(96vw, 1060px);
-    padding: 8px 14px;
-    border-radius: 16px;
-    border: 1px solid var(--glass-border, rgba(255, 248, 240, 0.10));
-    background: var(--glass-bg, rgba(34, 31, 28, 0.78));
-    -webkit-backdrop-filter: blur(22px) saturate(160%);
-    backdrop-filter: blur(22px) saturate(160%);
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.24);
+    gap: 2px;
+    cursor: pointer;
+    transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.15s ease, background 0.15s ease;
   }
-  .living-dock-id {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-width: 0;
-  }
-  .living-mic-btn {
-    width: 34px;
-    height: 34px;
-    border-radius: 999px;
-    border: 1px solid var(--glass-border, rgba(255, 248, 240, 0.14));
+  .radial-petal:hover {
+    transform: translate(-50%, -50%) scale(1.08);
+    border-color: rgba(var(--tint-rgb, 217 155 112) / 0.55);
     background: rgba(var(--tint-rgb, 217 155 112) / 0.18);
-    color: var(--fg-primary, #f4f1ea);
+  }
+  .radial-core {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 56px;
+    height: 56px;
+    transform: translate(-50%, -50%);
+    border-radius: 999px;
     display: grid;
     place-items: center;
     cursor: pointer;
-    flex-shrink: 0;
-    transition: transform 0.16s ease, background 0.18s ease;
-  }
-  .living-mic-btn:hover { transform: scale(1.06); }
-  .living-mic-btn.live {
-    background: rgba(226, 92, 84, 0.24);
-    border-color: rgba(226, 92, 84, 0.48);
-  }
-  .living-name-col {
-    display: flex;
-    flex-direction: column;
-    line-height: 1.15;
-    min-width: 0;
-  }
-  .living-name {
-    font-size: 14px;
-    font-weight: 700;
+    border: 1px solid rgba(var(--tint-rgb, 217 155 112) / 0.45);
+    background: rgba(var(--tint-rgb, 217 155 112) / 0.22);
     color: var(--fg-primary, #f4f1ea);
-    white-space: nowrap;
+    box-shadow: 0 0 28px rgba(var(--tint-rgb, 217 155 112) / 0.34);
   }
-  .living-tagline {
-    font-size: 11px;
-    color: var(--fg-muted, #9e978c);
-    max-width: 180px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .radial-core.live {
+    background: rgba(226, 92, 84, 0.32);
+    border-color: rgba(226, 92, 84, 0.65);
   }
-  .living-sep {
-    width: 1px;
-    height: 22px;
-    background: var(--glass-sep, rgba(255, 248, 240, 0.10));
+
+  /* Magnetic Screen Edges (pinned to true viewport edges) */
+  .mag-edges-portal {
+    display: contents;
   }
-  .living-sats {
+  .mag-edge {
+    position: fixed;
+    z-index: 25;
     display: flex;
     align-items: center;
-    gap: 6px;
-    flex-wrap: nowrap;
     justify-content: center;
   }
-  .living-sat-btn {
-    height: 32px;
+  .mag-edge.left { left: 0; top: 120px; bottom: 120px; width: 56px; justify-content: flex-start; padding-left: 12px; overflow: visible; }
+  .mag-edge.right { right: 0; top: 120px; bottom: 120px; width: 56px; justify-content: flex-end; padding-right: 12px; overflow: visible; }
+  .mag-edge.top { top: 0; left: 220px; right: 220px; height: 58px; align-items: flex-start; padding-top: 12px; }
+
+  .mag-line {
+    position: absolute;
+    border-radius: 999px;
+    background: rgba(var(--tint-rgb, 217 155 112) / 0.50);
+    box-shadow: 0 0 12px rgba(var(--tint-rgb, 217 155 112) / 0.55);
+    transition: opacity 0.2s ease;
+    pointer-events: none;
+  }
+  .mag-edge.left .mag-line { left: 6px; width: 3px; height: 52px; }
+  .mag-edge.right .mag-line { right: 6px; width: 3px; height: 52px; }
+  .mag-edge.top .mag-line { top: 6px; height: 3px; width: 64px; }
+
+  .mag-rail {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px;
+    border-radius: 12px;
+    border: 1px solid var(--glass-border, rgba(255, 248, 240, 0.11));
+    opacity: 0;
+    pointer-events: none;
+    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
+  }
+  .mag-top-rail {
+    flex-direction: row;
+    align-items: center;
+    border-radius: 999px;
+    padding: 4px 6px;
+  }
+  .mag-edge.left .mag-rail { transform: translateX(-16px); }
+  .mag-edge.right .mag-rail { transform: translateX(16px); }
+  .mag-edge.top .mag-rail { transform: translateY(-16px); }
+  .mag-edge:hover .mag-rail {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translate(0, 0);
+  }
+  .mag-edge:hover .mag-line { opacity: 0; }
+
+  .mag-item {
+    height: 30px;
     padding: 0 10px;
-    border-radius: 9px;
-    border: 1px solid var(--glass-border, rgba(255, 248, 240, 0.10));
-    background: rgba(255, 248, 240, 0.04);
+    border-radius: 8px;
+    border: 1px solid transparent;
+    background: transparent;
     color: var(--fg-secondary, #cdc7bc);
     font-size: 12px;
     font-weight: 500;
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 7px;
     cursor: pointer;
     white-space: nowrap;
-    transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
-  }
-  .living-sat-btn:hover {
-    color: var(--fg-primary, #f4f1ea);
-    background: rgba(255, 248, 240, 0.09);
-  }
-  .living-sat-btn.on {
-    color: var(--fg-primary, #f4f1ea);
-    background: rgba(var(--tint-rgb, 217 155 112) / 0.18);
-    border-color: rgba(var(--tint-rgb, 217 155 112) / 0.38);
-  }
-  .living-roster {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .living-av-btn,
-  .living-av-add {
-    width: 30px;
-    height: 30px;
-    border-radius: 999px;
-    padding: 0;
-    border: 1px solid var(--glass-border, rgba(255, 248, 240, 0.14));
-    background: rgba(255, 248, 240, 0.05);
-    color: var(--fg-secondary, #cdc7bc);
-    display: grid;
-    place-items: center;
-    cursor: pointer;
-    overflow: hidden;
     text-decoration: none;
-    transition: transform 0.16s ease, border-color 0.16s ease;
+    transition: background 0.14s ease, color 0.14s ease;
   }
-  .living-av-btn:hover,
-  .living-av-add:hover {
-    transform: translateY(-1px);
-    border-color: rgba(var(--tint-rgb, 217 155 112) / 0.45);
+  .mag-hero { border-radius: 999px; }
+  .mag-item:hover, .mag-item.on {
+    background: rgba(255, 248, 240, 0.10);
+    color: var(--fg-primary, #f4f1ea);
   }
+
+  /* Ghost Audio-Wave Line */
+  .ghost-wave-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    z-index: 4;
+  }
+  .ghost-wave-btn {
+    border: 0;
+    background: transparent;
+    padding: 4px 12px;
+    cursor: pointer;
+    border-radius: 999px;
+    transition: transform 0.18s ease;
+  }
+  .ghost-wave-btn:hover { transform: scale(1.06); }
+  .ghost-wave-canvas { display: block; width: 220px; height: 32px; }
+  .ghost-hint {
+    font-size: 11px;
+    color: var(--fg-muted, #9e978c);
+    opacity: 0.72;
+    letter-spacing: 0.01em;
+    pointer-events: none;
+  }
+
   @media (max-width: 860px) {
     .living-stage-wrap {
-      height: min(52vh, 420px);
-      min-height: 290px;
-    }
-    .living-sep { display: none; }
-    .living-tagline { display: none; }
-    .living-sats { flex-wrap: wrap; }
-    .living-dock {
-      flex-wrap: wrap;
-      padding: 8px 10px;
-      gap: 8px;
-      border-radius: 14px;
+      height: min(62vh, 520px);
+      min-height: 320px;
     }
   }
 </style>

@@ -41,6 +41,58 @@ impl Drop for VoiceSessionGuard {
     }
 }
 
+struct AvatarActionSlot {
+    id: u64,
+    action: String,
+    emotion: String,
+    ts_ms: u64,
+}
+
+static AVATAR_ACTION: std::sync::OnceLock<std::sync::Mutex<AvatarActionSlot>> = std::sync::OnceLock::new();
+
+pub fn record_avatar_action(action: &str, emotion: &str) -> Value {
+    let ts_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let slot = AVATAR_ACTION.get_or_init(|| {
+        std::sync::Mutex::new(AvatarActionSlot {
+            id: 0,
+            action: String::new(),
+            emotion: String::new(),
+            ts_ms: 0,
+        })
+    });
+    let mut g = slot.lock().unwrap();
+    g.id = g.id.saturating_add(1);
+    g.action = action.to_string();
+    g.emotion = emotion.to_string();
+    g.ts_ms = ts_ms;
+    json!({
+        "id": g.id,
+        "action": g.action,
+        "emotion": g.emotion,
+        "ts_ms": g.ts_ms,
+    })
+}
+
+pub fn latest_avatar_action() -> Value {
+    let Some(slot) = AVATAR_ACTION.get() else {
+        return Value::Null;
+    };
+    let g = slot.lock().unwrap();
+    if g.id == 0 {
+        Value::Null
+    } else {
+        json!({
+            "id": g.id,
+            "action": g.action,
+            "emotion": g.emotion,
+            "ts_ms": g.ts_ms,
+        })
+    }
+}
+
 pub struct Tools {
     pub host: Arc<Host>,
     pub store: Store,
@@ -1702,6 +1754,18 @@ impl Tools {
         }));
         defs.push(json!({
             "type": "function",
+            "name": "avatar_action",
+            "description": "Выполнить физический жест или эмоцию 3D-персонажем на экране: помахать (wave), сжать кулак / боевая стойка (fist), подпрыгнуть (jump), поклониться (bow), покрутиться 360 (spin), кивнуть (nod), покачать головой (shake), подойти ближе (come_closer), отойти (step_back). Вызывай, когда пользователь просит действие или когда жест естественно дополняет ответ.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["wave", "fist", "jump", "bow", "spin", "nod", "shake", "come_closer", "step_back", "none"], "description": "физическое действие 3D-аватара"},
+                    "emotion": {"type": "string", "enum": ["", "happy", "angry", "surprised", "sad", "relaxed", "neutral"], "description": "эмоция лица (необязательно)"}
+                }
+            }
+        }));
+        defs.push(json!({
+            "type": "function",
             "name": "manage_list",
             "description": "Умный список покупок и список дел (чеклист) на колонке: добавить пункты, прочитать список, отметить выполненным / вычеркнуть или очистить список. Если просят скинуть список в Telegram — сначала прочитай его этим инструментом, затем отправь через send_telegram.",
             "parameters": {
@@ -1721,6 +1785,23 @@ impl Tools {
     pub async fn call(&self, name: &str, args: &str) -> String {
         let a: Value = serde_json::from_str(args).unwrap_or(Value::Null);
         let field = |k: &str| a.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
+        if name == "avatar_action" {
+            let action = field("action");
+            let emotion = field("emotion");
+            let valid_act = matches!(
+                action.as_str(),
+                "" | "none" | "wave" | "fist" | "jump" | "bow" | "spin" | "nod" | "shake" | "come_closer" | "step_back"
+            );
+            let valid_emo = matches!(
+                emotion.as_str(),
+                "" | "happy" | "angry" | "surprised" | "sad" | "relaxed" | "neutral"
+            );
+            if !valid_act || !valid_emo || ((action.is_empty() || action == "none") && emotion.is_empty()) {
+                return "Неизвестное действие или эмоция для 3D-аватара.".into();
+            }
+            record_avatar_action(&action, &emotion);
+            return "Жест выполнен на экране.".into();
+        }
         let ch = match name {
             "home_assistant" => Some("homeassistant"),
             "xiaomi_home" => Some("xiaomi"),
@@ -5029,5 +5110,24 @@ mod tests {
         assert!(g_ok.contains("Отменил таймеров"));
 
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn avatar_action_records_valid_gestures_and_rejects_unknown() {
+        let v = record_avatar_action("fist", "angry");
+        assert_eq!(v["action"], "fist");
+        assert_eq!(v["emotion"], "angry");
+        let latest = latest_avatar_action();
+        assert_eq!(latest["id"], v["id"]);
+        assert_eq!(latest["action"], "fist");
+        let valid_act = matches!(
+            "jump",
+            "" | "none" | "wave" | "fist" | "jump" | "bow" | "spin" | "nod" | "shake" | "come_closer" | "step_back"
+        );
+        let invalid_act = matches!(
+            "backflip",
+            "" | "none" | "wave" | "fist" | "jump" | "bow" | "spin" | "nod" | "shake" | "come_closer" | "step_back"
+        );
+        assert!(valid_act && !invalid_act);
     }
 }

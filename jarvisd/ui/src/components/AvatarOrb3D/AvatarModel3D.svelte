@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { loadAvatar3DBuffer } from "#helpers/avatar3d.js";
 
-  /** @type {{ profile?: any, orbState?: string, size?: number, meta?: any, roam?: boolean, fullStage?: boolean, roamBounds?: { min: number, max: number }, onclick?: (() => void) | null, title?: string, onerror?: ((err: any) => void) | null }} */
+  /** @type {{ profile?: any, orbState?: string, size?: number, meta?: any, roam?: boolean, fullStage?: boolean, roamBounds?: { min: number, max: number }, avatarAction?: any, onclick?: (() => void) | null, onstageclick?: ((event: MouseEvent) => void) | null, title?: string, onerror?: ((err: any) => void) | null }} */
   let {
     profile = null,
     orbState = "idle",
@@ -11,7 +11,9 @@
     roam = true,
     fullStage = false,
     roamBounds = { min: -1, max: 1 },
+    avatarAction = null,
     onclick = null,
+    onstageclick = null,
     title = "",
     onerror = null,
   } = $props();
@@ -35,6 +37,8 @@
   let boundsRef = { min: -1, max: 1 };
   let applyFramingFn = null;
   let applyRimFn = null;
+  let triggerGestureFn = null;
+  let lastActionId = 0;
 
   $effect(() => {
     stateRef = orbState || "idle";
@@ -43,6 +47,16 @@
   $effect(() => {
     fullStageRef = Boolean(fullStage);
     boundsRef = roamBounds || { min: -1, max: 1 };
+  });
+
+  $effect(() => {
+    const act = avatarAction;
+    if (!act || !act.id || act.id === lastActionId) return;
+    lastActionId = act.id;
+    const fresh = !act.ts_ms || Math.abs(Date.now() - Number(act.ts_ms)) < 15000;
+    if (fresh && triggerGestureFn) {
+      triggerGestureFn(act.action || "", act.emotion || "");
+    }
   });
 
   $effect(() => {
@@ -122,10 +136,14 @@
     applyFramingFn(frameRef);
   }
 
-  function onClick() {
+  function onClick(event) {
     if (movedDist > 6) return;
     greetUntil = performance.now() + 900;
-    onclick?.();
+    if (onstageclick) {
+      onstageclick(event);
+    } else {
+      onclick?.();
+    }
   }
 
   function onDoubleClick(event) {
@@ -384,6 +402,10 @@
         const rUpperLeg = vrm?.humanoid?.getNormalizedBoneNode?.("rightUpperLeg");
         const lLowerLeg = vrm?.humanoid?.getNormalizedBoneNode?.("leftLowerLeg");
         const rLowerLeg = vrm?.humanoid?.getNormalizedBoneNode?.("rightLowerLeg");
+        const fingerNodes = ["Index", "Middle", "Ring", "Little"].flatMap((f) => [
+          { n: vrm?.humanoid?.getNormalizedBoneNode?.(`left${f}Proximal`), s: 1 },
+          { n: vrm?.humanoid?.getNormalizedBoneNode?.(`right${f}Proximal`), s: -1 },
+        ]).filter((x) => x.n);
         const baseHipsY = hipsNode?.position?.y || 0;
 
         resizeObs = new ResizeObserver(() => {
@@ -406,8 +428,40 @@
         let idleGazeX = 0;
         let idleGazeY = 0;
         let nextIdleGazeAt = performance.now() + 2600;
-        const exprState = { happy: 0, relaxed: 0, surprised: 0 };
+        const exprState = { happy: 0, relaxed: 0, surprised: 0, angry: 0, sad: 0 };
         greetUntil = performance.now() + 900;
+
+        // Active LLM avatar_action gesture state
+        let activeAct = "";
+        let activeActStart = 0;
+        let activeActUntil = 0;
+        let activeEmo = "";
+        let activeEmoUntil = 0;
+
+        triggerGestureFn = (action, emotion) => {
+          const now = performance.now();
+          if (action && action !== "none") {
+            if (action === "come_closer") {
+              userZoom = 0.72;
+              if (applyFramingFn) applyFramingFn(frameRef);
+            } else if (action === "step_back") {
+              userZoom = 1.22;
+              if (applyFramingFn) applyFramingFn(frameRef);
+            } else {
+              activeAct = action;
+              activeActStart = now;
+              const dur = action === "jump" ? 950 : action === "spin" ? 1100 : action === "bow" ? 1600 : action === "fist" ? 2000 : action === "wave" ? 1900 : 1200;
+              activeActUntil = now + dur;
+            }
+          }
+          if (emotion && emotion !== "neutral") {
+            activeEmo = emotion;
+            activeEmoUntil = now + 4000;
+          } else if (emotion === "neutral") {
+            activeEmo = "";
+            activeEmoUntil = 0;
+          }
+        };
 
         // Roaming / walking state machine
         let walkX = 0;
@@ -451,7 +505,7 @@
               minX = -limit;
               maxX = limit;
             }
-            const speed = fullStageRef ? 0.56 : 0.42;
+            const speed = fullStageRef ? 0.72 : 0.42;
 
             if (roamActive && st === "idle") {
               // Clamp target immediately if user opened a side wing drawer
@@ -474,7 +528,7 @@
                     candidate = walkX > (minX + maxX) * 0.5 ? minX + span * 0.16 : maxX - span * 0.16;
                   }
                   targetX = candidate;
-                  nextRoamAt = now + 4600 + Math.random() * 4000;
+                  nextRoamAt = now + 3200 + Math.random() * 3200;
                 }
               }
             } else {
@@ -492,48 +546,106 @@
               shadowMesh.position.x = walkX;
             }
 
+            // Active LLM gesture progress
+            let actNow = "";
+            let actP = 0;
+            let actT = 0;
+            let actJumpY = 0;
+            let actSpinYaw = 0;
+            let actBowX = 0;
+            let actHeadNod = 0;
+            let actHeadShake = 0;
+            let actFist = 0;
+            let actWave = 0;
+            if (activeAct && now < activeActUntil && !reduceMotion) {
+              actNow = activeAct;
+              actT = (now - activeActStart) / 1000;
+              actP = Math.max(0, Math.min(1, (now - activeActStart) / Math.max(1, activeActUntil - activeActStart)));
+              if (actNow === "jump") {
+                actJumpY = Math.sin(actP * Math.PI) * 0.42;
+              } else if (actNow === "spin") {
+                const ease = actP < 0.5 ? 2 * actP * actP : 1 - Math.pow(-2 * actP + 2, 2) / 2;
+                actSpinYaw = Math.PI * 2 * ease;
+              } else if (actNow === "bow") {
+                actBowX = Math.sin(actP * Math.PI) * 0.46;
+              } else if (actNow === "nod") {
+                actHeadNod = Math.sin(actT * 11) * 0.22;
+              } else if (actNow === "shake") {
+                actHeadShake = Math.sin(actT * 12) * 0.26;
+              } else if (actNow === "fist") {
+                actFist = Math.sin(Math.min(1, actP * 4) * Math.PI * 0.5) * (actP > 0.8 ? (1 - actP) * 5 : 1);
+              } else if (actNow === "wave") {
+                actWave = 1;
+              }
+            } else if (activeAct && now >= activeActUntil) {
+              activeAct = "";
+            }
+
+            if (shadowMesh) {
+              const shS = Math.max(0.5, 1 - actJumpY * 1.1);
+              shadowMesh.scale.set(shS, shS, 1);
+            }
+
             if (modelRoot) {
               modelRoot.position.x = walkX;
-              const targetRootYaw = baseYaw + facingYaw + userYaw;
-              modelRoot.rotation.y += (targetRootYaw - modelRoot.rotation.y) * Math.min(1, dt * 10);
+              const targetRootYaw = baseYaw + facingYaw + userYaw + actSpinYaw;
+              modelRoot.rotation.y += (targetRootYaw - modelRoot.rotation.y) * Math.min(1, dt * (actNow === "spin" ? 24 : 10));
               modelRoot.rotation.x += (userPitch - modelRoot.rotation.x) * Math.min(1, dt * 10);
             }
 
-            // Procedural humanoid stride + hip bounce + idle sway
+            // Procedural humanoid stride + hip bounce + jump + idle sway
             const sway = reduceMotion ? 0 : Math.sin(elapsed * 1.15) * 0.025 * (1 - walkBlend);
             if (hipsNode) {
-              hipsNode.position.y = baseHipsY + Math.abs(Math.cos(walkPhase)) * 0.022 * walkBlend;
+              hipsNode.position.y = baseHipsY + Math.abs(Math.cos(walkPhase)) * 0.022 * walkBlend + actJumpY;
               hipsNode.rotation.z = sway;
             }
             if (lUpperLeg && rUpperLeg) {
               const stride = Math.sin(walkPhase) * 0.42 * walkBlend;
-              lUpperLeg.rotation.x = stride;
-              rUpperLeg.rotation.x = -stride;
+              const crouch = actNow === "jump" && (actP < 0.16 || actP > 0.84) ? -0.28 : 0;
+              lUpperLeg.rotation.x = stride + crouch;
+              rUpperLeg.rotation.x = -stride + crouch;
             }
             if (lLowerLeg && rLowerLeg) {
-              lLowerLeg.rotation.x = Math.max(0, -Math.sin(walkPhase)) * 0.56 * walkBlend;
-              rLowerLeg.rotation.x = Math.max(0, Math.sin(walkPhase)) * 0.56 * walkBlend;
+              const kCrouch = actNow === "jump" && (actP < 0.16 || actP > 0.84) ? 0.52 : 0;
+              lLowerLeg.rotation.x = Math.max(0, -Math.sin(walkPhase)) * 0.56 * walkBlend + kCrouch;
+              rLowerLeg.rotation.x = Math.max(0, Math.sin(walkPhase)) * 0.56 * walkBlend + kCrouch;
             }
 
-            // Arms: relaxed idle + walking swing + speaking gestures + thinking pose
+            // Finger curl: relaxed idle (0.24) or tight fist clench (1.35)
+            const targetCurl = actFist > 0.1 ? 0.24 + actFist * 1.12 : 0.24;
+            for (const f of fingerNodes) {
+              f.n.rotation.z = f.s * targetCurl;
+            }
+
+            // Arms: relaxed idle + walking swing + speaking gestures + thinking pose + wave/fist
             const speakGesture = st === "speaking" && !reduceMotion ? 1 : 0;
             const thinkPose = st === "thinking" && !reduceMotion ? 1 : 0;
             const armSwing = Math.sin(walkPhase) * 0.34 * walkBlend;
             if (lUpperArm) {
-              lUpperArm.rotation.z = 1.40 - speakGesture * (0.14 + Math.abs(Math.sin(elapsed * 3.1)) * 0.16);
-              lUpperArm.rotation.x = -armSwing - speakGesture * (0.18 + Math.sin(elapsed * 2.6) * 0.16);
+              lUpperArm.rotation.z = 1.40 - speakGesture * (0.14 + Math.abs(Math.sin(elapsed * 3.1)) * 0.16) - actFist * 0.32;
+              lUpperArm.rotation.x = -armSwing - speakGesture * (0.18 + Math.sin(elapsed * 2.6) * 0.16) - actFist * 0.52;
             }
             if (rUpperArm) {
-              rUpperArm.rotation.z = -1.40 + speakGesture * (0.14 + Math.abs(Math.cos(elapsed * 2.8)) * 0.16) + thinkPose * 0.24;
-              rUpperArm.rotation.x = armSwing - speakGesture * (0.18 + Math.cos(elapsed * 2.9) * 0.16) - thinkPose * 0.42;
+              if (actWave) {
+                rUpperArm.rotation.z = 0.72;
+                rUpperArm.rotation.x = -0.18;
+              } else {
+                rUpperArm.rotation.z = -1.40 + speakGesture * (0.14 + Math.abs(Math.cos(elapsed * 2.8)) * 0.16) + thinkPose * 0.24 + actFist * 0.36;
+                rUpperArm.rotation.x = armSwing - speakGesture * (0.18 + Math.cos(elapsed * 2.9) * 0.16) - thinkPose * 0.42 - actFist * 0.68;
+              }
             }
             if (lLowerArm) {
-              lLowerArm.rotation.z = 0.08 + speakGesture * 0.14;
-              lLowerArm.rotation.y = 0.22 + speakGesture * (0.28 + Math.sin(elapsed * 3.4) * 0.22);
+              lLowerArm.rotation.z = 0.08 + speakGesture * 0.14 + actFist * 0.26;
+              lLowerArm.rotation.y = 0.22 + speakGesture * (0.28 + Math.sin(elapsed * 3.4) * 0.22) + actFist * 0.65;
             }
             if (rLowerArm) {
-              rLowerArm.rotation.z = -0.08 - speakGesture * 0.14 - thinkPose * 0.22;
-              rLowerArm.rotation.y = -0.22 - speakGesture * (0.28 + Math.cos(elapsed * 3.2) * 0.22) - thinkPose * 0.56;
+              if (actWave) {
+                rLowerArm.rotation.z = -0.25 + Math.sin(actT * 10) * 0.42;
+                rLowerArm.rotation.y = -0.12;
+              } else {
+                rLowerArm.rotation.z = -0.08 - speakGesture * 0.14 - thinkPose * 0.22 - actFist * 0.32;
+                rLowerArm.rotation.y = -0.22 - speakGesture * (0.28 + Math.cos(elapsed * 3.2) * 0.22) - thinkPose * 0.56 - actFist * 0.85;
+              }
             }
 
             // Gentle idle gaze shifts when pointer is outside
@@ -543,22 +655,22 @@
               nextIdleGazeAt = now + 2600 + Math.random() * 2000;
             }
 
-            // Breathing motion + subtle attentive lean while listening
+            // Breathing motion + subtle attentive lean while listening + bow
             const breathFreq = st === "speaking" ? 2.6 : st === "listening" ? 2.0 : 1.3;
             const breath = reduceMotion ? 0 : Math.sin(elapsed * breathFreq) * 0.018;
             if (spineNode) {
-              spineNode.rotation.x = breath + (st === "listening" ? 0.032 : 0) + walkBlend * 0.04;
+              spineNode.rotation.x = breath + (st === "listening" ? 0.032 : 0) + walkBlend * 0.04 + actBowX + actFist * 0.10;
               spineNode.rotation.z = -sway * 0.7;
             }
 
-            // Head & gaze reaction to state + pointer / idle drift
+            // Head & gaze reaction to state + pointer / idle drift + nod/shake/bow
             const gazeX = st === "thinking" ? 0.48 : pointerInside ? pointerX * 0.55 : idleGazeX;
             const gazeY = st === "thinking" ? 0.22 : pointerInside ? -pointerY * 0.35 : idleGazeY;
-            const targetYaw = st === "thinking" ? 0.16 : gazeX * 0.38 + Math.sin(elapsed * 0.55) * 0.03;
+            const targetYaw = (st === "thinking" ? 0.16 : gazeX * 0.38 + Math.sin(elapsed * 0.55) * 0.03) + actHeadShake;
             const nodWave = (now < nodUntil || now < greetUntil) && !reduceMotion
               ? Math.sin(elapsed * 10) * 0.055
               : 0;
-            const targetPitch = (st === "listening" ? 0.07 : st === "thinking" ? -0.09 : -gazeY * 0.32) + nodWave;
+            const targetPitch = (st === "listening" ? 0.07 : st === "thinking" ? -0.09 : -gazeY * 0.32) + nodWave + actHeadNod + actBowX * 0.45;
             curHeadYaw += (targetYaw - curHeadYaw) * Math.min(1, dt * 5.5);
             curHeadPitch += (targetPitch - curHeadPitch) * Math.min(1, dt * 5.5);
 
@@ -591,19 +703,26 @@
 
               setSafe("blink", blinkVal);
 
-              // Alive expressions blended smoothly per state
+              // Alive expressions blended smoothly per state + LLM avatar_action emotion override
+              const emoOverride = activeEmo && now < activeEmoUntil ? activeEmo : "";
               const greeting = now < greetUntil;
-              const wantHappy = greeting ? 0.68 : st === "speaking" ? 0.22 : 0;
-              const wantRelaxed = st === "thinking" ? 0.28 : st === "idle" && !greeting ? 0.18 : 0;
-              const wantSurprised = st === "listening" ? 0.14 : 0;
+              const wantHappy = emoOverride === "happy" || actWave ? 0.85 : greeting ? 0.68 : st === "speaking" ? 0.22 : 0;
+              const wantRelaxed = emoOverride === "relaxed" ? 0.75 : st === "thinking" ? 0.28 : st === "idle" && !greeting && !emoOverride ? 0.18 : 0;
+              const wantSurprised = emoOverride === "surprised" ? 0.82 : st === "listening" ? 0.14 : 0;
+              const wantAngry = emoOverride === "angry" || actFist > 0.2 ? 0.75 : 0;
+              const wantSad = emoOverride === "sad" ? 0.75 : 0;
 
               exprState.happy += (wantHappy - exprState.happy) * Math.min(1, dt * 6);
               exprState.relaxed += (wantRelaxed - exprState.relaxed) * Math.min(1, dt * 5);
               exprState.surprised += (wantSurprised - exprState.surprised) * Math.min(1, dt * 7);
+              exprState.angry += (wantAngry - exprState.angry) * Math.min(1, dt * 7);
+              exprState.sad += (wantSad - exprState.sad) * Math.min(1, dt * 6);
 
               setSafe("happy", exprState.happy);
               setSafe("relaxed", exprState.relaxed);
               setSafe("surprised", exprState.surprised);
+              setSafe("angry", exprState.angry);
+              setSafe("sad", exprState.sad);
 
               // Richer multi-viseme lip-sync with natural syllable pauses
               const wantSpeak = st === "speaking" && !reduceMotion;
