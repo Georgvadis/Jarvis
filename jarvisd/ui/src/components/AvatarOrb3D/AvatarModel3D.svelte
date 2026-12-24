@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { loadAvatar3DBuffer } from "#helpers/avatar3d.js";
 
-  /** @type {{ profile?: any, orbState?: string, size?: number, meta?: any, roam?: boolean, fullStage?: boolean, roamBounds?: { min: number, max: number }, avatarAction?: any, onclick?: (() => void) | null, onstageclick?: ((event: MouseEvent) => void) | null, oncontextmenu?: ((event: MouseEvent) => void) | null, title?: string, onerror?: ((err: any) => void) | null }} */
+  /** @type {{ profile?: any, orbState?: string, size?: number, meta?: any, roam?: boolean, fullStage?: boolean, roamBounds?: { min: number, max: number }, avatarAction?: any, onclick?: (() => void) | null, onstageclick?: ((event: MouseEvent) => void) | null, oncontextmenu?: ((event: MouseEvent) => void) | null, onheadpos?: ((x: number, y: number) => void) | null, title?: string, onerror?: ((err: any) => void) | null }} */
   let {
     profile = null,
     orbState = "idle",
@@ -15,6 +15,7 @@
     onclick = null,
     onstageclick = null,
     oncontextmenu = null,
+    onheadpos = null,
     title = "",
     onerror = null,
   } = $props();
@@ -487,6 +488,9 @@
         let walkPhase = 0;
         let walkBlend = 0;
         let nextRoamAt = performance.now() + 3400;
+        const headProj = new THREE.Vector3();
+        let lastHeadX = -9999;
+        let lastHeadY = -9999;
 
         renderLoop = (now) => {
           if (disposed) return;
@@ -762,6 +766,18 @@
           }
 
           renderer.render(scene, camera);
+
+          if (onheadpos && modelRoot && boxSize) {
+            headProj.set(walkX, box.max.y - boxH * 0.14, anchorZ).project(camera);
+            const r = canvas.getBoundingClientRect();
+            const sx = r.left + (headProj.x * 0.5 + 0.5) * r.width;
+            const sy = r.top + (-headProj.y * 0.5 + 0.5) * r.height;
+            if (Math.hypot(sx - lastHeadX, sy - lastHeadY) > 1.5) {
+              lastHeadX = sx;
+              lastHeadY = sy;
+              onheadpos(sx, sy);
+            }
+          }
 
           if (!document.hidden && !disposed) {
             raf = requestAnimationFrame(renderLoop);

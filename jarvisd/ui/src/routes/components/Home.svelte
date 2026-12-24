@@ -135,11 +135,40 @@
   let radialPos = $state({ x: 50, y: 50 });
   let waveCanvas = $state();
   let stageWrapEl = $state();
+  let speechCloudEl = $state();
+  let headScreen = { x: 720, y: 220 };
   let avatar3dMeta = $derived.by(() => {
     void avatar3dTick;
     return resolveAvatar3DMeta(activeProfile);
   });
   let isFullStage = $derived(Boolean(avatar3dMeta?.enabled && avatar3dMeta?.frame === "full" && !avatar3dFailed));
+  let dockLifted = $derived(Boolean(anyActive || ambActive || liveItems.length));
+
+  function applySpeechPos() {
+    const el = speechCloudEl;
+    if (!el || typeof window === "undefined") return;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const flipLeft = headScreen.x > vw * 0.58;
+    const offset = isMobile ? 72 : 138;
+    const x = flipLeft
+      ? Math.max(220, Math.min(vw - 24, headScreen.x - offset))
+      : Math.max(24, Math.min(vw - 336, headScreen.x + offset));
+    const y = Math.max(58, Math.min(vh - 180, headScreen.y - 18));
+    el.style.left = `${Math.round(x)}px`;
+    el.style.top = `${Math.round(y)}px`;
+    el.dataset.side = flipLeft ? "left" : "right";
+  }
+
+  function updateHeadPos(x, y) {
+    headScreen.x = x;
+    headScreen.y = y;
+    applySpeechPos();
+  }
+
+  $effect(() => {
+    if (speechCloudEl && showComicBubble) applySpeechPos();
+  });
   let roamBounds = $derived(
     leftPanel && rightPanel
       ? { min: -0.22, max: 0.22 }
@@ -588,6 +617,7 @@
             {avatarAction}
             title=""
             oncontextmenu={openRadialAt}
+            onheadpos={updateHeadPos}
             onclick={(e) => {
               if (radialOpen) {
                 closeRadial();
@@ -637,25 +667,24 @@
         {/if}
 
         {#if showComicBubble}
-          <div class="comic-bubble living-comic glass-over-media" role="status" aria-live="polite">
+          <div class="living-speech-cloud" bind:this={speechCloudEl} use:portalToBody role="status" aria-live="polite">
             <button
               type="button"
-              class="comic-bubble-body"
-              title="Открыть полный диалог"
+              class="speech-cloud-body"
               onclick={() => toggleRight("chat")}
             >
               {#if orbState === "thinking"}
                 <span class="comic-dots" aria-label="Думает"><i></i><i></i><i></i></span>
               {:else}
                 {#key lastAnswer.key}
-                  <p class="comic-text">{lastAnswer.text}</p>
+                  <p class="speech-cloud-text">{lastAnswer.text}</p>
                 {/key}
               {/if}
             </button>
             {#if orbState !== "thinking"}
               <button
                 type="button"
-                class="comic-close"
+                class="speech-cloud-close"
                 aria-label="Скрыть реплику"
                 onclick={(e) => { e.stopPropagation(); dismissedBubbleKey = lastAnswer.key; }}
               >{@html icon("x")}</button>
@@ -722,7 +751,7 @@
 
       <!-- Призрачная звуковая волна (клик или «/» открывает воздушное поле ввода) -->
       {#if !isPromptExpanded}
-        <div class="ghost-wave-wrap" use:portalToBody>
+        <div class="ghost-wave-wrap" class:dock-lifted={dockLifted} use:portalToBody>
           <button
             type="button"
             class="ghost-wave-btn"
@@ -918,6 +947,7 @@
       <form
         class="orbital-quick-form glass-island"
         class:is-floating={isFullStage}
+        class:dock-lifted={dockLifted}
         use:portalIf={isFullStage}
         onsubmit={sendQuick}
         onfocusout={(e) => { if (!e.currentTarget.contains(e.relatedTarget) && !quickDraft.trim()) promptOpen = false; }}
@@ -1166,9 +1196,96 @@
     justify-content: center;
     overflow: hidden;
   }
-  .living-comic {
-    top: 24px;
-    right: max(20px, 6vw);
+  /* Head-following Speech Cloud (portaled to body, never squashed by .comic-bubble) */
+  :global(.living-speech-cloud) {
+    position: fixed;
+    z-index: 34;
+    width: max-content;
+    min-width: 96px;
+    max-width: min(320px, calc(100vw - 40px));
+    padding: 11px 32px 11px 15px;
+    border-radius: 16px;
+    border: 1px solid rgba(var(--tint-rgb, 217 155 112) / 0.34);
+    background: rgba(20, 18, 16, 0.82);
+    -webkit-backdrop-filter: blur(22px) saturate(165%);
+    backdrop-filter: blur(22px) saturate(165%);
+    box-shadow: 0 16px 38px rgba(0, 0, 0, 0.45);
+    color: var(--fg-primary, #f4f1ea);
+    text-align: left;
+    box-sizing: border-box;
+    animation: speech-cloud-pop 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  @keyframes speech-cloud-pop {
+    from { opacity: 0; }
+    to   { opacity: 1; }
+  }
+  :global(.living-speech-cloud[data-side="left"]) {
+    transform: translateX(-100%);
+  }
+  :global(.living-speech-cloud::before) {
+    content: "";
+    position: absolute;
+    top: 20px;
+    width: 10px;
+    height: 10px;
+    background: rgba(20, 18, 16, 0.82);
+    transform: rotate(45deg);
+    pointer-events: none;
+  }
+  :global(.living-speech-cloud[data-side="right"]::before) {
+    left: -6px;
+    border-left: 1px solid rgba(var(--tint-rgb, 217 155 112) / 0.34);
+    border-bottom: 1px solid rgba(var(--tint-rgb, 217 155 112) / 0.34);
+  }
+  :global(.living-speech-cloud[data-side="left"]::before) {
+    right: -6px;
+    border-right: 1px solid rgba(var(--tint-rgb, 217 155 112) / 0.34);
+    border-top: 1px solid rgba(var(--tint-rgb, 217 155 112) / 0.34);
+  }
+  :global(:root[data-theme="light"] .living-speech-cloud) {
+    background: rgba(250, 248, 244, 0.88);
+    border-color: rgba(15, 23, 42, 0.14);
+    color: #181613;
+    box-shadow: 0 16px 34px rgba(15, 23, 42, 0.14);
+  }
+  :global(:root[data-theme="light"] .living-speech-cloud::before) {
+    background: rgba(250, 248, 244, 0.88);
+    border-color: rgba(15, 23, 42, 0.14);
+  }
+  :global(.speech-cloud-body) {
+    display: block;
+    width: 100%;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    color: inherit;
+    text-align: left;
+    font: inherit;
+    font-size: 13.5px;
+    line-height: 1.42;
+    cursor: pointer;
+  }
+  :global(.speech-cloud-text) {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  :global(.speech-cloud-close) {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    width: 22px;
+    height: 22px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--fg-muted, #9e978c);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+  }
+  :global(.speech-cloud-close:hover) {
+    background: rgba(255, 248, 240, 0.10);
+    color: var(--fg-primary, #f4f1ea);
   }
 
   /* Radial Pie Compass */
@@ -1313,14 +1430,21 @@
   /* Ghost Audio-Wave Line */
   .ghost-wave-wrap {
     position: fixed;
-    bottom: 20px;
-    left: 50%;
-    transform: translateX(-50%);
+    bottom: 34px;
+    left: 0;
+    right: 0;
+    margin: 0 auto;
+    width: fit-content;
+    transform: none;
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 2px;
     z-index: 26;
+    transition: bottom 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .ghost-wave-wrap.dock-lifted {
+    bottom: 104px;
   }
   .ghost-wave-btn {
     border: 0;
@@ -1389,11 +1513,18 @@
   }
   :global(.orbital-quick-form.is-floating) {
     position: fixed;
-    bottom: 24px;
-    left: 50%;
-    transform: translateX(-50%);
-    width: min(92vw, 520px);
+    bottom: 34px;
+    left: 0;
+    right: 0;
+    margin: 0 auto;
+    width: min(92vw, 480px);
+    max-width: 480px;
+    transform: none;
     z-index: 38;
+    transition: bottom 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  :global(.orbital-quick-form.is-floating.dock-lifted) {
+    bottom: 104px;
   }
 
   @media (max-width: 860px) {

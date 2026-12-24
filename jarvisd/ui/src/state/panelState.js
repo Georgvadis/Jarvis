@@ -86,6 +86,7 @@ export const voicePlugin = (engine) => ({ live: "openai", eleven_realtime: "elev
 export const voiceEnabled = (engine) => {
   if (!engine) return false;
   const id = voicePlugin(engine);
+  if (id === "ollama") return true;
   const builtin = S.plugins?.builtin || BUILTIN_VOICE;
   return builtin.includes(id) || !!S.plugins?.enabled?.includes(id);
 };
