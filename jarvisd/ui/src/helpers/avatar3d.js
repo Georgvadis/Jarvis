@@ -1,8 +1,20 @@
 const DB_NAME = "jarvis_avatar3d_v1";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_NAME = "models";
+const VRMA_STORE = "vrma_clips";
 const META_KEY = "jarvis_avatar3d_meta_v1";
+const VRMA_META_KEY = "jarvis_avatar3d_vrma_v1";
 const CHANGE_EVENT = "jarvis:avatar3d-change";
+
+export const VRMA_SLOTS = [
+  { id: "idle", label: "Покой" },
+  { id: "walk", label: "Ходьба" },
+  { id: "talk", label: "Разговор" },
+  { id: "wave", label: "Привет" },
+  { id: "think", label: "Думает" },
+];
+
+const MAX_VRMA_BYTES = 15 * 1024 * 1024; // 15 MB safety cap
 
 export const TEST_VRM_URL = "https://raw.githubusercontent.com/madjin/vrm-samples/master/vroid/stable/AvatarSample_A.vrm";
 export const TEST_VRM_NAME = "AvatarSample_A.vrm";
@@ -86,6 +98,9 @@ function openDb() {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         db.createObjectStore(STORE_NAME);
+      }
+      if (!db.objectStoreNames.contains(VRMA_STORE)) {
+        db.createObjectStore(VRMA_STORE);
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -259,5 +274,110 @@ export async function clearAvatar3D(profileId) {
   const map = readAllMeta();
   delete map[profileId];
   writeAllMeta(map);
+  emitChange(profileId);
+}
+
+function readAllVrmaMeta() {
+  try {
+    const raw = localStorage.getItem(VRMA_META_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeAllVrmaMeta(map) {
+  try {
+    localStorage.setItem(VRMA_META_KEY, JSON.stringify(map));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function getVrmaMeta(profileId) {
+  if (!profileId || typeof localStorage === "undefined") return {};
+  const all = readAllVrmaMeta();
+  return all[profileId] && typeof all[profileId] === "object" ? all[profileId] : {};
+}
+
+function hasGltfMagic(buffer) {
+  if (!buffer || buffer.byteLength < 12) return false;
+  const view = new Uint8Array(buffer, 0, 4);
+  return view[0] === 0x67 && view[1] === 0x6c && view[2] === 0x54 && view[3] === 0x46;
+}
+
+export async function saveVrmaClip(profileId, slot, file) {
+  if (!profileId || !slot || !file) throw new Error("Не указан файл .vrma");
+  if (file.size > MAX_VRMA_BYTES) throw new Error("Файл .vrma слишком большой (макс. 15 МБ)");
+  const buffer = await file.arrayBuffer();
+  if (!hasGltfMagic(buffer)) throw new Error("Неверный формат .vrma (ожидается бинарный glTF)");
+
+  const db = await openDb();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(VRMA_STORE, "readwrite");
+    const req = tx.objectStore(VRMA_STORE).put(buffer, `${profileId}:${slot}`);
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error);
+    tx.oncomplete = () => db.close();
+  });
+
+  const all = readAllVrmaMeta();
+  const prev = all[profileId] && typeof all[profileId] === "object" ? all[profileId] : {};
+  all[profileId] = { ...prev, [slot]: { name: file.name || `${slot}.vrma`, size: buffer.byteLength, updatedAt: Date.now() } };
+  writeAllVrmaMeta(all);
+  emitChange(profileId);
+  return all[profileId];
+}
+
+export async function loadVrmaBuffers(profileId) {
+  if (!profileId) return {};
+  const meta = getVrmaMeta(profileId);
+  const slots = Object.keys(meta);
+  if (!slots.length) return {};
+  const db = await openDb();
+  const out = {};
+  try {
+    await Promise.all(
+      slots.map(
+        (slot) =>
+          new Promise((resolve) => {
+            const tx = db.transaction(VRMA_STORE, "readonly");
+            const req = tx.objectStore(VRMA_STORE).get(`${profileId}:${slot}`);
+            req.onsuccess = () => {
+              if (req.result) out[slot] = req.result;
+              resolve();
+            };
+            req.onerror = () => resolve();
+          }),
+      ),
+    );
+  } finally {
+    db.close();
+  }
+  return out;
+}
+
+export async function deleteVrmaClip(profileId, slot) {
+  if (!profileId || !slot) return;
+  try {
+    const db = await openDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(VRMA_STORE, "readwrite");
+      const req = tx.objectStore(VRMA_STORE).delete(`${profileId}:${slot}`);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+      tx.oncomplete = () => db.close();
+    });
+  } catch {
+    // ignore
+  }
+  const all = readAllVrmaMeta();
+  if (all[profileId]) {
+    delete all[profileId][slot];
+    if (!Object.keys(all[profileId]).length) delete all[profileId];
+    writeAllVrmaMeta(all);
+  }
   emitChange(profileId);
 }

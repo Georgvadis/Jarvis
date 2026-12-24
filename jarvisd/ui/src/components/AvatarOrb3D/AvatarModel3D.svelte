@@ -1,8 +1,17 @@
 <script>
   import { onMount } from "svelte";
-  import { loadAvatar3DBuffer } from "#helpers/avatar3d.js";
+  import { loadAvatar3DBuffer, loadVrmaBuffers } from "#helpers/avatar3d.js";
+  import {
+    FINGER_RELAX_CURVES,
+    THUMB_RELAX,
+    buildSpeechTrack,
+    computeContrapposto,
+    computeStrideFreq,
+    createSaccadeController,
+    sampleSpeechTrack,
+  } from "./avatarMotion.js";
 
-  /** @type {{ profile?: any, orbState?: string, size?: number, meta?: any, roam?: boolean, fullStage?: boolean, roamBounds?: { min: number, max: number }, avatarAction?: any, onclick?: (() => void) | null, onstageclick?: ((event: MouseEvent) => void) | null, oncontextmenu?: ((event: MouseEvent) => void) | null, onheadpos?: ((x: number, y: number) => void) | null, title?: string, onerror?: ((err: any) => void) | null }} */
+  /** @type {{ profile?: any, orbState?: string, size?: number, meta?: any, roam?: boolean, fullStage?: boolean, roamBounds?: { min: number, max: number }, avatarAction?: any, speechText?: string, musicPlaying?: boolean, promptFocused?: boolean, isNight?: boolean, glanceDir?: number, onclick?: (() => void) | null, onstageclick?: ((event: MouseEvent) => void) | null, oncontextmenu?: ((event: MouseEvent) => void) | null, onheadpos?: ((x: number, y: number) => void) | null, title?: string, onerror?: ((err: any) => void) | null }} */
   let {
     profile = null,
     orbState = "idle",
@@ -12,6 +21,11 @@
     fullStage = false,
     roamBounds = { min: -1, max: 1 },
     avatarAction = null,
+    speechText = "",
+    musicPlaying = false,
+    promptFocused = false,
+    isNight = false,
+    glanceDir = 0,
     onclick = null,
     onstageclick = null,
     oncontextmenu = null,
@@ -37,6 +51,13 @@
   let accentHex = 0xd99b70;
   let fullStageRef = false;
   let boundsRef = { min: -1, max: 1 };
+  let musicRef = false;
+  let promptRef = false;
+  let nightRef = false;
+  let glanceRef = 0;
+  let speechTrack = null;
+  let speechStartMs = 0;
+  let lastSpeechText = "";
   let applyFramingFn = null;
   let applyRimFn = null;
   let triggerGestureFn = null;
@@ -44,6 +65,22 @@
 
   $effect(() => {
     stateRef = orbState || "idle";
+  });
+
+  $effect(() => {
+    musicRef = Boolean(musicPlaying);
+    promptRef = Boolean(promptFocused);
+    nightRef = Boolean(isNight);
+    glanceRef = Number(glanceDir) || 0;
+  });
+
+  $effect(() => {
+    const nextText = String(speechText || "").trim();
+    if (nextText !== lastSpeechText) {
+      lastSpeechText = nextText;
+      speechTrack = nextText ? buildSpeechTrack(nextText) : null;
+      speechStartMs = performance.now();
+    }
   });
 
   $effect(() => {
@@ -410,8 +447,11 @@
         applyFramingFn(frameRef);
 
         const hipsNode = vrm?.humanoid?.getNormalizedBoneNode?.("hips");
-        const spineNode = vrm?.humanoid?.getNormalizedBoneNode?.("spine") || vrm?.humanoid?.getNormalizedBoneNode?.("chest");
+        const spineNode = vrm?.humanoid?.getNormalizedBoneNode?.("spine");
+        const chestNode = vrm?.humanoid?.getNormalizedBoneNode?.("chest") || vrm?.humanoid?.getNormalizedBoneNode?.("upperChest");
         const neckNode = vrm?.humanoid?.getNormalizedBoneNode?.("neck");
+        const lShoulder = vrm?.humanoid?.getNormalizedBoneNode?.("leftShoulder");
+        const rShoulder = vrm?.humanoid?.getNormalizedBoneNode?.("rightShoulder");
         const lUpperArm = vrm?.humanoid?.getNormalizedBoneNode?.("leftUpperArm");
         const rUpperArm = vrm?.humanoid?.getNormalizedBoneNode?.("rightUpperArm");
         const lLowerArm = vrm?.humanoid?.getNormalizedBoneNode?.("leftLowerArm");
@@ -420,11 +460,63 @@
         const rUpperLeg = vrm?.humanoid?.getNormalizedBoneNode?.("rightUpperLeg");
         const lLowerLeg = vrm?.humanoid?.getNormalizedBoneNode?.("leftLowerLeg");
         const rLowerLeg = vrm?.humanoid?.getNormalizedBoneNode?.("rightLowerLeg");
-        const fingerNodes = ["Index", "Middle", "Ring", "Little"].flatMap((f) => [
-          { n: vrm?.humanoid?.getNormalizedBoneNode?.(`left${f}Proximal`), s: 1 },
-          { n: vrm?.humanoid?.getNormalizedBoneNode?.(`right${f}Proximal`), s: -1 },
+        const lFoot = vrm?.humanoid?.getNormalizedBoneNode?.("leftFoot");
+        const rFoot = vrm?.humanoid?.getNormalizedBoneNode?.("rightFoot");
+        const fingerPhalanges = FINGER_RELAX_CURVES.flatMap((fc) => [
+          { n: vrm?.humanoid?.getNormalizedBoneNode?.(`left${fc.name}Proximal`), s: 1, base: fc.proximal },
+          { n: vrm?.humanoid?.getNormalizedBoneNode?.(`left${fc.name}Intermediate`), s: 1, base: fc.intermediate },
+          { n: vrm?.humanoid?.getNormalizedBoneNode?.(`left${fc.name}Distal`), s: 1, base: fc.distal },
+          { n: vrm?.humanoid?.getNormalizedBoneNode?.(`right${fc.name}Proximal`), s: -1, base: fc.proximal },
+          { n: vrm?.humanoid?.getNormalizedBoneNode?.(`right${fc.name}Intermediate`), s: -1, base: fc.intermediate },
+          { n: vrm?.humanoid?.getNormalizedBoneNode?.(`right${fc.name}Distal`), s: -1, base: fc.distal },
         ]).filter((x) => x.n);
+        const lThumbMeta = vrm?.humanoid?.getNormalizedBoneNode?.("leftThumbMetacarpal");
+        const rThumbMeta = vrm?.humanoid?.getNormalizedBoneNode?.("rightThumbMetacarpal");
+        const lThumbProx = vrm?.humanoid?.getNormalizedBoneNode?.("leftThumbProximal");
+        const rThumbProx = vrm?.humanoid?.getNormalizedBoneNode?.("rightThumbProximal");
+        const lThumbDist = vrm?.humanoid?.getNormalizedBoneNode?.("leftThumbDistal");
+        const rThumbDist = vrm?.humanoid?.getNormalizedBoneNode?.("rightThumbDistal");
         const baseHipsY = hipsNode?.position?.y || 0;
+        const baseHipsX = hipsNode?.position?.x || 0;
+        const saccadeCtrl = createSaccadeController();
+
+        // Lazy load optional user-uploaded .vrma mocap clips (cached in browser IndexedDB)
+        let mixer = null;
+        const vrmaActions = {};
+        let currentVrmaSlot = "";
+        if (vrm) {
+          try {
+            const clipBuffers = await loadVrmaBuffers(profileId);
+            const slotNames = Object.keys(clipBuffers || {});
+            if (slotNames.length > 0) {
+              const animMod = await import("@pixiv/three-vrm-animation");
+              const { VRMAnimationLoaderPlugin, createVRMAnimationClip } = animMod;
+              const vrmaLoader = new GLTFLoader();
+              vrmaLoader.register((parser) => new VRMAnimationLoaderPlugin(parser));
+              mixer = new THREE.AnimationMixer(vrm.scene);
+              for (const slot of slotNames) {
+                try {
+                  const g = await new Promise((res, rej) => vrmaLoader.parse(clipBuffers[slot], "", res, rej));
+                  const vrmAnim = g?.userData?.vrmAnimations?.[0];
+                  if (vrmAnim) {
+                    const clip = createVRMAnimationClip(vrmAnim, vrm);
+                    const action = mixer.clipAction(clip);
+                    if (slot === "wave") {
+                      action.setLoop(THREE.LoopOnce, 1);
+                      action.clampWhenFinished = true;
+                    }
+                    vrmaActions[slot] = action;
+                  }
+                } catch {
+                  // skip corrupt single clip
+                }
+              }
+            }
+          } catch {
+            // graceful fallback to procedural animation
+          }
+        }
+        let approachZ = 0;
 
         resizeObs = new ResizeObserver(() => {
           if (disposed || !renderer) return;
@@ -535,8 +627,11 @@
               const dx = targetX - walkX;
               if (Math.abs(dx) > 0.025) {
                 const dir = Math.sign(dx);
-                walkX += dir * Math.min(Math.abs(dx), speed * dt);
-                walkPhase += dt * (fullStageRef ? 5.8 : 5.2);
+                const step = Math.min(Math.abs(dx), speed * dt);
+                walkX += dir * step;
+                // Root-motion synced stride frequency prevents foot sliding on the floor
+                const velAbs = dt > 0 ? step / dt : speed;
+                walkPhase += dt * computeStrideFreq(velAbs, boxH * 0.48);
                 walkBlend += (1 - walkBlend) * Math.min(1, dt * 5.5);
                 facingYaw += (dir * 0.52 - facingYaw) * Math.min(1, dt * 4.5);
               } else {
@@ -609,111 +704,166 @@
 
             if (modelRoot) {
               modelRoot.position.x = walkX;
+              const wantZ = promptRef && !reduceMotion ? 0.14 : 0;
+              approachZ += (wantZ - approachZ) * Math.min(1, dt * 4.2);
+              modelRoot.position.z = approachZ;
               const targetRootYaw = baseYaw + facingYaw + userYaw + actSpinYaw;
               modelRoot.rotation.y += (targetRootYaw - modelRoot.rotation.y) * Math.min(1, dt * (actNow === "spin" ? 24 : 10));
               modelRoot.rotation.x += (userPitch - modelRoot.rotation.x) * Math.min(1, dt * 10);
             }
 
-            // Procedural humanoid stride + hip bounce + jump + idle sway
-            const sway = reduceMotion ? 0 : Math.sin(elapsed * 1.15) * 0.025 * (1 - walkBlend);
-            if (hipsNode) {
-              hipsNode.position.y = baseHipsY + Math.abs(Math.cos(walkPhase)) * 0.022 * walkBlend + actJumpY;
-              hipsNode.rotation.z = sway;
-            }
-            if (lUpperLeg && rUpperLeg) {
-              const stride = Math.sin(walkPhase) * 0.42 * walkBlend;
-              const crouch = actNow === "jump" && (actP < 0.16 || actP > 0.84) ? -0.28 : 0;
-              lUpperLeg.rotation.x = stride + crouch;
-              rUpperLeg.rotation.x = -stride + crouch;
-            }
-            if (lLowerLeg && rLowerLeg) {
-              const kCrouch = actNow === "jump" && (actP < 0.16 || actP > 0.84) ? 0.52 : 0;
-              lLowerLeg.rotation.x = Math.max(0, -Math.sin(walkPhase)) * 0.56 * walkBlend + kCrouch;
-              rLowerLeg.rotation.x = Math.max(0, Math.sin(walkPhase)) * 0.56 * walkBlend + kCrouch;
+            // Optional .vrma mocap mixer with smooth 0.35s crossfade
+            const desiredSlot = actWave && vrmaActions.wave
+              ? "wave"
+              : walkBlend > 0.35 && vrmaActions.walk
+                ? "walk"
+                : st === "speaking" && vrmaActions.talk
+                  ? "talk"
+                  : st === "thinking" && vrmaActions.think
+                    ? "think"
+                    : vrmaActions.idle
+                      ? "idle"
+                      : "";
+            const usingVrma = Boolean(mixer && desiredSlot && vrmaActions[desiredSlot]);
+            if (mixer) {
+              if (desiredSlot !== currentVrmaSlot) {
+                const prevAct = currentVrmaSlot ? vrmaActions[currentVrmaSlot] : null;
+                const nextAct = desiredSlot ? vrmaActions[desiredSlot] : null;
+                if (nextAct) {
+                  nextAct.reset().setEffectiveTimeScale(nightRef && desiredSlot === "idle" ? 0.78 : 1).setEffectiveWeight(1).play();
+                  if (prevAct && prevAct !== nextAct) prevAct.crossFadeTo(nextAct, 0.35, true);
+                } else if (prevAct) {
+                  prevAct.fadeOut(0.3);
+                }
+                currentVrmaSlot = desiredSlot;
+              }
+              mixer.update(dt);
             }
 
-            // Finger curl: relaxed idle (0.24) or tight fist clench (1.35)
-            const targetCurl = actFist > 0.1 ? 0.24 + actFist * 1.12 : 0.24;
-            for (const f of fingerNodes) {
-              f.n.rotation.z = f.s * targetCurl;
-            }
+            // Layered contrapposto, breathing, music groove & night calm
+            const life = reduceMotion
+              ? { hipX: 0, hipYaw: 0, hipRoll: 0, spineRoll: 0, chestYaw: 0, chestPitch: 0, shoulderLift: 0, headBob: 0 }
+              : computeContrapposto(elapsed, walkBlend, musicRef, nightRef);
 
-            // Arms: relaxed idle + walking swing + speaking gestures + thinking pose + wave/fist
-            const speakGesture = st === "speaking" && !reduceMotion ? 1 : 0;
-            const thinkPose = st === "thinking" && !reduceMotion ? 1 : 0;
-            const armSwing = Math.sin(walkPhase) * 0.34 * walkBlend;
-            if (lUpperArm) {
-              lUpperArm.rotation.z = 1.40 - speakGesture * (0.14 + Math.abs(Math.sin(elapsed * 3.1)) * 0.16) - actFist * 0.32;
-              lUpperArm.rotation.x = -armSwing - speakGesture * (0.18 + Math.sin(elapsed * 2.6) * 0.16) - actFist * 0.52;
-            }
-            if (rUpperArm) {
-              if (actWave) {
-                rUpperArm.rotation.z = 0.72;
-                rUpperArm.rotation.x = -0.18;
-              } else {
-                rUpperArm.rotation.z = -1.40 + speakGesture * (0.14 + Math.abs(Math.cos(elapsed * 2.8)) * 0.16) + thinkPose * 0.24 + actFist * 0.36;
-                rUpperArm.rotation.x = armSwing - speakGesture * (0.18 + Math.cos(elapsed * 2.9) * 0.16) - thinkPose * 0.42 - actFist * 0.68;
+            if (!usingVrma) {
+              // Procedural humanoid stride + ankle pitch + hip/chest counter-twist
+              if (hipsNode) {
+                hipsNode.position.x = baseHipsX + life.hipX;
+                hipsNode.position.y = baseHipsY + Math.abs(Math.cos(walkPhase)) * 0.022 * walkBlend + actJumpY;
+                hipsNode.rotation.z = life.hipRoll;
+                hipsNode.rotation.y = life.hipYaw + Math.sin(walkPhase) * 0.08 * walkBlend;
+              }
+              if (lUpperLeg && rUpperLeg) {
+                const stride = Math.sin(walkPhase) * 0.42 * walkBlend;
+                const crouch = actNow === "jump" && (actP < 0.16 || actP > 0.84) ? -0.28 : 0;
+                lUpperLeg.rotation.x = stride + crouch;
+                rUpperLeg.rotation.x = -stride + crouch;
+              }
+              if (lLowerLeg && rLowerLeg) {
+                const kCrouch = actNow === "jump" && (actP < 0.16 || actP > 0.84) ? 0.52 : 0;
+                lLowerLeg.rotation.x = Math.max(0, -Math.sin(walkPhase)) * 0.56 * walkBlend + kCrouch;
+                rLowerLeg.rotation.x = Math.max(0, Math.sin(walkPhase)) * 0.56 * walkBlend + kCrouch;
+              }
+              if (lFoot && rFoot) {
+                lFoot.rotation.x = -Math.cos(walkPhase) * 0.18 * walkBlend;
+                rFoot.rotation.x = Math.cos(walkPhase) * 0.18 * walkBlend;
+              }
+
+              // Natural 3-phalanx finger curl (index -> pinky) + thumb opposition, blending to fist clench
+              for (const f of fingerPhalanges) {
+                const curl = actFist > 0.05 ? f.base + actFist * (1.28 - f.base) : f.base;
+                f.n.rotation.z = f.s * curl;
+              }
+              if (lThumbMeta) lThumbMeta.rotation.z = THUMB_RELAX.metacarpalZ;
+              if (rThumbMeta) rThumbMeta.rotation.z = -THUMB_RELAX.metacarpalZ;
+              if (lThumbProx) lThumbProx.rotation.y = THUMB_RELAX.proximalY + actFist * 0.35;
+              if (rThumbProx) rThumbProx.rotation.y = -THUMB_RELAX.proximalY - actFist * 0.35;
+              if (lThumbDist) lThumbDist.rotation.z = THUMB_RELAX.distalZ - actFist * 0.65;
+              if (rThumbDist) rThumbDist.rotation.z = -THUMB_RELAX.distalZ + actFist * 0.65;
+
+              // Subtle shoulder breathing lift
+              if (lShoulder) lShoulder.rotation.z = life.shoulderLift;
+              if (rShoulder) rShoulder.rotation.z = -life.shoulderLift;
+
+              // Arms: relaxed idle + walking swing + elbow lag + speaking gestures + thinking pose + wave/fist
+              const speakGesture = st === "speaking" && !reduceMotion ? 1 : 0;
+              const thinkPose = st === "thinking" && !reduceMotion ? 1 : 0;
+              const armSwing = Math.sin(walkPhase) * 0.34 * walkBlend;
+              const elbowLag = Math.max(0, Math.sin(walkPhase - 0.55)) * 0.28 * walkBlend;
+              if (lUpperArm) {
+                lUpperArm.rotation.z = 1.40 - speakGesture * (0.14 + Math.abs(Math.sin(elapsed * 3.1)) * 0.16) - actFist * 0.32;
+                lUpperArm.rotation.x = -armSwing - speakGesture * (0.18 + Math.sin(elapsed * 2.6) * 0.16) - actFist * 0.52;
+              }
+              if (rUpperArm) {
+                if (actWave) {
+                  rUpperArm.rotation.z = 0.72;
+                  rUpperArm.rotation.x = -0.18;
+                } else {
+                  rUpperArm.rotation.z = -1.40 + speakGesture * (0.14 + Math.abs(Math.cos(elapsed * 2.8)) * 0.16) + thinkPose * 0.24 + actFist * 0.36;
+                  rUpperArm.rotation.x = armSwing - speakGesture * (0.18 + Math.cos(elapsed * 2.9) * 0.16) - thinkPose * 0.42 - actFist * 0.68;
+                }
+              }
+              if (lLowerArm) {
+                lLowerArm.rotation.z = 0.08 + speakGesture * 0.14 + actFist * 0.26;
+                lLowerArm.rotation.y = 0.22 + elbowLag + speakGesture * (0.28 + Math.sin(elapsed * 3.4) * 0.22) + actFist * 0.65;
+              }
+              if (rLowerArm) {
+                if (actWave) {
+                  rLowerArm.rotation.z = -0.25 + Math.sin(actT * 10) * 0.42;
+                  rLowerArm.rotation.y = -0.12;
+                } else {
+                  rLowerArm.rotation.z = -0.08 - speakGesture * 0.14 - thinkPose * 0.22 - actFist * 0.32;
+                  rLowerArm.rotation.y = -0.22 - elbowLag - speakGesture * (0.28 + Math.cos(elapsed * 3.2) * 0.22) - thinkPose * 0.56 - actFist * 0.85;
+                }
+              }
+
+              // Breathing + spine counter-balance + chest counter-twist + prompt lean + bow
+              if (spineNode) {
+                spineNode.rotation.x = life.chestPitch + (st === "listening" || promptRef ? 0.036 : 0) + walkBlend * 0.04 + actBowX + actFist * 0.10;
+                spineNode.rotation.z = life.spineRoll;
+              }
+              if (chestNode) {
+                chestNode.rotation.y = life.chestYaw - Math.sin(walkPhase) * 0.06 * walkBlend;
               }
             }
-            if (lLowerArm) {
-              lLowerArm.rotation.z = 0.08 + speakGesture * 0.14 + actFist * 0.26;
-              lLowerArm.rotation.y = 0.22 + speakGesture * (0.28 + Math.sin(elapsed * 3.4) * 0.22) + actFist * 0.65;
-            }
-            if (rLowerArm) {
-              if (actWave) {
-                rLowerArm.rotation.z = -0.25 + Math.sin(actT * 10) * 0.42;
-                rLowerArm.rotation.y = -0.12;
-              } else {
-                rLowerArm.rotation.z = -0.08 - speakGesture * 0.14 - thinkPose * 0.22 - actFist * 0.32;
-                rLowerArm.rotation.y = -0.22 - speakGesture * (0.28 + Math.cos(elapsed * 3.2) * 0.22) - thinkPose * 0.56 - actFist * 0.85;
-              }
-            }
 
-            // Gentle idle gaze shifts when pointer is outside
-            if (!pointerInside && !reduceMotion && now >= nextIdleGazeAt) {
-              idleGazeX = (Math.random() - 0.5) * 0.42;
-              idleGazeY = (Math.random() - 0.5) * 0.22;
-              nextIdleGazeAt = now + 2600 + Math.random() * 2000;
-            }
+            // Realistic eye saccades + head lag + double-blinks + widget glance
+            const gaze = saccadeCtrl.update(now, dt, {
+              pointerInside,
+              pointerX,
+              pointerY,
+              glanceDir: glanceRef,
+              isThinking: st === "thinking",
+              isSpeaking: st === "speaking",
+              reduceMotion,
+            });
 
-            // Breathing motion + subtle attentive lean while listening + bow
-            const breathFreq = st === "speaking" ? 2.6 : st === "listening" ? 2.0 : 1.3;
-            const breath = reduceMotion ? 0 : Math.sin(elapsed * breathFreq) * 0.018;
-            if (spineNode) {
-              spineNode.rotation.x = breath + (st === "listening" ? 0.032 : 0) + walkBlend * 0.04 + actBowX + actFist * 0.10;
-              spineNode.rotation.z = -sway * 0.7;
-            }
+            // Sample text-driven viseme track & punctuation micro-expressions
+            const speechSample = st === "speaking" && !reduceMotion && speechTrack
+              ? sampleSpeechTrack(speechTrack, (now - speechStartMs) / 1000)
+              : null;
 
-            // Head & gaze reaction to state + pointer / idle drift + nod/shake/bow
-            const gazeX = st === "thinking" ? 0.48 : pointerInside ? pointerX * 0.55 : idleGazeX;
-            const gazeY = st === "thinking" ? 0.22 : pointerInside ? -pointerY * 0.35 : idleGazeY;
-            const targetYaw = (st === "thinking" ? 0.16 : gazeX * 0.38 + Math.sin(elapsed * 0.55) * 0.03) + actHeadShake;
             const nodWave = (now < nodUntil || now < greetUntil) && !reduceMotion
               ? Math.sin(elapsed * 10) * 0.055
               : 0;
-            const targetPitch = (st === "listening" ? 0.07 : st === "thinking" ? -0.09 : -gazeY * 0.32) + nodWave + actHeadNod + actBowX * 0.45;
-            curHeadYaw += (targetYaw - curHeadYaw) * Math.min(1, dt * 5.5);
-            curHeadPitch += (targetPitch - curHeadPitch) * Math.min(1, dt * 5.5);
+            const targetYaw = gaze.headYaw + actHeadShake;
+            const targetPitch = gaze.headPitch + (st === "listening" ? 0.05 : st === "thinking" ? -0.08 : 0) + nodWave + actHeadNod + actBowX * 0.45 + life.headBob;
+            const targetTilt = speechSample ? speechSample.headTilt : 0;
+            curHeadYaw += (targetYaw - curHeadYaw) * Math.min(1, dt * 5.8);
+            curHeadPitch += (targetPitch - curHeadPitch) * Math.min(1, dt * 5.8);
 
             if (neckNode) {
-              neckNode.rotation.y = curHeadYaw * 0.6;
-              neckNode.rotation.x = curHeadPitch * 0.6;
+              neckNode.rotation.y = curHeadYaw * 0.58;
+              neckNode.rotation.x = curHeadPitch * 0.58;
+              neckNode.rotation.z = targetTilt * 0.5;
             }
             if (headNode) {
-              headNode.rotation.y = curHeadYaw * 0.4;
-              headNode.rotation.x = curHeadPitch * 0.4 + (st === "speaking" && !reduceMotion ? Math.sin(elapsed * 6.5) * 0.025 : 0);
+              headNode.rotation.y = curHeadYaw * 0.42;
+              headNode.rotation.x = curHeadPitch * 0.42 + (st === "speaking" && !reduceMotion ? Math.sin(elapsed * 6.5) * 0.022 : 0);
+              headNode.rotation.z = targetTilt * 0.5;
             }
             if (lookTarget) {
-              lookTarget.position.set(walkX + gazeX, anchorY + gazeY, anchorZ + 1.8);
-            }
-
-            // Natural blinking
-            let blinkVal = 0;
-            if (!reduceMotion && now >= nextBlinkAt) {
-              const bElapsed = now - nextBlinkAt;
-              if (bElapsed < 85) blinkVal = bElapsed / 85;
-              else if (bElapsed < 175) blinkVal = 1 - (bElapsed - 85) / 90;
-              else nextBlinkAt = now + 2600 + Math.random() * 2600;
+              lookTarget.position.set(walkX + gaze.eyeX * 0.85, anchorY + gaze.eyeY * 0.65, anchorZ + 1.8);
             }
 
             const em = vrm.expressionManager;
@@ -722,14 +872,14 @@
                 try { em.setValue(name, Math.max(0, Math.min(1, val))); } catch {}
               };
 
-              setSafe("blink", blinkVal);
+              setSafe("blink", gaze.blink);
 
-              // Alive expressions blended smoothly per state + LLM avatar_action emotion override
+              // Alive expressions blended smoothly per state + LLM avatar_action emotion + punctuation
               const emoOverride = activeEmo && now < activeEmoUntil ? activeEmo : "";
               const greeting = now < greetUntil;
               const wantHappy = emoOverride === "happy" || actWave ? 0.85 : greeting ? 0.68 : st === "speaking" ? 0.22 : 0;
-              const wantRelaxed = emoOverride === "relaxed" ? 0.75 : st === "thinking" ? 0.28 : st === "idle" && !greeting && !emoOverride ? 0.18 : 0;
-              const wantSurprised = emoOverride === "surprised" ? 0.82 : st === "listening" ? 0.14 : 0;
+              const wantRelaxed = emoOverride === "relaxed" ? 0.75 : st === "thinking" ? 0.28 : st === "idle" && !greeting && !emoOverride ? (nightRef ? 0.34 : 0.18) : 0;
+              const wantSurprised = emoOverride === "surprised" ? 0.82 : (speechSample ? speechSample.browRaise : 0) || (st === "listening" ? 0.14 : 0);
               const wantAngry = emoOverride === "angry" || actFist > 0.2 ? 0.75 : 0;
               const wantSad = emoOverride === "sad" ? 0.75 : 0;
 
@@ -745,18 +895,27 @@
               setSafe("angry", exprState.angry);
               setSafe("sad", exprState.sad);
 
-              // Richer multi-viseme lip-sync with natural syllable pauses
+              // Text-driven viseme lip-sync (falls back to rhythmic syllable synth when no text)
               const wantSpeak = st === "speaking" && !reduceMotion;
-              const pauseGate = Math.sin(elapsed * 2.1) > -0.68 ? 1 : 0.15;
-              const env = wantSpeak
-                ? Math.max(0, (Math.sin(elapsed * 11.4) * 0.55 + Math.sin(elapsed * 19.2) * 0.35 + 0.32) * pauseGate)
-                : 0;
-              curMouth += (Math.min(1, env) - curMouth) * Math.min(1, dt * 16);
-              setSafe("aa", curMouth * 0.85);
-              setSafe("ih", wantSpeak ? Math.max(0, Math.sin(elapsed * 7.8)) * 0.32 * pauseGate : 0);
-              setSafe("ou", wantSpeak ? Math.max(0, Math.cos(elapsed * 5.9)) * 0.24 * pauseGate : 0);
-              setSafe("ee", wantSpeak ? Math.max(0, Math.sin(elapsed * 9.3 + 1.1)) * 0.22 * pauseGate : 0);
-              setSafe("oh", wantSpeak ? Math.max(0, Math.cos(elapsed * 4.7 + 0.5)) * 0.20 * pauseGate : 0);
+              if (wantSpeak && speechSample) {
+                curMouth += (speechSample.aa - curMouth) * Math.min(1, dt * 18);
+                setSafe("aa", curMouth * 0.90);
+                setSafe("ih", speechSample.ih * 0.85);
+                setSafe("ou", speechSample.ou * 0.85);
+                setSafe("ee", speechSample.ee * 0.85);
+                setSafe("oh", speechSample.oh * 0.85);
+              } else {
+                const pauseGate = Math.sin(elapsed * 2.1) > -0.68 ? 1 : 0.15;
+                const env = wantSpeak
+                  ? Math.max(0, (Math.sin(elapsed * 11.4) * 0.55 + Math.sin(elapsed * 19.2) * 0.35 + 0.32) * pauseGate)
+                  : 0;
+                curMouth += (Math.min(1, env) - curMouth) * Math.min(1, dt * 16);
+                setSafe("aa", curMouth * 0.85);
+                setSafe("ih", wantSpeak ? Math.max(0, Math.sin(elapsed * 7.8)) * 0.32 * pauseGate : 0);
+                setSafe("ou", wantSpeak ? Math.max(0, Math.cos(elapsed * 5.9)) * 0.24 * pauseGate : 0);
+                setSafe("ee", wantSpeak ? Math.max(0, Math.sin(elapsed * 9.3 + 1.1)) * 0.22 * pauseGate : 0);
+                setSafe("oh", wantSpeak ? Math.max(0, Math.cos(elapsed * 4.7 + 0.5)) * 0.20 * pauseGate : 0);
+              }
             }
 
             vrm.update(dt);

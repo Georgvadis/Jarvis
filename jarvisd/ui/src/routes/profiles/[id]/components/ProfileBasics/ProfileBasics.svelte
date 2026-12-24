@@ -4,11 +4,15 @@
   import {
     TEST_VRM_NAME,
     TEST_VRM_URL,
+    VRMA_SLOTS,
     clearAvatar3D,
+    deleteVrmaClip,
+    getVrmaMeta,
     onAvatar3DChange,
     resolveAvatar3DMeta,
     saveAvatar3DFile,
     saveAvatar3DUrl,
+    saveVrmaClip,
     updateAvatar3DOptions,
   } from "#helpers/avatar3d.js";
   import { icon, tip, toast } from "#helpers/core.js";
@@ -47,18 +51,43 @@
   let avatar3d = $state(resolveAvatar3DMeta(untrack(() => initial)));
   let avatar3dBusy = $state(false);
   let avatar3dUrl = $state("");
+  let vrmaMeta = $state(getVrmaMeta(untrack(() => initial?.id)));
 
   $effect(() => {
     avatar3d = resolveAvatar3DMeta(draft);
+    vrmaMeta = getVrmaMeta(draft.id || initial?.id);
   });
 
   onMount(() => {
     return onAvatar3DChange((pid) => {
       if (!pid || pid === (draft.id || initial?.id)) {
         avatar3d = resolveAvatar3DMeta(draft);
+        vrmaMeta = getVrmaMeta(draft.id || initial?.id);
       }
     });
   });
+
+  async function pickVrmaFile(slot, event) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    input.value = "";
+    const pid = draft.id || initial?.id;
+    if (!file || !pid) return;
+    try {
+      vrmaMeta = await saveVrmaClip(pid, slot, file);
+      toast(`Анимация «${slot}» загружена`);
+    } catch (e) {
+      toast(e?.message || "Ошибка загрузки .vrma", true);
+    }
+  }
+
+  async function removeVrma(slot) {
+    const pid = draft.id || initial?.id;
+    if (!pid) return;
+    await deleteVrmaClip(pid, slot);
+    vrmaMeta = getVrmaMeta(pid);
+    toast(`Анимация «${slot}» удалена`);
+  }
 
   async function pick3DFile(event) {
     const input = event.currentTarget;
@@ -355,6 +384,29 @@
           Загрузить
         </button>
       </div>
+
+      {#if avatar3d?.enabled && avatar3d?.format === "vrm"}
+        <div class="sheet-vrma">
+          <span class="sheet-vrma-lbl">Анимации (.vrma) {@html tip("Mocap-клипы в формате VRMA хранятся в браузере и плавно смешиваются между собой (0.35с). Если слот пустой, используется процедурная анимация.")}</span>
+          <div class="sheet-vrma-slots">
+            {#each VRMA_SLOTS as slot (slot.id)}
+              {@const loaded = Boolean(vrmaMeta?.[slot.id])}
+              <div class="vrma-slot" class:on={loaded}>
+                <label class="vrma-pick" title={loaded ? vrmaMeta[slot.id].name : `Загрузить ${slot.id}.vrma`}>
+                  <span class="vrma-dot" aria-hidden="true"></span>
+                  <span>{slot.label}</span>
+                  <input type="file" accept=".vrma" hidden onchange={(e) => pickVrmaFile(slot.id, e)}>
+                </label>
+                {#if loaded}
+                  <button type="button" class="vrma-x" aria-label={`Удалить ${slot.label}`} onclick={() => removeVrma(slot.id)}>
+                    {@html icon("x")}
+                  </button>
+                {/if}
+              </div>
+            {/each}
+          </div>
+        </div>
+      {/if}
     </div>
   {/if}
 
@@ -496,6 +548,80 @@
   }
   .sheet-3d-rm {
     margin-left: auto;
+  }
+  .sheet-vrma {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(255, 248, 240, 0.07);
+  }
+  .sheet-vrma-lbl {
+    font-size: 11.5px;
+    color: var(--fg-secondary, #cdc7bc);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .sheet-vrma-slots {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .vrma-slot {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 248, 240, 0.11);
+    background: rgba(255, 248, 240, 0.04);
+    overflow: hidden;
+  }
+  .vrma-slot.on {
+    border-color: rgba(var(--tint-rgb, 217 155 112) / 0.42);
+    background: rgba(var(--tint-rgb, 217 155 112) / 0.16);
+  }
+  .vrma-pick {
+    height: 26px;
+    padding: 0 10px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    color: var(--fg-secondary, #cdc7bc);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .vrma-slot.on .vrma-pick {
+    color: var(--fg-primary, #f4f1ea);
+    padding-right: 4px;
+  }
+  .vrma-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: rgba(255, 248, 240, 0.24);
+  }
+  .vrma-slot.on .vrma-dot {
+    background: var(--acc, #d99b70);
+    box-shadow: 0 0 8px rgba(var(--tint-rgb, 217 155 112) / 0.65);
+  }
+  .vrma-x {
+    width: 22px;
+    height: 26px;
+    border: 0;
+    background: transparent;
+    color: var(--fg-muted, #9e978c);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    padding: 0;
+  }
+  .vrma-x:hover {
+    color: var(--fg-primary, #f4f1ea);
+  }
+  .vrma-x :global(.ic) {
+    width: 11px;
+    height: 11px;
   }
   .btn.disabled {
     opacity: 0.55;

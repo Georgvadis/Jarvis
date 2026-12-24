@@ -136,6 +136,8 @@
   let waveCanvas = $state();
   let stageWrapEl = $state();
   let speechCloudEl = $state();
+  let lastGlanceDir = $state(0);
+  let glanceTimer = null;
   let headScreen = { x: 720, y: 220 };
   let avatar3dMeta = $derived.by(() => {
     void avatar3dTick;
@@ -416,6 +418,9 @@
     } else {
       openWidgets = { ...openWidgets, [id]: true };
       focusWidget(id);
+      lastGlanceDir = id === "ambient" || id === "tools" ? -1 : 1;
+      if (glanceTimer) clearTimeout(glanceTimer);
+      glanceTimer = setTimeout(() => { lastGlanceDir = 0; glanceTimer = null; }, 1400);
     }
   }
 
@@ -618,6 +623,11 @@
             fullStage={true}
             {roamBounds}
             {avatarAction}
+            speechText={lastAnswer.text}
+            musicPlaying={Boolean(ambActive || liveItems.some((i) => i.id === "music"))}
+            promptFocused={isPromptExpanded}
+            isNight={Boolean(S.settings?.night_now)}
+            glanceDir={lastGlanceDir}
             title=""
             oncontextmenu={openRadialAt}
             onheadpos={updateHeadPos}
