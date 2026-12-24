@@ -341,8 +341,8 @@
           const rLower = vrm.humanoid?.getNormalizedBoneNode?.("rightLowerArm");
           if (lUpper) lUpper.rotation.z = 1.40;
           if (rUpper) rUpper.rotation.z = -1.40;
-          if (lLower) { lLower.rotation.z = 0.08; lLower.rotation.y = 0.22; }
-          if (rLower) { rLower.rotation.z = -0.08; rLower.rotation.y = -0.22; }
+          if (lLower) { lLower.rotation.z = 0.08; lLower.rotation.y = -0.22; }
+          if (rLower) { rLower.rotation.z = -0.08; rLower.rotation.y = 0.22; }
           const fingers = ["Index", "Middle", "Ring", "Little"];
           for (const f of fingers) {
             const lf = vrm.humanoid?.getNormalizedBoneNode?.(`left${f}Proximal`);
@@ -805,15 +805,15 @@
               }
               if (lLowerArm) {
                 lLowerArm.rotation.z = 0.08 + speakGesture * 0.14 + actFist * 0.26;
-                lLowerArm.rotation.y = 0.22 + elbowLag + speakGesture * (0.28 + Math.sin(elapsed * 3.4) * 0.22) + actFist * 0.65;
+                lLowerArm.rotation.y = -(0.22 + elbowLag + speakGesture * (0.28 + Math.sin(elapsed * 3.4) * 0.22) + actFist * 0.65);
               }
               if (rLowerArm) {
                 if (actWave) {
                   rLowerArm.rotation.z = -0.25 + Math.sin(actT * 10) * 0.42;
-                  rLowerArm.rotation.y = -0.12;
+                  rLowerArm.rotation.y = 0.12;
                 } else {
                   rLowerArm.rotation.z = -0.08 - speakGesture * 0.14 - thinkPose * 0.22 - actFist * 0.32;
-                  rLowerArm.rotation.y = -0.22 - elbowLag - speakGesture * (0.28 + Math.cos(elapsed * 3.2) * 0.22) - thinkPose * 0.56 - actFist * 0.85;
+                  rLowerArm.rotation.y = 0.22 + elbowLag + speakGesture * (0.28 + Math.cos(elapsed * 3.2) * 0.22) + thinkPose * 0.56 + actFist * 0.85;
                 }
               }
 
