@@ -8,6 +8,7 @@ import {
   computeContrapposto,
   createSaccadeController,
 } from "./avatarMotion.js";
+import { MIXAMO_TO_VRM, stripMixamoPrefix } from "./mixamoVrm.js";
 
 test("buildSpeechTrack maps Russian/Latin vowels and detects punctuation mood", () => {
   const q = buildSpeechTrack("Привет, как дела?");
@@ -65,4 +66,14 @@ test("FINGER_RELAX_CURVES curl monotonically from index to pinky", () => {
   for (let i = 1; i < FINGER_RELAX_CURVES.length; i += 1) {
     assert.ok(FINGER_RELAX_CURVES[i].proximal > FINGER_RELAX_CURVES[i - 1].proximal);
   }
+});
+
+test("mixamoVrm strips Mixamo prefixes and maps full humanoid skeleton", () => {
+  assert.equal(stripMixamoPrefix("mixamorig:LeftArm"), "LeftArm");
+  assert.equal(stripMixamoPrefix("mixamorig1:Hips"), "Hips");
+  assert.equal(stripMixamoPrefix("mixamorigRightForeArm"), "RightForeArm");
+  assert.equal(MIXAMO_TO_VRM.Hips, "hips");
+  assert.equal(MIXAMO_TO_VRM.LeftArm, "leftUpperArm");
+  assert.equal(MIXAMO_TO_VRM.RightHandIndex1, "rightIndexProximal");
+  assert.ok(Object.keys(MIXAMO_TO_VRM).length >= 50);
 });

@@ -196,6 +196,8 @@ pub fn router(app: App) -> Router {
         .route("/api/local-voices/upload", post(talk::local_voice_upload).layer(DefaultBodyLimit::max(32 << 20)))
         .route("/api/local-voices/upload-raw", post(talk::local_voice_upload_raw).layer(DefaultBodyLimit::max(16 << 20)))
         .route("/api/local-voices/{id}", delete(talk::local_voice_delete))
+        .route("/api/avatar/animations", get(talk::avatar_animations_list))
+        .route("/api/avatar/animations/{name}", get(talk::avatar_animation_file))
         .route(
             "/api/local-voices/{id}/emotions/{emotion}",
             post(talk::local_voice_emotion_upload)
