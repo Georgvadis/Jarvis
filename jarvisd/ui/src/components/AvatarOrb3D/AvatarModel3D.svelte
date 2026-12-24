@@ -62,6 +62,8 @@
   let applyRimFn = null;
   let triggerGestureFn = null;
   let lastActionId = 0;
+  let hasInitAction = false;
+  let pendingAction = null;
 
   $effect(() => {
     stateRef = orbState || "idle";
@@ -90,11 +92,17 @@
 
   $effect(() => {
     const act = avatarAction;
+    if (!hasInitAction) {
+      hasInitAction = true;
+      lastActionId = act?.id || 0;
+      return;
+    }
     if (!act || !act.id || act.id === lastActionId) return;
     lastActionId = act.id;
-    const fresh = !act.ts_ms || Math.abs(Date.now() - Number(act.ts_ms)) < 15000;
-    if (fresh && triggerGestureFn) {
+    if (triggerGestureFn) {
       triggerGestureFn(act.action || "", act.emotion || "");
+    } else {
+      pendingAction = { action: act.action || "", emotion: act.emotion || "" };
     }
   });
 
@@ -386,6 +394,7 @@
         });
 
         scene.add(modelRoot);
+        const baseModelY = modelRoot.position.y || 0;
 
         // Compute framing anchor (head bone for VRM, top 22% of bbox for GLB)
         const box = new THREE.Box3().setFromObject(modelRoot);
@@ -572,6 +581,10 @@
             activeEmoUntil = 0;
           }
         };
+        if (pendingAction) {
+          triggerGestureFn(pendingAction.action, pendingAction.emotion);
+          pendingAction = null;
+        }
 
         // Roaming / walking state machine
         let walkX = 0;
@@ -579,7 +592,7 @@
         let facingYaw = 0;
         let walkPhase = 0;
         let walkBlend = 0;
-        let nextRoamAt = performance.now() + 3400;
+        let nextRoamAt = performance.now() + 1600;
         const headProj = new THREE.Vector3();
         let lastHeadX = -9999;
         let lastHeadY = -9999;
@@ -619,8 +632,9 @@
               maxX = limit;
             }
             const speed = fullStageRef ? 0.72 : 0.42;
+            const canRoam = st === "idle" || st === "mute" || st === "off";
 
-            if (roamActive && st === "idle") {
+            if (roamActive && canRoam) {
               // Clamp target immediately if user opened a side wing drawer
               if (targetX < minX) targetX = minX;
               if (targetX > maxX) targetX = maxX;
@@ -678,16 +692,16 @@
               actT = (now - activeActStart) / 1000;
               actP = Math.max(0, Math.min(1, (now - activeActStart) / Math.max(1, activeActUntil - activeActStart)));
               if (actNow === "jump") {
-                actJumpY = Math.sin(actP * Math.PI) * 0.42;
+                actJumpY = Math.sin(actP * Math.PI) * 0.48;
               } else if (actNow === "spin") {
                 const ease = actP < 0.5 ? 2 * actP * actP : 1 - Math.pow(-2 * actP + 2, 2) / 2;
                 actSpinYaw = Math.PI * 2 * ease;
               } else if (actNow === "bow") {
-                actBowX = Math.sin(actP * Math.PI) * 0.46;
+                actBowX = Math.sin(actP * Math.PI) * 0.54;
               } else if (actNow === "nod") {
-                actHeadNod = Math.sin(actT * 11) * 0.22;
+                actHeadNod = Math.sin(actT * 11) * 0.30;
               } else if (actNow === "shake") {
-                actHeadShake = Math.sin(actT * 12) * 0.26;
+                actHeadShake = Math.sin(actT * 12) * 0.32;
               } else if (actNow === "fist") {
                 actFist = Math.sin(Math.min(1, actP * 4) * Math.PI * 0.5) * (actP > 0.8 ? (1 - actP) * 5 : 1);
               } else if (actNow === "wave") {
@@ -704,6 +718,7 @@
 
             if (modelRoot) {
               modelRoot.position.x = walkX;
+              modelRoot.position.y = baseModelY + actJumpY;
               const wantZ = promptRef && !reduceMotion ? 0.14 : 0;
               approachZ += (wantZ - approachZ) * Math.min(1, dt * 4.2);
               modelRoot.position.z = approachZ;
@@ -742,27 +757,27 @@
 
             // Layered contrapposto, breathing, music groove & night calm
             const life = reduceMotion
-              ? { hipX: 0, hipYaw: 0, hipRoll: 0, spineRoll: 0, chestYaw: 0, chestPitch: 0, shoulderLift: 0, headBob: 0 }
+              ? { hipX: 0, hipYaw: 0, hipRoll: 0, spineRoll: 0, chestYaw: 0, chestPitch: 0, shoulderLift: 0, headBob: 0, armSwayZ: 0, armSwayX: 0, kneeL: 0, kneeR: 0 }
               : computeContrapposto(elapsed, walkBlend, musicRef, nightRef);
 
             if (!usingVrma) {
               // Procedural humanoid stride + ankle pitch + hip/chest counter-twist
               if (hipsNode) {
                 hipsNode.position.x = baseHipsX + life.hipX;
-                hipsNode.position.y = baseHipsY + Math.abs(Math.cos(walkPhase)) * 0.022 * walkBlend + actJumpY;
+                hipsNode.position.y = baseHipsY + Math.abs(Math.cos(walkPhase)) * 0.022 * walkBlend;
                 hipsNode.rotation.z = life.hipRoll;
                 hipsNode.rotation.y = life.hipYaw + Math.sin(walkPhase) * 0.08 * walkBlend;
               }
               if (lUpperLeg && rUpperLeg) {
                 const stride = Math.sin(walkPhase) * 0.42 * walkBlend;
                 const crouch = actNow === "jump" && (actP < 0.16 || actP > 0.84) ? -0.28 : 0;
-                lUpperLeg.rotation.x = stride + crouch;
-                rUpperLeg.rotation.x = -stride + crouch;
+                lUpperLeg.rotation.x = stride + crouch - life.kneeL * 0.5;
+                rUpperLeg.rotation.x = -stride + crouch - life.kneeR * 0.5;
               }
               if (lLowerLeg && rLowerLeg) {
                 const kCrouch = actNow === "jump" && (actP < 0.16 || actP > 0.84) ? 0.52 : 0;
-                lLowerLeg.rotation.x = Math.max(0, -Math.sin(walkPhase)) * 0.56 * walkBlend + kCrouch;
-                rLowerLeg.rotation.x = Math.max(0, Math.sin(walkPhase)) * 0.56 * walkBlend + kCrouch;
+                lLowerLeg.rotation.x = Math.max(0, -Math.sin(walkPhase)) * 0.56 * walkBlend + kCrouch + life.kneeL;
+                rLowerLeg.rotation.x = Math.max(0, Math.sin(walkPhase)) * 0.56 * walkBlend + kCrouch + life.kneeR;
               }
               if (lFoot && rFoot) {
                 lFoot.rotation.x = -Math.cos(walkPhase) * 0.18 * walkBlend;
@@ -785,22 +800,23 @@
               if (lShoulder) lShoulder.rotation.z = life.shoulderLift;
               if (rShoulder) rShoulder.rotation.z = -life.shoulderLift;
 
-              // Arms: relaxed idle + walking swing + elbow lag + speaking gestures + thinking pose + wave/fist
+              // Arms: relaxed idle + walking swing + elbow lag + speaking gestures + thinking pose + wave/fist/jump
               const speakGesture = st === "speaking" && !reduceMotion ? 1 : 0;
               const thinkPose = st === "thinking" && !reduceMotion ? 1 : 0;
+              const jumpArm = actNow === "jump" ? Math.sin(actP * Math.PI) * 0.42 : 0;
               const armSwing = Math.sin(walkPhase) * 0.34 * walkBlend;
               const elbowLag = Math.max(0, Math.sin(walkPhase - 0.55)) * 0.28 * walkBlend;
               if (lUpperArm) {
-                lUpperArm.rotation.z = 1.40 - speakGesture * (0.14 + Math.abs(Math.sin(elapsed * 3.1)) * 0.16) - actFist * 0.32;
-                lUpperArm.rotation.x = -armSwing - speakGesture * (0.18 + Math.sin(elapsed * 2.6) * 0.16) - actFist * 0.52;
+                lUpperArm.rotation.z = 1.40 - life.armSwayZ - jumpArm - speakGesture * (0.14 + Math.abs(Math.sin(elapsed * 3.1)) * 0.16) - actFist * 0.32;
+                lUpperArm.rotation.x = -armSwing + life.armSwayX - speakGesture * (0.18 + Math.sin(elapsed * 2.6) * 0.16) - actFist * 0.52;
               }
               if (rUpperArm) {
                 if (actWave) {
-                  rUpperArm.rotation.z = 0.72;
-                  rUpperArm.rotation.x = -0.18;
+                  rUpperArm.rotation.z = 0.45;
+                  rUpperArm.rotation.x = -0.25;
                 } else {
-                  rUpperArm.rotation.z = -1.40 + speakGesture * (0.14 + Math.abs(Math.cos(elapsed * 2.8)) * 0.16) + thinkPose * 0.24 + actFist * 0.36;
-                  rUpperArm.rotation.x = armSwing - speakGesture * (0.18 + Math.cos(elapsed * 2.9) * 0.16) - thinkPose * 0.42 - actFist * 0.68;
+                  rUpperArm.rotation.z = -1.40 + life.armSwayZ + jumpArm + speakGesture * (0.14 + Math.abs(Math.cos(elapsed * 2.8)) * 0.16) + thinkPose * 0.24 + actFist * 0.36;
+                  rUpperArm.rotation.x = armSwing - life.armSwayX - speakGesture * (0.18 + Math.cos(elapsed * 2.9) * 0.16) - thinkPose * 0.42 - actFist * 0.68;
                 }
               }
               if (lLowerArm) {
@@ -809,7 +825,7 @@
               }
               if (rLowerArm) {
                 if (actWave) {
-                  rLowerArm.rotation.z = -0.25 + Math.sin(actT * 10) * 0.42;
+                  rLowerArm.rotation.z = -0.22 + Math.sin(actT * 11) * 0.52;
                   rLowerArm.rotation.y = 0.12;
                 } else {
                   rLowerArm.rotation.z = -0.08 - speakGesture * 0.14 - thinkPose * 0.22 - actFist * 0.32;

@@ -248,6 +248,8 @@ pub async fn events(State(app): State<App>) -> impl axum::response::IntoResponse
             let mic = e.mic.online();
             let items = e.journal.items(50);
             let active = app.store.with(|s| s.active.clone());
+            let avatar_action = crate::tools::latest_avatar_action();
+            let avatar_act_id = avatar_action["id"].as_u64().unwrap_or(0);
             let items_sig = format!(
                 "{}|{}",
                 items.len(),
@@ -262,7 +264,7 @@ pub async fn events(State(app): State<App>) -> impl axum::response::IntoResponse
                     .collect::<Vec<_>>()
                     .join(";")
             );
-            let j_sig = format!("{mic}|{talking}|{phase}|{cached_vol}|{active}|{items_sig}");
+            let j_sig = format!("{mic}|{talking}|{phase}|{cached_vol}|{active}|{avatar_act_id}|{items_sig}");
             let need_sys = last_sys_push.elapsed() >= Duration::from_secs(6);
             if j_sig != last_journal_sig || need_sys {
                 last_journal_sig = j_sig;
@@ -277,6 +279,7 @@ pub async fn events(State(app): State<App>) -> impl axum::response::IntoResponse
                     "sys": sys,
                     "volume": cached_vol,
                     "active": active,
+                    "avatar_action": avatar_action,
                     "version": crate::version(),
                 });
                 if tx.send(Event::default().event("journal").data(payload.to_string())).await.is_err() {
@@ -1127,7 +1130,8 @@ pub async fn journal(State(app): State<App>) -> Response {
     reply(
         StatusCode::OK,
         json!({"items": e.journal.items(50), "mic": e.mic.online(), "mic_why": e.mic.why(), "talking": talking, "phase": phase,
-               "sys": sys, "volume": vol, "active": app.store.with(|s| s.active.clone()), "version": crate::version()}),
+               "sys": sys, "volume": vol, "active": app.store.with(|s| s.active.clone()),
+               "avatar_action": crate::tools::latest_avatar_action(), "version": crate::version()}),
     )
 }
 

@@ -164,15 +164,21 @@ export function computeContrapposto(elapsed, walkBlend = 0, musicPlaying = false
 
   // Multi-harmonic slow weight shift so the stance never looks metronomic
   const shift = (Math.sin(t * 0.55 * tempo) + 0.35 * Math.sin(t * 0.29 * tempo + 1.2)) * stand;
-  const hipX = shift * 0.022;
-  const hipRoll = shift * 0.042;
-  const hipYaw = Math.sin(t * 0.41 * tempo + 0.7) * 0.038 * stand;
+  const hipX = shift * 0.036;
+  const hipRoll = shift * 0.068;
+  const hipYaw = Math.sin(t * 0.41 * tempo + 0.7) * 0.065 * stand;
   const spineRoll = -hipRoll * 0.72;
 
   // Natural breathing (chest expands, shoulders lift slightly)
   const breathWave = Math.sin(t * 1.48 * tempo);
-  const chestPitch = breathWave * 0.022 * (isNight ? 0.85 : 1.0);
-  const shoulderLift = Math.max(0, breathWave) * 0.012 * (isNight ? 0.75 : 1.0);
+  const chestPitch = breathWave * 0.042 * (isNight ? 0.85 : 1.0);
+  const shoulderLift = Math.max(0, breathWave) * 0.032 * (isNight ? 0.75 : 1.0);
+
+  // Subtle standing arm breathing & weight-shift leg relaxation
+  const armSwayZ = breathWave * 0.045 * stand * (isNight ? 0.7 : 1.0);
+  const armSwayX = Math.sin(t * 0.62 * tempo + 0.4) * 0.055 * stand * (isNight ? 0.7 : 1.0);
+  const kneeL = Math.max(0, shift) * 0.085 * stand;
+  const kneeR = Math.max(0, -shift) * 0.085 * stand;
 
   // Subtle music groove (~112 BPM = 1.87 Hz) when standing and music/ambient plays
   const grooveAmt = musicPlaying && stand > 0.25 ? stand * (isNight ? 0.42 : 1.0) : 0;
@@ -190,6 +196,10 @@ export function computeContrapposto(elapsed, walkBlend = 0, musicPlaying = false
     chestPitch,
     shoulderLift,
     headBob,
+    armSwayZ,
+    armSwayX,
+    kneeL,
+    kneeR,
   };
 }
 

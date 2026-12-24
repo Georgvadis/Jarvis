@@ -41,6 +41,11 @@ test("computeContrapposto produces balanced idle sway and calm night mode", () =
   const music = computeContrapposto(0.4, 0, true, false);
   assert.ok(Math.abs(day.hipRoll) > 0);
   assert.equal(walking.hipRoll, 0);
+  assert.ok(Math.abs(day.armSwayZ) > 0);
+  assert.equal(walking.armSwayZ, 0);
+  assert.ok(day.kneeL > 0 || day.kneeR > 0);
+  assert.equal(walking.kneeL, 0);
+  assert.equal(walking.kneeR, 0);
   assert.ok(Math.sign(day.spineRoll) === -Math.sign(day.hipRoll) || day.hipRoll === 0);
   assert.ok(Math.abs(music.headBob) > 0);
 });

@@ -47,6 +47,7 @@ export function applyJournal(data) {
   S.speaker.phase = data.phase || "";
   if (data.volume >= 0) S.speaker.volume = data.volume;
   S.sys = data.sys || {};
+  if ("avatar_action" in data) S.avatar_action = data.avatar_action || null;
   speaker.set(S);
   return true;
 }
