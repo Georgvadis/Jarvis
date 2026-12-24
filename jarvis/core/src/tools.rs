@@ -64,6 +64,18 @@ pub fn record_avatar_action(action: &str, emotion: &str) -> Value {
         })
     });
     let mut g = slot.lock().unwrap();
+    if g.id > 0
+        && g.action == action
+        && g.emotion == emotion
+        && ts_ms.saturating_sub(g.ts_ms) < 3500
+    {
+        return json!({
+            "id": g.id,
+            "action": g.action,
+            "emotion": g.emotion,
+            "ts_ms": g.ts_ms,
+        });
+    }
     g.id = g.id.saturating_add(1);
     g.action = action.to_string();
     g.emotion = emotion.to_string();
@@ -90,6 +102,71 @@ pub fn latest_avatar_action() -> Value {
             "emotion": g.emotion,
             "ts_ms": g.ts_ms,
         })
+    }
+}
+
+pub fn normalize_avatar_action_tag(tag: &str) -> Option<&'static str> {
+    let low = tag.trim().to_lowercase();
+    let core = low
+        .strip_prefix("avatar:")
+        .or_else(|| low.strip_prefix("action:"))
+        .unwrap_or(&low)
+        .trim();
+    match core {
+        "wave" => Some("wave"),
+        "fist" => Some("fist"),
+        "jump" => Some("jump"),
+        "bow" => Some("bow"),
+        "spin" => Some("spin"),
+        "nod" => Some("nod"),
+        "shake" => Some("shake"),
+        "come_closer" => Some("come_closer"),
+        "step_back" => Some("step_back"),
+        _ => None,
+    }
+}
+
+pub fn detect_avatar_action_from_user(text: &str) -> Option<(&'static str, &'static str)> {
+    let low = text.to_lowercase();
+    const NEGATIONS: &[&str] = &[
+        "не прыг", "не подпрыг", "не маш", "не махай", "не кланя",
+        "не крут", "не сжима", "не подход", "не отход", "don't ",
+    ];
+    if NEGATIONS.iter().any(|neg| low.contains(neg)) {
+        return None;
+    }
+    const RULES: &[(&[&str], &str, &str)] = &[
+        (&["прыгн", "подпрыг", "попрыг", "прыгай", "прыжок", "jump"], "jump", "happy"),
+        (&["помаш", "махни", "помахай", "wave"], "wave", "happy"),
+        (&["кулак", "боевую стойк", "сожми кулак", "fist"], "fist", "angry"),
+        (&["поклон", "кланя", "bow"], "bow", ""),
+        (&["покрут", "крутн", "повернись вокруг", "360", "spin"], "spin", "happy"),
+        (&["кивн", "покивай", "nod"], "nod", ""),
+        (&["покачай голов", "мотн", "shake head"], "shake", ""),
+        (&["подойди", "поближе", "come closer"], "come_closer", ""),
+        (&["отойди", "подальше", "step back"], "step_back", ""),
+    ];
+    for (stems, action, emotion) in RULES {
+        if stems.iter().any(|s| low.contains(s)) {
+            return Some((action, emotion));
+        }
+    }
+    None
+}
+
+pub fn trigger_avatar_tags_in_text(text: &str) {
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        let after = &rest[open + 1..];
+        let Some(close) = after.find(']') else { break };
+        if close <= 32 {
+            let inner = after[..close].trim();
+            if let Some(act) = normalize_avatar_action_tag(inner) {
+                record_avatar_action(act, "");
+                return;
+            }
+        }
+        rest = &after[close + 1..];
     }
 }
 
@@ -5129,5 +5206,36 @@ mod tests {
             "" | "none" | "wave" | "fist" | "jump" | "bow" | "spin" | "nod" | "shake" | "come_closer" | "step_back"
         );
         assert!(valid_act && !invalid_act);
+    }
+
+    #[test]
+    fn detect_avatar_action_handles_positive_compound_and_negations() {
+        assert_eq!(detect_avatar_action_from_user("Я говорю: прыгни."), Some(("jump", "happy")));
+        assert_eq!(detect_avatar_action_from_user("помаши рукой"), Some(("wave", "happy")));
+        assert_eq!(detect_avatar_action_from_user("сожми кулак"), Some(("fist", "angry")));
+        assert_eq!(detect_avatar_action_from_user("покрутись"), Some(("spin", "happy")));
+        assert_eq!(detect_avatar_action_from_user("поклонись"), Some(("bow", "")));
+        assert_eq!(detect_avatar_action_from_user("включи музыку и прыгни"), Some(("jump", "happy")));
+        assert_eq!(detect_avatar_action_from_user("не прыгай"), None);
+        assert_eq!(detect_avatar_action_from_user("включи музыку"), None);
+        assert_eq!(detect_avatar_action_from_user("как дела"), None);
+    }
+
+    #[test]
+    fn avatar_tag_extraction_stripping_and_dedup() {
+        assert_eq!(normalize_avatar_action_tag("jump"), Some("jump"));
+        assert_eq!(normalize_avatar_action_tag("avatar:WAVE"), Some("wave"));
+        assert_eq!(normalize_avatar_action_tag("unknown"), None);
+        assert_eq!(crate::sfx::strip_tags("[jump] Прыгнул."), "Прыгнул.");
+
+        let a1 = record_avatar_action("wave", "happy");
+        let a2 = record_avatar_action("wave", "happy");
+        assert_eq!(a1["id"], a2["id"]);
+
+        let a3 = record_avatar_action("bow", "");
+        assert!(a3["id"].as_u64().unwrap() > a1["id"].as_u64().unwrap());
+
+        trigger_avatar_tags_in_text("[jump] Прыгнул.");
+        assert_eq!(latest_avatar_action()["action"], "jump");
     }
 }

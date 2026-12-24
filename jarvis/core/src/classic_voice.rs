@@ -352,6 +352,9 @@ impl Classic {
         let command = crate::fastcmd::strip_active_wake_prefix(&command, &context.phrase, &context.profile.name);
         let command = command.as_str();
         context.tools.begin_user_turn();
+        if let Some((act, emo)) = crate::tools::detect_avatar_action_from_user(command) {
+            crate::tools::record_avatar_action(act, emo);
+        }
         if crate::fastcmd::is_stop(command){
             context.pending_user_text.lock().unwrap().clear();
             context.tools.stop_all_activities(context.tools.engine().as_deref(), true);
@@ -883,6 +886,7 @@ impl Classic {
             if let Some(h) = filler_handle { h.abort(); }
             self.dialog.set_timings(None, Some(t_llm0.elapsed().as_millis() as u64), None);
             close_after = active_mode == SpecialMode::Normal && reply.close_dialog && !crate::music::wants_keep_talking(text);
+            crate::tools::trigger_avatar_tags_in_text(&reply.text);
             let display_reply = strip_web_citations(&crate::sfx::strip_tags(&reply.text));
             if self.generation.load(Ordering::SeqCst)==generation{
                 if active_mode == SpecialMode::Normal {

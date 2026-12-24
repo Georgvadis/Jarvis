@@ -21,6 +21,9 @@ impl Engine {
         let command = fastcmd::strip_active_wake_prefix(&command, &phrase, &active_name);
         let command = command.as_str();
         self.tools.begin_user_turn();
+        if let Some((act, emo)) = crate::tools::detect_avatar_action_from_user(command) {
+            crate::tools::record_avatar_action(act, emo);
+        }
         if fastcmd::is_stop(command) {
             self.tools.stop_all_activities(Some(&self), true);
             let e = self.clone();
@@ -310,6 +313,9 @@ impl Engine {
                 }
             }=>Err("Запрос отменён".into()),
         };
+        if let Ok(ref ans) = result {
+            crate::tools::trigger_avatar_tags_in_text(ans);
+        }
         let display_result = result
             .as_ref()
             .map(|ans| crate::classic_voice::strip_web_citations(&crate::sfx::strip_tags(ans)))

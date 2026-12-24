@@ -137,6 +137,11 @@ pub fn parse_segments_with_default(input: &str, initial_emotion: Option<&str>) -
                     i += rel_end + 2;
                     continue;
                 }
+                if crate::tools::normalize_avatar_action_tag(inner).is_some() {
+                    flush_speech(&mut buf, &mut out, &cur_emotion, &line_speaker);
+                    i += rel_end + 2;
+                    continue;
+                }
             }
             let ch = line[i..].chars().next().unwrap();
             buf.push(ch);
@@ -181,7 +186,12 @@ pub fn strip_tags(input: &str) -> String {
             {
                 let inner = work[i + 1..i + 1 + rel_end].trim();
                 let low = inner.to_lowercase();
-                if low.starts_with("sfx:") || low.starts_with("scene:") || low.starts_with("сцена:") || normalize_emotion(inner).is_some() {
+                if low.starts_with("sfx:")
+                    || low.starts_with("scene:")
+                    || low.starts_with("сцена:")
+                    || normalize_emotion(inner).is_some()
+                    || crate::tools::normalize_avatar_action_tag(inner).is_some()
+                {
                     i += rel_end + 2;
                     continue;
                 }
