@@ -60,6 +60,7 @@ export function resolveAvatar3DMeta(profile) {
       url: serverUrl,
       frame: profile.avatar_3d_frame || local?.frame || "waist",
       toon: profile.avatar_3d_toon !== undefined ? Boolean(profile.avatar_3d_toon) : (local?.toon !== false),
+      roam: profile.avatar_3d_roam !== undefined ? Boolean(profile.avatar_3d_roam) : (local?.roam !== false),
       updatedAt: local?.updatedAt || 1,
     };
   }
@@ -68,6 +69,7 @@ export function resolveAvatar3DMeta(profile) {
       ...local,
       frame: profile.avatar_3d_frame || local.frame || "waist",
       toon: profile.avatar_3d_toon !== undefined ? Boolean(profile.avatar_3d_toon) : (local.toon !== false),
+      roam: profile.avatar_3d_roam !== undefined ? Boolean(profile.avatar_3d_roam) : (local.roam !== false),
     };
   }
   return local;
@@ -194,6 +196,7 @@ export async function saveAvatar3DFile(profileId, file, opts = {}) {
     url: "",
     frame: opts.frame || prev.frame || "waist",
     toon: opts.toon !== undefined ? Boolean(opts.toon) : (prev.toon !== false),
+    roam: opts.roam !== undefined ? Boolean(opts.roam) : (prev.roam !== false),
     updatedAt: Date.now(),
   };
   map[profileId] = meta;
@@ -227,6 +230,7 @@ export async function saveAvatar3DUrl(profileId, rawUrl, opts = {}) {
     url,
     frame: opts.frame || prev.frame || "waist",
     toon: opts.toon !== undefined ? Boolean(opts.toon) : (prev.toon !== false),
+    roam: opts.roam !== undefined ? Boolean(opts.roam) : (prev.roam !== false),
     updatedAt: Date.now(),
   };
   map[profileId] = meta;

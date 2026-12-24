@@ -119,6 +119,15 @@
     onedit({ avatar_3d_toon: nextToon });
   }
 
+  function toggle3DRoam() {
+    const pid = draft.id || initial?.id;
+    if (!pid || !avatar3d) return;
+    const nextRoam = avatar3d.roam === false;
+    avatar3d = updateAvatar3DOptions(pid, { roam: nextRoam }) || { ...avatar3d, roam: nextRoam };
+    draft.avatar_3d_roam = nextRoam;
+    onedit({ avatar_3d_roam: nextRoam });
+  }
+
   async function remove3D() {
     const pid = draft.id || initial?.id;
     if (!pid || avatar3dBusy) return;
@@ -315,6 +324,11 @@
           {#if avatar3d.format === "glb"}
             <button type="button" class="btn sm ghost" class:on={avatar3d.toon !== false} onclick={toggle3DToon}>
               Аниме-шейдер
+            </button>
+          {/if}
+          {#if avatar3d.format === "vrm"}
+            <button type="button" class="btn sm ghost" class:on={avatar3d.roam !== false} onclick={toggle3DRoam}>
+              Ходит
             </button>
           {/if}
           <button type="button" class="btn sm ghost sheet-3d-rm" disabled={avatar3dBusy} onclick={remove3D}>

@@ -186,6 +186,7 @@
 {#if show3D}
   <div
     class="orb3d-btn orb3d-is-model"
+    class:orb3d-roam={meta3d?.roam !== false && meta3d?.format === "vrm"}
     class:swap-left={switchDir === "left"}
     class:swap-right={switchDir === "right"}
     class:swap-pop={switchDir === "pop"}
@@ -204,6 +205,7 @@
           {orbState}
           {size}
           meta={meta3d}
+          roam={meta3d?.roam !== false}
           {onclick}
           {title}
           onerror={() => { failed3d = true; }}
@@ -264,6 +266,9 @@
     border-radius: 0;
     cursor: default;
   }
+  .orb3d-is-model.orb3d-roam {
+    width: clamp(380px, 46vw, 620px);
+  }
   .orb3d-is-model:hover,
   .orb3d-is-model:active {
     transform: none;
@@ -304,6 +309,9 @@
     .orb3d-is-model {
       width: min(296px, 86vw);
       height: clamp(300px, 44vh, 380px);
+    }
+    .orb3d-is-model.orb3d-roam {
+      width: min(340px, 92vw);
     }
     .orb3d-voice-btn {
       right: 18px;

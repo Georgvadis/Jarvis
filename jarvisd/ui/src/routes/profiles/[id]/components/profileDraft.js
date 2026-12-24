@@ -14,6 +14,7 @@ export function createProfile(base, state) {
   profile.avatar_3d_url ||= "";
   profile.avatar_3d_frame ||= "";
   profile.avatar_3d_toon ??= true;
+  profile.avatar_3d_roam ??= true;
   profile.tagline ||= "";
   profile.wake_profile ||= "";
   profile.reply_style ||= "";

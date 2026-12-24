@@ -256,6 +256,7 @@
                   orbState="idle"
                   size={240}
                   meta={preview3d}
+                  roam={false}
                   onerror={() => { previewFailed = true; }}
                 />
               {/key}
@@ -384,6 +385,7 @@
           avatar_3d_url: initial.avatar_3d_url || "",
           avatar_3d_frame: initial.avatar_3d_frame || "",
           avatar_3d_toon: initial.avatar_3d_toon !== false,
+          avatar_3d_roam: initial.avatar_3d_roam !== false,
           color: initial.color,
           prompt: initial.prompt,
           wake_profile: initial.wake_profile || "",

@@ -2,12 +2,13 @@
   import { onMount } from "svelte";
   import { loadAvatar3DBuffer } from "#helpers/avatar3d.js";
 
-  /** @type {{ profile?: any, orbState?: string, size?: number, meta?: any, onclick?: (() => void) | null, title?: string, onerror?: ((err: any) => void) | null }} */
+  /** @type {{ profile?: any, orbState?: string, size?: number, meta?: any, roam?: boolean, onclick?: (() => void) | null, title?: string, onerror?: ((err: any) => void) | null }} */
   let {
     profile = null,
     orbState = "idle",
     size = 248,
     meta = null,
+    roam = true,
     onclick = null,
     title = "",
     onerror = null,
@@ -250,16 +251,16 @@
           modelRoot.rotation.y = baseYaw;
           if (vrm.lookAt) vrm.lookAt.target = lookTarget;
 
-          // Relax arms out of T-pose into a natural standing portrait pose
+          // Relax arms out of stiff A/T-pose into a natural standing stance
           // (@pixiv/three-vrm normalized humanoid bones are already VRM1-oriented)
           const lUpper = vrm.humanoid?.getNormalizedBoneNode?.("leftUpperArm");
           const rUpper = vrm.humanoid?.getNormalizedBoneNode?.("rightUpperArm");
           const lLower = vrm.humanoid?.getNormalizedBoneNode?.("leftLowerArm");
           const rLower = vrm.humanoid?.getNormalizedBoneNode?.("rightLowerArm");
-          if (lUpper) lUpper.rotation.z = 1.18;
-          if (rUpper) rUpper.rotation.z = -1.18;
-          if (lLower) lLower.rotation.z = 0.12;
-          if (rLower) rLower.rotation.z = -0.12;
+          if (lUpper) lUpper.rotation.z = 1.34;
+          if (rUpper) rUpper.rotation.z = -1.34;
+          if (lLower) { lLower.rotation.z = 0.08; lLower.rotation.y = 0.14; }
+          if (rLower) { rLower.rotation.z = -0.08; rLower.rotation.y = -0.14; }
         } else {
           modelRoot = gltf.scene;
           if (toonRef) {
@@ -331,8 +332,18 @@
         };
         applyFramingFn(frameRef);
 
+        const hipsNode = vrm?.humanoid?.getNormalizedBoneNode?.("hips");
         const spineNode = vrm?.humanoid?.getNormalizedBoneNode?.("spine") || vrm?.humanoid?.getNormalizedBoneNode?.("chest");
         const neckNode = vrm?.humanoid?.getNormalizedBoneNode?.("neck");
+        const lUpperArm = vrm?.humanoid?.getNormalizedBoneNode?.("leftUpperArm");
+        const rUpperArm = vrm?.humanoid?.getNormalizedBoneNode?.("rightUpperArm");
+        const lLowerArm = vrm?.humanoid?.getNormalizedBoneNode?.("leftLowerArm");
+        const rLowerArm = vrm?.humanoid?.getNormalizedBoneNode?.("rightLowerArm");
+        const lUpperLeg = vrm?.humanoid?.getNormalizedBoneNode?.("leftUpperLeg");
+        const rUpperLeg = vrm?.humanoid?.getNormalizedBoneNode?.("rightUpperLeg");
+        const lLowerLeg = vrm?.humanoid?.getNormalizedBoneNode?.("leftLowerLeg");
+        const rLowerLeg = vrm?.humanoid?.getNormalizedBoneNode?.("rightLowerLeg");
+        const baseHipsY = hipsNode?.position?.y || 0;
 
         resizeObs = new ResizeObserver(() => {
           if (disposed || !renderer) return;
@@ -357,6 +368,14 @@
         const exprState = { happy: 0, relaxed: 0, surprised: 0 };
         greetUntil = performance.now() + 900;
 
+        // Roaming / walking state machine
+        let walkX = 0;
+        let targetX = 0;
+        let facingYaw = 0;
+        let walkPhase = 0;
+        let walkBlend = 0;
+        let nextRoamAt = performance.now() + 3400;
+
         renderLoop = (now) => {
           if (disposed) return;
           const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
@@ -369,18 +388,91 @@
             userPitch += (0 - userPitch) * Math.min(1, dt * 2.2);
           }
 
-          // Root orbit rotation from user drag (preserve VRM0 facing baseYaw)
-          if (modelRoot) {
-            const targetRootYaw = baseYaw + userYaw;
-            modelRoot.rotation.y += (targetRootYaw - modelRoot.rotation.y) * Math.min(1, dt * 10);
-            modelRoot.rotation.x += (userPitch - modelRoot.rotation.x) * Math.min(1, dt * 10);
-          }
-
           if (vrm) {
             const st = stateRef;
             if (st !== prevState) {
               if (st === "listening") nodUntil = now + 520;
               prevState = st;
+            }
+
+            // === ROAMING & WALKING ===
+            const roamActive = Boolean(roam && meta?.roam !== false && !reduceMotion && !dragging);
+            const maxWalkX = frameRef === "full" ? 0.90 : frameRef === "portrait" ? 0.22 : 0.52;
+            const speed = 0.42;
+
+            if (roamActive && st === "idle") {
+              const dx = targetX - walkX;
+              if (Math.abs(dx) > 0.025) {
+                const dir = Math.sign(dx);
+                walkX += dir * Math.min(Math.abs(dx), speed * dt);
+                walkPhase += dt * 5.2;
+                walkBlend += (1 - walkBlend) * Math.min(1, dt * 5.5);
+                facingYaw += (dir * 0.52 - facingYaw) * Math.min(1, dt * 4.5);
+              } else {
+                walkBlend += (0 - walkBlend) * Math.min(1, dt * 4.5);
+                facingYaw += (0 - facingYaw) * Math.min(1, dt * 4.0);
+                if (now >= nextRoamAt) {
+                  let candidate = (Math.random() * 2 - 1) * maxWalkX;
+                  if (Math.abs(candidate - walkX) < 0.26) {
+                    candidate = walkX > 0 ? -maxWalkX * 0.72 : maxWalkX * 0.72;
+                  }
+                  targetX = candidate;
+                  nextRoamAt = now + 5200 + Math.random() * 4200;
+                }
+              }
+            } else {
+              // Stop & face user cleanly during listening/speaking/thinking or when roam disabled
+              targetX = walkX;
+              walkBlend += (0 - walkBlend) * Math.min(1, dt * 6.0);
+              const wantFace = st === "thinking" ? 0.14 : 0;
+              facingYaw += (wantFace - facingYaw) * Math.min(1, dt * 5.5);
+              if (!roamActive) {
+                walkX += (0 - walkX) * Math.min(1, dt * 4.0);
+              }
+            }
+
+            if (modelRoot) {
+              modelRoot.position.x = walkX;
+              const targetRootYaw = baseYaw + facingYaw + userYaw;
+              modelRoot.rotation.y += (targetRootYaw - modelRoot.rotation.y) * Math.min(1, dt * 10);
+              modelRoot.rotation.x += (userPitch - modelRoot.rotation.x) * Math.min(1, dt * 10);
+            }
+
+            // Procedural humanoid stride + hip bounce + idle sway
+            const sway = reduceMotion ? 0 : Math.sin(elapsed * 1.15) * 0.025 * (1 - walkBlend);
+            if (hipsNode) {
+              hipsNode.position.y = baseHipsY + Math.abs(Math.cos(walkPhase)) * 0.022 * walkBlend;
+              hipsNode.rotation.z = sway;
+            }
+            if (lUpperLeg && rUpperLeg) {
+              const stride = Math.sin(walkPhase) * 0.42 * walkBlend;
+              lUpperLeg.rotation.x = stride;
+              rUpperLeg.rotation.x = -stride;
+            }
+            if (lLowerLeg && rLowerLeg) {
+              lLowerLeg.rotation.x = Math.max(0, -Math.sin(walkPhase)) * 0.56 * walkBlend;
+              rLowerLeg.rotation.x = Math.max(0, Math.sin(walkPhase)) * 0.56 * walkBlend;
+            }
+
+            // Arms: relaxed idle + walking swing + speaking gestures + thinking pose
+            const speakGesture = st === "speaking" && !reduceMotion ? 1 : 0;
+            const thinkPose = st === "thinking" && !reduceMotion ? 1 : 0;
+            const armSwing = Math.sin(walkPhase) * 0.34 * walkBlend;
+            if (lUpperArm) {
+              lUpperArm.rotation.z = 1.34 - speakGesture * (0.14 + Math.abs(Math.sin(elapsed * 3.1)) * 0.16);
+              lUpperArm.rotation.x = -armSwing - speakGesture * (0.18 + Math.sin(elapsed * 2.6) * 0.16);
+            }
+            if (rUpperArm) {
+              rUpperArm.rotation.z = -1.34 + speakGesture * (0.14 + Math.abs(Math.cos(elapsed * 2.8)) * 0.16) + thinkPose * 0.24;
+              rUpperArm.rotation.x = armSwing - speakGesture * (0.18 + Math.cos(elapsed * 2.9) * 0.16) - thinkPose * 0.42;
+            }
+            if (lLowerArm) {
+              lLowerArm.rotation.z = 0.08 + speakGesture * 0.14;
+              lLowerArm.rotation.y = 0.14 + speakGesture * (0.28 + Math.sin(elapsed * 3.4) * 0.22);
+            }
+            if (rLowerArm) {
+              rLowerArm.rotation.z = -0.08 - speakGesture * 0.14 - thinkPose * 0.22;
+              rLowerArm.rotation.y = -0.14 - speakGesture * (0.28 + Math.cos(elapsed * 3.2) * 0.22) - thinkPose * 0.56;
             }
 
             // Gentle idle gaze shifts when pointer is outside
@@ -394,7 +486,8 @@
             const breathFreq = st === "speaking" ? 2.6 : st === "listening" ? 2.0 : 1.3;
             const breath = reduceMotion ? 0 : Math.sin(elapsed * breathFreq) * 0.018;
             if (spineNode) {
-              spineNode.rotation.x = breath + (st === "listening" ? 0.032 : 0);
+              spineNode.rotation.x = breath + (st === "listening" ? 0.032 : 0) + walkBlend * 0.04;
+              spineNode.rotation.z = -sway * 0.7;
             }
 
             // Head & gaze reaction to state + pointer / idle drift
@@ -417,7 +510,7 @@
               headNode.rotation.x = curHeadPitch * 0.4 + (st === "speaking" && !reduceMotion ? Math.sin(elapsed * 6.5) * 0.025 : 0);
             }
             if (lookTarget) {
-              lookTarget.position.set(gazeX, anchorY + gazeY, anchorZ + 1.8);
+              lookTarget.position.set(walkX + gazeX, anchorY + gazeY, anchorZ + 1.8);
             }
 
             // Natural blinking
