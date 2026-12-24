@@ -156,7 +156,7 @@ export async function saveAvatar3DFile(profileId, file, opts = {}) {
     size: buffer.byteLength,
     source: "file",
     url: "",
-    frame: opts.frame || prev.frame || "portrait",
+    frame: opts.frame || prev.frame || "waist",
     toon: opts.toon !== undefined ? Boolean(opts.toon) : (prev.toon !== false),
     updatedAt: Date.now(),
   };
@@ -189,7 +189,7 @@ export async function saveAvatar3DUrl(profileId, rawUrl, opts = {}) {
     size: buffer.byteLength,
     source: "url",
     url,
-    frame: opts.frame || prev.frame || "portrait",
+    frame: opts.frame || prev.frame || "waist",
     toon: opts.toon !== undefined ? Boolean(opts.toon) : (prev.toon !== false),
     updatedAt: Date.now(),
   };

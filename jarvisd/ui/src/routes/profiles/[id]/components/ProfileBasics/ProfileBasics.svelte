@@ -294,8 +294,9 @@
         </button>
         {#if avatar3d?.enabled}
           <div class="sheet-3d-seg" role="group" aria-label="Кадр 3D-аватара">
-            <button type="button" class:on={(avatar3d.frame || "portrait") === "portrait"} onclick={() => set3DFrame("portrait")}>Портрет</button>
-            <button type="button" class:on={avatar3d.frame === "waist"} onclick={() => set3DFrame("waist")}>Пояс</button>
+            <button type="button" class:on={avatar3d.frame === "portrait"} onclick={() => set3DFrame("portrait")}>Портрет</button>
+            <button type="button" class:on={!avatar3d.frame || avatar3d.frame === "waist"} onclick={() => set3DFrame("waist")}>Пояс</button>
+            <button type="button" class:on={avatar3d.frame === "full"} onclick={() => set3DFrame("full")}>Рост</button>
           </div>
           {#if avatar3d.format === "glb"}
             <button type="button" class="btn sm ghost" class:on={avatar3d.toon !== false} onclick={toggle3DToon}>

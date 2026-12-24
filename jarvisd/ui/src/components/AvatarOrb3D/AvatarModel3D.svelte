@@ -25,7 +25,7 @@
   let canvas = $state();
   let loading = $state(true);
   let stateRef = "idle";
-  let frameRef = "portrait";
+  let frameRef = "waist";
   let toonRef = true;
   let accentHex = 0xd99b70;
   let applyFramingFn = null;
@@ -36,7 +36,7 @@
   });
 
   $effect(() => {
-    const nextFrame = meta?.frame || "portrait";
+    const nextFrame = meta?.frame || "waist";
     const nextToon = meta?.toon !== false;
     frameRef = nextFrame;
     toonRef = nextToon;
@@ -60,6 +60,7 @@
   let dragPitchBase = 0;
   let userYaw = 0;
   let userPitch = 0;
+  let userZoom = 1;
 
   function onPointerDown(event) {
     dragging = true;
@@ -96,6 +97,15 @@
     dragging = false;
   }
 
+  function onWheel(event) {
+    if (!applyFramingFn) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const step = event.deltaY > 0 ? 1.07 : 0.93;
+    userZoom = Math.max(0.65, Math.min(1.65, userZoom * step));
+    applyFramingFn(frameRef);
+  }
+
   function onClick() {
     if (movedDist > 6) return;
     onclick?.();
@@ -105,6 +115,8 @@
     event.stopPropagation();
     userYaw = 0;
     userPitch = 0;
+    userZoom = 1;
+    if (applyFramingFn) applyFramingFn(frameRef);
   }
 
   onMount(() => {
@@ -173,6 +185,10 @@
 
         const { VRMLoaderPlugin, VRMUtils } = vrmMod;
 
+        const initRect = canvas.getBoundingClientRect();
+        const initW = Math.max(180, Math.round(initRect.width || size));
+        const initH = Math.max(180, Math.round(initRect.height || size));
+
         renderer = new THREE.WebGLRenderer({
           canvas,
           alpha: true,
@@ -180,14 +196,14 @@
           powerPreference: "high-performance",
         });
         renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
-        renderer.setSize(size, size, false);
+        renderer.setSize(initW, initH, false);
         renderer.outputColorSpace = THREE.SRGBColorSpace;
         renderer.toneMapping = THREE.NoToneMapping;
 
         scene = new THREE.Scene();
 
         // Narrow anime portrait FOV (28°) avoids wide-angle distortion on faces
-        const camera = new THREE.PerspectiveCamera(28, 1, 0.1, 20);
+        const camera = new THREE.PerspectiveCamera(28, initW / initH, 0.1, 20);
 
         const hemi = new THREE.HemisphereLight(0xfffaf2, 0x2f2824, 1.15);
         scene.add(hemi);
@@ -291,13 +307,20 @@
           anchorZ = hp.z;
         }
 
-        const baseDist = Math.max(0.68, boxSize.y * (vrm ? 0.50 : 0.72));
+        const boxH = Math.max(0.5, boxSize.y);
         applyFramingFn = (mode) => {
-          const waist = mode === "waist";
-          const yOff = waist ? -0.14 : -0.01;
-          const dist = waist ? baseDist * 1.52 : baseDist;
-          camera.position.set(0, anchorY + yOff, anchorZ + dist);
-          camera.lookAt(0, anchorY + yOff - 0.02, anchorZ);
+          let targetY = anchorY + 0.01;
+          let dist = boxH * 0.50;
+          if (mode === "waist") {
+            targetY = anchorY - boxH * 0.12;
+            dist = boxH * 1.04;
+          } else if (mode === "full") {
+            targetY = boxCenter.y + boxH * 0.12;
+            dist = boxH * 2.18;
+          }
+          const finalDist = Math.max(0.60, dist * userZoom);
+          camera.position.set(0, targetY + 0.02, anchorZ + finalDist);
+          camera.lookAt(0, targetY, anchorZ);
         };
         applyFramingFn(frameRef);
 
@@ -423,6 +446,7 @@
   onpointerup={onPointerUp}
   onpointercancel={onPointerUp}
   onpointerleave={onPointerLeave}
+  onwheel={onWheel}
   onclick={onClick}
   ondblclick={onDoubleClick}
   onkeydown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onclick?.(); } }}
@@ -439,7 +463,6 @@
     z-index: 3;
     width: 100%;
     height: 100%;
-    border-radius: 999px;
     overflow: hidden;
     cursor: grab;
     touch-action: none;

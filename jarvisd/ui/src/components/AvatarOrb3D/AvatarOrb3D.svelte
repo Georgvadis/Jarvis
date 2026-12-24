@@ -193,10 +193,12 @@
     data-s={orbState}
     style="--orb-size: {size}px; --orb-rgb: {rgbCss};"
   >
-    <span class="orb3d-ring" aria-hidden="true"></span>
-    <span class="orb3d-ring r2" aria-hidden="true"></span>
-    <canvas bind:this={canvas} class="orb3d-canvas" aria-hidden="true"></canvas>
-    <span class="orb3d-medallion orb3d-medallion-3d">
+    <div class="orb3d-halo-wrap" aria-hidden="true">
+      <span class="orb3d-ring"></span>
+      <span class="orb3d-ring r2"></span>
+      <canvas bind:this={canvas} class="orb3d-canvas"></canvas>
+    </div>
+    <div class="orb3d-stage-3d">
       {#key `${profile?.id}:${meta3d?.updatedAt || 0}`}
         <AvatarModel3D
           {profile}
@@ -208,7 +210,7 @@
           onerror={() => { failed3d = true; }}
         />
       {/key}
-    </span>
+    </div>
     <button
       type="button"
       class="orb3d-voice-badge orb3d-voice-btn"
@@ -257,14 +259,56 @@
 {/if}
 
 <style>
-  .orb3d-medallion-3d {
+  .orb3d-is-model {
+    width: clamp(290px, 31vw, 390px);
+    height: clamp(350px, 50vh, 455px);
+    border-radius: 0;
+    cursor: default;
+  }
+  .orb3d-is-model:hover,
+  .orb3d-is-model:active {
+    transform: none;
+  }
+  .orb3d-halo-wrap {
+    position: absolute;
+    left: 50%;
+    top: 44%;
+    transform: translate(-50%, -50%);
+    width: var(--orb-size);
+    height: var(--orb-size);
+    border-radius: 9999px;
+    pointer-events: none;
+    z-index: 1;
+    opacity: 0.78;
+  }
+  .orb3d-stage-3d {
+    position: relative;
+    z-index: 3;
+    width: 100%;
+    height: 100%;
     overflow: hidden;
-    padding: 0;
+    -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 84%, transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 0%, #000 84%, transparent 100%);
   }
   .orb3d-voice-btn {
+    position: absolute;
+    right: 26px;
+    bottom: 24px;
+    left: auto;
+    transform: none;
     border: 0;
     cursor: pointer;
     padding: 0;
     z-index: 6;
+  }
+  @media (max-width: 860px) {
+    .orb3d-is-model {
+      width: min(296px, 86vw);
+      height: clamp(300px, 44vh, 380px);
+    }
+    .orb3d-voice-btn {
+      right: 18px;
+      bottom: 16px;
+    }
   }
 </style>
