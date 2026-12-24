@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { loadAvatar3DBuffer } from "#helpers/avatar3d.js";
 
-  /** @type {{ profile?: any, orbState?: string, size?: number, meta?: any, roam?: boolean, fullStage?: boolean, roamBounds?: { min: number, max: number }, avatarAction?: any, onclick?: (() => void) | null, onstageclick?: ((event: MouseEvent) => void) | null, title?: string, onerror?: ((err: any) => void) | null }} */
+  /** @type {{ profile?: any, orbState?: string, size?: number, meta?: any, roam?: boolean, fullStage?: boolean, roamBounds?: { min: number, max: number }, avatarAction?: any, onclick?: (() => void) | null, onstageclick?: ((event: MouseEvent) => void) | null, oncontextmenu?: ((event: MouseEvent) => void) | null, title?: string, onerror?: ((err: any) => void) | null }} */
   let {
     profile = null,
     orbState = "idle",
@@ -14,6 +14,7 @@
     avatarAction = null,
     onclick = null,
     onstageclick = null,
+    oncontextmenu = null,
     title = "",
     onerror = null,
   } = $props();
@@ -89,6 +90,7 @@
   let greetUntil = 0;
 
   function onPointerDown(event) {
+    if (event.button === 2) return;
     dragging = true;
     movedDist = 0;
     lastInteractAt = performance.now();
@@ -139,6 +141,10 @@
   function onClick(event) {
     if (movedDist > 6) return;
     greetUntil = performance.now() + 900;
+    if (oncontextmenu) {
+      onclick?.(event);
+      return;
+    }
     if (onstageclick) {
       onstageclick(event);
     } else {
@@ -382,8 +388,8 @@
             targetY = anchorY - boxH * 0.12;
             dist = boxH * 1.04;
           } else if (mode === "full") {
-            targetY = boxCenter.y + boxH * (fullStageRef ? 0.04 : 0.12);
-            dist = boxH * (fullStageRef ? 2.02 : 2.18);
+            targetY = boxCenter.y + boxH * (fullStageRef ? -0.03 : 0.12);
+            dist = boxH * (fullStageRef ? 2.16 : 2.18);
           }
           currentCamDist = Math.max(0.60, dist * userZoom);
           camera.position.set(0, targetY + 0.02, anchorZ + currentCamDist);
@@ -769,14 +775,14 @@
   class="avatar3d-stage"
   role="button"
   tabindex="0"
-  aria-label={title || "Поговорить с ассистентом"}
-  title={title}
+  aria-label={title || "Ассистент"}
   onpointerdown={onPointerDown}
   onpointermove={onPointerMove}
   onpointerup={onPointerUp}
   onpointercancel={onPointerUp}
   onpointerleave={onPointerLeave}
   onwheel={onWheel}
+  oncontextmenu={(e) => { if (oncontextmenu) { e.preventDefault(); oncontextmenu(e); } }}
   onclick={onClick}
   ondblclick={onDoubleClick}
   onkeydown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onclick?.(); } }}

@@ -8584,17 +8584,19 @@ body.hearth-lit {
 .atmo-stage {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
   width: 100%;
-  max-width: 580px;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .atmo-win {
   position: relative;
   width: 100%;
-  min-height: 204px;
-  padding: 20px;
-  border-radius: 18px;
+  min-height: 156px;
+  padding: 14px;
+  box-sizing: border-box;
+  border-radius: 14px;
   border: 1px solid rgba(255, 255, 255, 0.10);
   background:
     radial-gradient(340px 210px at 24% 18%, rgba(var(--atmo-rgb, 229 154 98) / 0.16), transparent 72%),
@@ -8602,7 +8604,7 @@ body.hearth-lit {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 20px;
+  gap: 14px;
   overflow: hidden;
   transition: background 0.35s ease, border-color 0.25s ease;
 }
@@ -8670,24 +8672,24 @@ body.hearth-lit {
 }
 
 .atmo-dock {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  padding: 4px;
-  border-radius: 999px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 6px;
+  border-radius: 12px;
   background: rgba(24, 21, 18, 0.68);
   -webkit-backdrop-filter: blur(20px) saturate(165%);
   backdrop-filter: blur(20px) saturate(165%);
   border: 1px solid rgba(255, 255, 255, 0.10);
-  width: fit-content;
+  width: 100%;
   max-width: 100%;
+  box-sizing: border-box;
 }
 
 .atmo-dock-btn {
   height: 32px;
-  padding: 0 12px;
-  border-radius: 999px;
+  padding: 0 10px;
+  border-radius: 8px;
   border: 0;
   background: transparent;
   color: var(--fg-secondary, rgba(244, 239, 232, 0.72));
@@ -8695,9 +8697,11 @@ body.hearth-lit {
   font-weight: 550;
   display: inline-flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 6px;
   white-space: nowrap;
   cursor: pointer;
+  min-width: 0;
   transition: background-color 0.16s ease, color 0.16s ease;
 }
 
@@ -8834,6 +8838,7 @@ body.hearth-lit {
   flex-direction: column;
   gap: 10px;
   width: 100%;
+  box-sizing: border-box;
   padding-top: 12px;
   border-top: 1px solid rgba(255, 255, 255, 0.09);
 }
@@ -8842,6 +8847,7 @@ body.hearth-lit {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   font-size: 12px;
   color: var(--fg-secondary, rgba(244, 239, 232, 0.68));
 }
@@ -8850,20 +8856,33 @@ body.hearth-lit {
   font-variant-numeric: tabular-nums;
   color: var(--fg, #f4efe8);
   font-weight: 600;
+  flex-shrink: 0;
 }
 
 .atmo-slider-wrap {
   width: 100%;
+  box-sizing: border-box;
   display: block;
 }
 
 .atmo-sleep {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
   padding-top: 12px;
   border-top: 1px solid rgba(255, 255, 255, 0.09);
+}
+.atmo-sleep .dj-sleep-lbl {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.atmo-sleep .dj-sleep-seg {
+  flex-shrink: 0;
+  max-width: 100%;
 }
 
 /* Light theme (Claude Paper) */

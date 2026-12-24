@@ -10,6 +10,7 @@
   import { S, journal, readOrb, reload, speaker } from "#state/panelState.js";
   import HomeAmbient from "./HomeAmbient/HomeAmbient.svelte";
   import HomeChat from "./HomeChat/HomeChat.svelte";
+  import FloatingWidget from "./FloatingWidget.svelte";
   import { readOverview } from "./HomeOverview/overview.js";
   import HomePlayer from "./HomePlayer/HomePlayer.svelte";
   import HomeStrip from "./HomeStrip/HomeStrip.svelte";
@@ -44,9 +45,11 @@
   let chat = $state();
   let now = $state(new Date());
 
-  // Независимые плавающие крылья вокруг всегда центрированного ассистента
-  let leftPanel = $state(null);  // "ambient" | "tools" | null
-  let rightPanel = $state(null); // "chat" | "scenes" | null
+  // Независимые плавающие интерактивные виджеты (drag + resize + z-index)
+  let openWidgets = $state({ ambient: false, tools: false, chat: false, scenes: false });
+  let widgetOrder = $state([]);
+  let leftPanel = $derived(openWidgets.ambient ? "ambient" : openWidgets.tools ? "tools" : null);
+  let rightPanel = $derived(openWidgets.chat ? "chat" : openWidgets.scenes ? "scenes" : null);
   let chatExpanded = $state(false);
   let quickDraft = $state("");
   let busy = $state("");
@@ -126,20 +129,29 @@
   );
 
   function openRadialAt(event) {
-    if (radialOpen) {
-      radialOpen = false;
+    if (!event) {
+      radialPos = { x: window.innerWidth * 0.5, y: window.innerHeight * 0.5 };
+      radialOpen = true;
       return;
     }
-    const rect = stageWrapEl?.getBoundingClientRect();
-    if (!rect || !event) {
-      radialPos = { x: 50, y: 50 };
-    } else {
-      const px = Math.max(122, Math.min(rect.width - 122, event.clientX - rect.left));
-      const py = Math.max(122, Math.min(rect.height - 122, event.clientY - rect.top));
-      radialPos = { x: px, y: py };
-    }
+    const vw = typeof window !== "undefined" ? window.innerWidth : 1440;
+    const vh = typeof window !== "undefined" ? window.innerHeight : 900;
+    const px = Math.max(132, Math.min(vw - 132, event.clientX));
+    const py = Math.max(132, Math.min(vh - 132, event.clientY));
+    radialPos = { x: px, y: py };
     radialOpen = true;
   }
+
+  $effect(() => {
+    if (!isFullStage || typeof window === "undefined") return;
+    const onGlobalContextMenu = (e) => {
+      e.preventDefault();
+      if (e.target?.closest?.(".fw-window, .orbital-quick-form, input, textarea, select")) return;
+      openRadialAt(e);
+    };
+    window.addEventListener("contextmenu", onGlobalContextMenu);
+    return () => window.removeEventListener("contextmenu", onGlobalContextMenu);
+  });
 
   function closeRadial() {
     radialOpen = false;
@@ -301,13 +313,18 @@
     const tag = event.target?.tagName;
     const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || event.target?.isContentEditable;
     if (event.key === "Escape") {
+      if (radialOpen) {
+        radialOpen = false;
+        return;
+      }
       if (promptOpen && !quickDraft.trim()) {
         promptOpen = false;
         event.target?.blur?.();
         return;
       }
-      if (rightPanel) rightPanel = null;
-      else if (leftPanel) leftPanel = null;
+      if (widgetOrder.length) {
+        closeWidget(widgetOrder[widgetOrder.length - 1]);
+      }
       return;
     }
     if (!typing && !event.metaKey && !event.ctrlKey && !event.altKey) {
@@ -324,15 +341,41 @@
     }
   }
 
+  function focusWidget(id) {
+    widgetOrder = [...widgetOrder.filter((k) => k !== id), id];
+  }
+
+  function closeWidget(id) {
+    openWidgets = { ...openWidgets, [id]: false };
+    widgetOrder = widgetOrder.filter((k) => k !== id);
+    if (id === "chat") chatExpanded = false;
+  }
+
+  function toggleWidget(id) {
+    if (openWidgets[id]) {
+      closeWidget(id);
+      return;
+    }
+    if (isMobile) {
+      openWidgets = { ambient: false, tools: false, chat: false, scenes: false, [id]: true };
+      widgetOrder = [id];
+    } else {
+      openWidgets = { ...openWidgets, [id]: true };
+      focusWidget(id);
+    }
+  }
+
+  function widgetZ(id) {
+    const idx = widgetOrder.indexOf(id);
+    return 40 + (idx >= 0 ? idx * 2 : 0);
+  }
+
   function toggleLeft(id) {
-    leftPanel = leftPanel === id ? null : id;
-    if (isMobile && leftPanel) rightPanel = null;
+    toggleWidget(id);
   }
 
   function toggleRight(id) {
-    rightPanel = rightPanel === id ? null : id;
-    if (rightPanel !== "chat") chatExpanded = false;
-    if (isMobile && rightPanel) leftPanel = null;
+    toggleWidget(id);
   }
 
   async function sendQuick(event) {
@@ -510,7 +553,7 @@
   <section class="orbital-hero" class:is-full-stage={isFullStage} aria-label="Активный ассистент">
     {#if isFullStage}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div class="living-stage-wrap" bind:this={stageWrapEl} onkeydown={(e) => { if (e.key === "Escape") closeRadial(); }}>
+      <div class="living-stage-wrap" bind:this={stageWrapEl} use:portalToBody onkeydown={(e) => { if (e.key === "Escape") closeRadial(); }}>
         {#key `${activeProfile?.id || "default"}:${avatar3dMeta?.url || ""}:${avatar3dMeta?.updatedAt || 0}`}
           <AvatarModel3D
             profile={activeProfile}
@@ -521,17 +564,24 @@
             fullStage={true}
             {roamBounds}
             {avatarAction}
-            title="Кликни для меню · тяни для 360°"
-            onstageclick={openRadialAt}
-            onclick={toggleTalk}
+            title=""
+            oncontextmenu={openRadialAt}
+            onclick={(e) => {
+              if (radialOpen) {
+                closeRadial();
+                return;
+              }
+              if (isMobile) openRadialAt(e);
+            }}
             onerror={() => { avatar3dFailed = true; }}
           />
         {/key}
 
         {#if radialOpen}
-          <button type="button" class="radial-backdrop" aria-label="Закрыть меню" onclick={closeRadial}></button>
+          <button type="button" class="radial-backdrop" use:portalToBody aria-label="Закрыть меню" onclick={closeRadial}></button>
           <div
             class="radial-menu open"
+            use:portalToBody
             style={`left: ${radialPos.x}px; top: ${radialPos.y}px;`}
             role="menu"
             aria-label="Радиальный компас"
@@ -598,11 +648,11 @@
           <div class="mag-edge left" aria-label="Уют и таймеры">
             <span class="mag-line" aria-hidden="true"></span>
             <div class="mag-rail glass-over-media">
-              <button type="button" class="mag-item" class:on={leftPanel === "ambient"} onclick={() => toggleLeft("ambient")}>
+              <button type="button" class="mag-item" class:on={openWidgets.ambient} onclick={() => toggleWidget("ambient")}>
                 {@html icon("flame")}<span>Уют</span>
                 {#if ambActive}<span class="sdot ok"></span>{/if}
               </button>
-              <button type="button" class="mag-item" class:on={leftPanel === "tools"} onclick={() => toggleLeft("tools")}>
+              <button type="button" class="mag-item" class:on={openWidgets.tools} onclick={() => toggleWidget("tools")}>
                 {@html icon("clock")}<span>Таймеры</span>
               </button>
             </div>
@@ -611,10 +661,10 @@
           <div class="mag-edge right" aria-label="Диалог и сценарии">
             <span class="mag-line" aria-hidden="true"></span>
             <div class="mag-rail glass-over-media">
-              <button type="button" class="mag-item" class:on={rightPanel === "chat"} onclick={() => toggleRight("chat")}>
+              <button type="button" class="mag-item" class:on={openWidgets.chat} onclick={() => toggleWidget("chat")}>
                 {@html icon("send")}<span>Диалог</span>
               </button>
-              <button type="button" class="mag-item" class:on={rightPanel === "scenes"} onclick={() => toggleRight("scenes")}>
+              <button type="button" class="mag-item" class:on={openWidgets.scenes} onclick={() => toggleWidget("scenes")}>
                 {@html icon("sparkles")}<span>Сцены</span>
               </button>
             </div>
@@ -650,17 +700,16 @@
 
       <!-- Призрачная звуковая волна (клик или «/» открывает воздушное поле ввода) -->
       {#if !isPromptExpanded}
-        <div class="ghost-wave-wrap">
+        <div class="ghost-wave-wrap" use:portalToBody>
           <button
             type="button"
             class="ghost-wave-btn"
             onclick={openPrompt}
-            title={`Написать ${activeProfile?.name || "ассистенту"} (/)`}
             aria-label="Открыть ввод команды"
           >
             <canvas bind:this={waveCanvas} width="220" height="32" class="ghost-wave-canvas"></canvas>
           </button>
-          <span class="ghost-hint">{activeProfile?.name || "Jarvis"} · кликни сцену или волну</span>
+          <span class="ghost-hint">{activeProfile?.name || "Jarvis"}</span>
         </div>
       {/if}
     {:else}
@@ -846,6 +895,7 @@
     {#if isPromptExpanded}
       <form
         class="orbital-quick-form glass-island"
+        class:is-floating={isFullStage}
         onsubmit={sendQuick}
         onfocusout={(e) => { if (!e.currentTarget.contains(e.relatedTarget) && !quickDraft.trim()) promptOpen = false; }}
       >
@@ -875,159 +925,192 @@
     {/if}
   </section>
 
-  <!-- Левое плавающее стеклянное крыло: Уют / Таймеры и дом -->
-  {#if leftPanel}
-    <aside class="orbital-wing left glass-over-media" aria-label={leftPanel === "ambient" ? "Уют и атмосфера" : "Таймеры и дом"}>
-      <header class="orbital-wing-head">
-        <span class="orbital-wing-title">
-          {@html icon(leftPanel === "ambient" ? "flame" : "clock")}
-          <span>{leftPanel === "ambient" ? "Уют и атмосфера" : "Таймеры и дом"}</span>
-        </span>
-        <button type="button" class="ib" onclick={() => { leftPanel = null; }} title="Свернуть" aria-label="Свернуть панель">
-          {@html icon("x")}
-        </button>
-      </header>
-      <div class="orbital-wing-body thin-scroll">
-        {#if leftPanel === "ambient"}
-          <HomeAmbient embedded={true} />
-        {:else}
-          <div class="lounge-section-lbl">
-            <span>Быстрый таймер</span>
-            <a class="quick-link" href="/studio?tab=schedule">Расписание {@html icon("right")}</a>
-          </div>
-          <div class="timer-quick-row">
-            {#each [5, 15, 30] as m (m)}
-              <button type="button" class="scen-btn" disabled={Boolean(busy)} onclick={() => quickTimer(m)}>
-                {@html icon("clock")}
-                <span>{m} мин</span>
-              </button>
-            {/each}
-          </div>
-
-          {#if activeTimers.length}
-            <div class="lounge-section-lbl"><span>Идут сейчас</span></div>
-            <div class="sched-list">
-              {#each activeTimers as t (t.id)}
-                <div class="timer-row">
-                  <span class="timer-ic">{@html icon("clock")}</span>
-                  <div class="timer-main"><strong>{t.label}</strong></div>
-                  <span class="badge ok timer-clock">{fmtClock(t.remaining_s)}</span>
-                  <button type="button" class="ib" aria-label="Снять таймер" onclick={() => cancelTimer(t.id)}>{@html icon("x")}</button>
-                </div>
-              {/each}
-            </div>
-          {/if}
-
-          {#if nonAmbientLive.length}
-            <div class="lounge-section-lbl"><span>Активные режимы</span></div>
-            <div class="live-deck-list">
-              {#each nonAmbientLive as item (item.id)}
-                <div class="live-row">
-                  <a class="live-link" href={item.href}>
-                    <b>{item.title}</b>
-                    {#if item.subtitle}<small>{item.subtitle}</small>{/if}
-                  </a>
-                  <div class="live-acts">
-                    {#if item.canNext}
-                      <button type="button" class="ib" title={item.nextLabel || "Далее"} aria-label={item.nextLabel || "Далее"} onclick={() => void runActivityNext(item)}>
-                        {@html icon("skip")}
-                      </button>
-                    {/if}
-                    <button type="button" class="ib danger" title="Остановить" aria-label="Остановить" onclick={() => void stopActivityItem(item)}>
-                      {@html icon("stop", "solid")}
-                    </button>
-                  </div>
-                </div>
-              {/each}
-            </div>
-          {/if}
-
-          {#if hasPc}
-            <div class="lounge-section-lbl"><span>ПК-компаньон</span></div>
-            <div class="pc-bar" aria-label="Управление ПК">
-              <span class="pc-bar-lbl">{@html icon("monitor")} ПК</span>
-              <div class="pc-bar-btns">
-                <button type="button" class="ib" disabled={!!pcBusy} onclick={() => pcCmd("screen")} title="Посмотреть экран" aria-label="Посмотреть экран">{@html icon("eye")}</button>
-                <button type="button" class="ib" disabled={!!pcBusy} onclick={() => pcCmd("clip_speak")} title="Озвучить буфер ПК" aria-label="Озвучить буфер ПК">{@html icon("clipboard")}</button>
-                <button type="button" class="ib" disabled={!!pcBusy} onclick={() => pcCmd("media_play_pause")} title="Медиа плей/пауза" aria-label="Медиа плей/пауза">{@html icon("play", "solid")}</button>
-                <button type="button" class="ib" disabled={!!pcBusy} onclick={() => pcCmd("screenshot_save")} title="Сохранить скриншот" aria-label="Сохранить скриншот">{@html icon("camera")}</button>
-                <button type="button" class="ib" disabled={!!pcBusy} onclick={() => pcCmd("lock_screen")} title="Заблокировать экран ПК" aria-label="Заблокировать экран ПК">{@html icon("lock")}</button>
-              </div>
-            </div>
-          {:else}
-            <a class="lounge-pc-cta" href="/speaker?tab=integrations">
-              {@html icon("monitor")}
-              <span>Подключить ПК-компаньон</span>
-              {@html icon("right")}
-            </a>
-          {/if}
-        {/if}
-      </div>
-    </aside>
+  <!-- Интерактивные плавающие виджеты (drag + resize + localStorage) -->
+  {#if openWidgets.ambient}
+    <FloatingWidget
+      id="ambient"
+      title="Уют и атмосфера"
+      iconName="flame"
+      defaultX={24}
+      defaultY={76}
+      defaultW={368}
+      defaultH={455}
+      minW={320}
+      minH={360}
+      zIndex={widgetZ("ambient")}
+      {isMobile}
+      onFocus={focusWidget}
+      onClose={closeWidget}
+    >
+      <HomeAmbient embedded={true} />
+    </FloatingWidget>
   {/if}
 
-  <!-- Правое плавающее стеклянное крыло: Диалог (целиком над SpeakerDock!) / Сценарии -->
-  {#if rightPanel}
-    <aside
-      class="orbital-wing right glass-over-media"
-      class:chat-wing={rightPanel === "chat"}
-      class:expanded={rightPanel === "chat" && chatExpanded}
-      aria-label={rightPanel === "chat" ? "Диалог с ассистентом" : "Сценарии дома"}
+  {#if openWidgets.tools}
+    <FloatingWidget
+      id="tools"
+      title="Таймеры и дом"
+      iconName="clock"
+      defaultX={24}
+      defaultY={76}
+      defaultW={348}
+      defaultH={256}
+      minW={300}
+      minH={210}
+      zIndex={widgetZ("tools")}
+      {isMobile}
+      onFocus={focusWidget}
+      onClose={closeWidget}
     >
-      {#if rightPanel === "chat"}
-        <section class="tg" id="home-chat" aria-label="Переписка с ассистентом">
-          <HomeChat
-            {poll}
-            expanded={chatExpanded}
-            onToggleExpand={() => { chatExpanded = !chatExpanded; }}
-            onClose={() => { rightPanel = null; chatExpanded = false; }}
-            bind:this={chat}
-          />
-        </section>
-      {:else}
-        <header class="orbital-wing-head">
-          <span class="orbital-wing-title">
-            {@html icon("sparkles")}
-            <span>Сценарии дома</span>
-          </span>
-          <button type="button" class="ib" onclick={() => { rightPanel = null; }} title="Свернуть" aria-label="Свернуть панель">
-            {@html icon("x")}
+      <div class="lounge-section-lbl">
+        <span>Быстрый таймер</span>
+        <a class="quick-link" href="/studio?tab=schedule">Расписание {@html icon("right")}</a>
+      </div>
+      <div class="timer-quick-row">
+        {#each [5, 15, 30] as m (m)}
+          <button type="button" class="scen-btn" disabled={Boolean(busy)} onclick={() => quickTimer(m)}>
+            {@html icon("clock")}
+            <span>{m} мин</span>
           </button>
-        </header>
-        <div class="orbital-wing-body thin-scroll">
-          <div class="orbital-scenes-head">
-            <button type="button" class="btn hearth-pill-btn" class:on={focusRunning} disabled={busy === "focus"} onclick={toggleFocus}>
-              {@html icon("bolt")}
-              <span>{focusRunning ? `Фокус ${fmtClock(focusRem)}` : "Фокус 25м"}</span>
-            </button>
-            <button type="button" class="btn hearth-pill-btn" disabled={busy === "briefing"} onclick={runBriefing}>
-              {@html icon("sparkles")}
-              <span>Брифинг</span>
-            </button>
-          </div>
-          <div class="orbital-scenes-stack">
-            {#each BASE_SCENES as sc (sc.id)}
-              <button type="button" class="scene-tile" data-sc={sc.id} disabled={Boolean(busy)} onclick={() => triggerScene(sc.id)}>
-                <span class="scene-badge">{@html icon(sc.ic)}</span>
-                <span class="scene-copy">
-                  <b>{sc.label}</b>
-                  <small>{sc.hint}</small>
-                </span>
-              </button>
-            {/each}
-            {#each $activity.custom_scenarios || [] as sc (sc.id)}
-              <button type="button" class="scene-tile" data-sc="custom" disabled={Boolean(busy)} onclick={() => triggerScene(sc.id)}>
-                <span class="scene-badge">{@html icon(sc.icon || "sparkles")}</span>
-                <span class="scene-copy">
-                  <b>{sc.name}</b>
-                  <small>{sc.phrase ? `«${sc.phrase}»` : `Шагов: ${sc.steps_count || 1}`}</small>
-                </span>
-              </button>
-            {/each}
-          </div>
+        {/each}
+      </div>
+
+      {#if activeTimers.length}
+        <div class="lounge-section-lbl"><span>Идут сейчас</span></div>
+        <div class="sched-list">
+          {#each activeTimers as t (t.id)}
+            <div class="timer-row">
+              <span class="timer-ic">{@html icon("clock")}</span>
+              <div class="timer-main"><strong>{t.label}</strong></div>
+              <span class="badge ok timer-clock">{fmtClock(t.remaining_s)}</span>
+              <button type="button" class="ib" aria-label="Снять таймер" onclick={() => cancelTimer(t.id)}>{@html icon("x")}</button>
+            </div>
+          {/each}
         </div>
       {/if}
-    </aside>
+
+      {#if nonAmbientLive.length}
+        <div class="lounge-section-lbl"><span>Активные режимы</span></div>
+        <div class="live-deck-list">
+          {#each nonAmbientLive as item (item.id)}
+            <div class="live-row">
+              <a class="live-link" href={item.href}>
+                <b>{item.title}</b>
+                {#if item.subtitle}<small>{item.subtitle}</small>{/if}
+              </a>
+              <div class="live-acts">
+                {#if item.canNext}
+                  <button type="button" class="ib" title={item.nextLabel || "Далее"} aria-label={item.nextLabel || "Далее"} onclick={() => void runActivityNext(item)}>
+                    {@html icon("skip")}
+                  </button>
+                {/if}
+                <button type="button" class="ib danger" title="Остановить" aria-label="Остановить" onclick={() => void stopActivityItem(item)}>
+                  {@html icon("stop", "solid")}
+                </button>
+              </div>
+            </div>
+          {/each}
+        </div>
+      {/if}
+
+      {#if hasPc}
+        <div class="lounge-section-lbl"><span>ПК-компаньон</span></div>
+        <div class="pc-bar" aria-label="Управление ПК">
+          <span class="pc-bar-lbl">{@html icon("monitor")} ПК</span>
+          <div class="pc-bar-btns">
+            <button type="button" class="ib" disabled={!!pcBusy} onclick={() => pcCmd("screen")} title="Посмотреть экран" aria-label="Посмотреть экран">{@html icon("eye")}</button>
+            <button type="button" class="ib" disabled={!!pcBusy} onclick={() => pcCmd("clip_speak")} title="Озвучить буфер ПК" aria-label="Озвучить буфер ПК">{@html icon("clipboard")}</button>
+            <button type="button" class="ib" disabled={!!pcBusy} onclick={() => pcCmd("media_play_pause")} title="Медиа плей/пауза" aria-label="Медиа плей/пауза">{@html icon("play", "solid")}</button>
+            <button type="button" class="ib" disabled={!!pcBusy} onclick={() => pcCmd("screenshot_save")} title="Сохранить скриншот" aria-label="Сохранить скриншот">{@html icon("camera")}</button>
+            <button type="button" class="ib" disabled={!!pcBusy} onclick={() => pcCmd("lock_screen")} title="Заблокировать экран ПК" aria-label="Заблокировать экран ПК">{@html icon("lock")}</button>
+          </div>
+        </div>
+      {:else}
+        <a class="lounge-pc-cta" href="/speaker?tab=integrations">
+          {@html icon("monitor")}
+          <span>Подключить ПК-компаньон</span>
+          {@html icon("right")}
+        </a>
+      {/if}
+    </FloatingWidget>
+  {/if}
+
+  {#if openWidgets.chat}
+    <FloatingWidget
+      id="chat"
+      title="Диалог"
+      iconName="send"
+      defaultX={typeof window !== "undefined" ? window.innerWidth - 424 : 1016}
+      defaultY={76}
+      defaultW={400}
+      defaultH={520}
+      minW={330}
+      minH={340}
+      noHeader={true}
+      zIndex={widgetZ("chat")}
+      {isMobile}
+      onFocus={focusWidget}
+      onClose={closeWidget}
+    >
+      <section class="tg fw-chat-inner" id="home-chat" aria-label="Переписка с ассистентом">
+        <HomeChat
+          {poll}
+          expanded={chatExpanded}
+          onToggleExpand={() => { chatExpanded = !chatExpanded; }}
+          onClose={() => closeWidget("chat")}
+          bind:this={chat}
+        />
+      </section>
+    </FloatingWidget>
+  {/if}
+
+  {#if openWidgets.scenes}
+    <FloatingWidget
+      id="scenes"
+      title="Сценарии дома"
+      iconName="sparkles"
+      defaultX={typeof window !== "undefined" ? window.innerWidth - 372 : 1068}
+      defaultY={76}
+      defaultW={348}
+      defaultH={392}
+      minW={300}
+      minH={280}
+      zIndex={widgetZ("scenes")}
+      {isMobile}
+      onFocus={focusWidget}
+      onClose={closeWidget}
+    >
+      <div class="orbital-scenes-head">
+        <button type="button" class="btn hearth-pill-btn" class:on={focusRunning} disabled={busy === "focus"} onclick={toggleFocus}>
+          {@html icon("bolt")}
+          <span>{focusRunning ? `Фокус ${fmtClock(focusRem)}` : "Фокус 25м"}</span>
+        </button>
+        <button type="button" class="btn hearth-pill-btn" disabled={busy === "briefing"} onclick={runBriefing}>
+          {@html icon("sparkles")}
+          <span>Брифинг</span>
+        </button>
+      </div>
+      <div class="orbital-scenes-stack fw-scenes-grid">
+        {#each BASE_SCENES as sc (sc.id)}
+          <button type="button" class="scene-tile" data-sc={sc.id} disabled={Boolean(busy)} onclick={() => triggerScene(sc.id)}>
+            <span class="scene-badge">{@html icon(sc.ic)}</span>
+            <span class="scene-copy">
+              <b>{sc.label}</b>
+              <small>{sc.hint}</small>
+            </span>
+          </button>
+        {/each}
+        {#each $activity.custom_scenarios || [] as sc (sc.id)}
+          <button type="button" class="scene-tile" data-sc="custom" disabled={Boolean(busy)} onclick={() => triggerScene(sc.id)}>
+            <span class="scene-badge">{@html icon(sc.icon || "sparkles")}</span>
+            <span class="scene-copy">
+              <b>{sc.name}</b>
+              <small>{sc.phrase ? `«${sc.phrase}»` : `Шагов: ${sc.steps_count || 1}`}</small>
+            </span>
+          </button>
+        {/each}
+      </div>
+    </FloatingWidget>
   {/if}
 
   {#if isMobile && !leftPanel && !rightPanel}
@@ -1046,13 +1129,11 @@
     padding-top: 0;
   }
   .living-stage-wrap {
-    position: relative;
+    position: fixed;
+    inset: 0;
     width: 100vw;
-    max-width: 100vw;
-    margin-left: calc(50% - 50vw);
-    margin-right: calc(50% - 50vw);
-    height: min(74vh, 690px);
-    min-height: 380px;
+    height: 100dvh;
+    z-index: 2;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1065,20 +1146,20 @@
 
   /* Radial Pie Compass */
   .radial-backdrop {
-    position: absolute;
+    position: fixed;
     inset: 0;
-    z-index: 28;
+    z-index: 70;
     border: 0;
     padding: 0;
     background: transparent;
     cursor: default;
   }
   .radial-menu {
-    position: absolute;
+    position: fixed;
     width: 224px;
     height: 224px;
     transform: translate(-50%, -50%) scale(1);
-    z-index: 30;
+    z-index: 72;
     pointer-events: auto;
   }
   .radial-petal {
@@ -1204,11 +1285,15 @@
 
   /* Ghost Audio-Wave Line */
   .ghost-wave-wrap {
+    position: fixed;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%);
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 2px;
-    z-index: 4;
+    z-index: 26;
   }
   .ghost-wave-btn {
     border: 0;
@@ -1223,15 +1308,54 @@
   .ghost-hint {
     font-size: 11px;
     color: var(--fg-muted, #9e978c);
-    opacity: 0.72;
-    letter-spacing: 0.01em;
+    opacity: 0.58;
+    letter-spacing: 0.02em;
     pointer-events: none;
   }
 
+  /* Interactive floating widget inner tweaks */
+  :global(.fw-body .timer-quick-row .scen-btn) {
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 10px 8px;
+    white-space: nowrap;
+  }
+  :global(.fw-body .fw-scenes-grid) {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  @container (min-width: 440px) {
+    :global(.fw-body .fw-scenes-grid) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  :global(.fw-body .fw-chat-inner) {
+    height: 100%;
+    min-height: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: transparent;
+  }
+  :global(.orbital-quick-form) {
+    position: relative;
+    z-index: 32;
+  }
+  :global(.orbital-quick-form.is-floating) {
+    position: fixed;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(92vw, 520px);
+    z-index: 36;
+  }
+
   @media (max-width: 860px) {
-    .living-stage-wrap {
-      height: min(62vh, 520px);
-      min-height: 320px;
+    .ghost-wave-wrap {
+      bottom: 72px;
     }
   }
 </style>
