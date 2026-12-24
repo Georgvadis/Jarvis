@@ -2316,6 +2316,26 @@ pub async fn avatar_animation_file(
     }
 }
 
+pub async fn avatar_log_post(State(app): State<App>, axum::Json(body): axum::Json<serde_json::Value>) -> Response {
+    let url = format!("{}/avatar/log", local_voice_server(&app));
+    match crate::net::direct().post(&url).json(&body).timeout(std::time::Duration::from_secs(4)).send().await {
+        Ok(resp) if resp.status().is_success() => reply(StatusCode::OK, json!({"ok": true})),
+        _ => reply(StatusCode::OK, json!({"ok": false})),
+    }
+}
+
+pub async fn avatar_log_get(State(app): State<App>) -> Response {
+    let url = format!("{}/avatar/log?limit=150", local_voice_server(&app));
+    let empty = json!({"events": [], "total": 0});
+    match crate::net::direct().get(&url).timeout(std::time::Duration::from_secs(5)).send().await {
+        Ok(resp) if resp.status().is_success() => {
+            let val: serde_json::Value = resp.json().await.unwrap_or_else(|_| empty.clone());
+            reply(StatusCode::OK, val)
+        }
+        _ => reply(StatusCode::OK, empty),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

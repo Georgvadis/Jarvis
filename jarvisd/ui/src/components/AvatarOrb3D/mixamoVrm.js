@@ -107,6 +107,10 @@ export async function loadMixamoClip(buffer, THREE, FBXLoader) {
   };
 
   const mixHipsRestY = bones.get("Hips")?.position?.y || 100;
+  let mappedCount = 0;
+  for (const mixKey of Object.keys(MIXAMO_TO_VRM)) {
+    if (bones.has(mixKey)) mappedCount += 1;
+  }
 
   return {
     scene,
@@ -116,6 +120,7 @@ export async function loadMixamoClip(buffer, THREE, FBXLoader) {
     bones,
     restData,
     mixHipsRestY,
+    mappedCount,
     dispose,
   };
 }
@@ -167,11 +172,13 @@ export function applyMixamoToVrm(clipState, vrm, timeSec, weight, THREE, baseVrm
 
   const mixHips = clipState.bones.get("Hips");
   const vrmHips = vrm.humanoid.getNormalizedBoneNode?.("hips");
+  let hipsDeltaY = 0;
   if (mixHips && vrmHips && clipState.mixHipsRestY > 0.01) {
     const refY = Number(baseVrmHipsY) > 0.1 ? Number(baseVrmHipsY) : 0.9;
     const hipsScale = refY / clipState.mixHipsRestY;
     const rawDeltaY = (mixHips.position.y - clipState.mixHipsRestY) * hipsScale;
-    const deltaY = Math.max(-0.65, Math.min(0.85, rawDeltaY));
-    vrmHips.position.y = refY + deltaY * clampedW;
+    hipsDeltaY = Math.max(-0.65, Math.min(0.85, rawDeltaY));
+    vrmHips.position.y = refY + hipsDeltaY * clampedW;
   }
+  return { hipsDeltaY };
 }

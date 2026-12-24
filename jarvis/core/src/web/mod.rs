@@ -198,6 +198,7 @@ pub fn router(app: App) -> Router {
         .route("/api/local-voices/{id}", delete(talk::local_voice_delete))
         .route("/api/avatar/animations", get(talk::avatar_animations_list))
         .route("/api/avatar/animations/{name}", get(talk::avatar_animation_file))
+        .route("/api/avatar/log", get(talk::avatar_log_get).post(talk::avatar_log_post))
         .route(
             "/api/local-voices/{id}/emotions/{emotion}",
             post(talk::local_voice_emotion_upload)

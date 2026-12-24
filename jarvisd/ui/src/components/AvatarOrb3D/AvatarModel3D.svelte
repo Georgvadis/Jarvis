@@ -614,15 +614,39 @@
           throw new Error("unsupported clip");
         }
 
-        triggerGestureFn = (action, emotion) => {
+        const SHOWCASE_ACTIONS = new Set(["fight", "dance", "jump", "spin", "bow", "cheer"]);
+        let queuedShowcase = null;
+        let activeMixamoFile = "";
+        let activeMixamoMinDy = 0;
+        let activeMixamoMaxDy = 0;
+
+        function logAvatarEvent(event, extra = {}) {
+          try {
+            fetch("/api/avatar/log", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "X-Jarvis": "1" },
+              body: JSON.stringify({
+                event,
+                ts_ms: Date.now(),
+                orb_state: stateRef,
+                profile: profile?.id || "",
+                ...extra,
+              }),
+            }).catch(() => {});
+          } catch {}
+        }
+
+        function startActionNow(action, emotion, queueWaitMs = 0) {
           const now = performance.now();
           if (action && action !== "none") {
             if (action === "come_closer") {
               userZoom = 0.72;
               if (applyFramingFn) applyFramingFn(frameRef);
+              logAvatarEvent("action_camera", { action, queue_wait_ms: queueWaitMs });
             } else if (action === "step_back") {
               userZoom = 1.22;
               if (applyFramingFn) applyFramingFn(frameRef);
+              logAvatarEvent("action_camera", { action, queue_wait_ms: queueWaitMs });
             } else {
               activeAct = action;
               activeActStart = now;
@@ -650,10 +674,21 @@
                     const tNow = performance.now();
                     if (entry.kind === "fbx") {
                       activeMixamo = entry.clip;
+                      activeMixamoFile = picked;
                       activeMixamoStart = tNow;
                       activeMixamoDur = action === "dance" ? 8000 : Math.max(1200, entry.clip.duration * 1000);
                       activeMixamoUntil = tNow + activeMixamoDur;
+                      activeMixamoMinDy = 0;
+                      activeMixamoMaxDy = 0;
                       activeActUntil = activeMixamoUntil;
+                      logAvatarEvent("clip_started", {
+                        action,
+                        clip_file: picked,
+                        clip_kind: "fbx",
+                        clip_dur_ms: Math.round(activeMixamoDur),
+                        mapped_bones: entry.clip.mappedCount || 0,
+                        queue_wait_ms: Math.round(queueWaitMs),
+                      });
                     } else if (entry.kind === "vrma") {
                       vrmaActions[`srv:${picked}`] = entry.action;
                       const prevAct = currentVrmaSlot ? vrmaActions[currentVrmaSlot] : null;
@@ -661,13 +696,29 @@
                       if (prevAct && prevAct !== entry.action) prevAct.crossFadeTo(entry.action, 0.3, true);
                       currentVrmaSlot = `srv:${picked}`;
                       activeMixamo = null;
+                      activeMixamoFile = picked;
                       activeMixamoUntil = tNow + (action === "dance" ? 8000 : Math.max(1200, entry.duration * 1000));
                       activeActUntil = activeMixamoUntil;
+                      logAvatarEvent("clip_started", {
+                        action,
+                        clip_file: picked,
+                        clip_kind: "vrma",
+                        clip_dur_ms: Math.round(activeMixamoUntil - tNow),
+                        queue_wait_ms: Math.round(queueWaitMs),
+                      });
                     }
                   })
-                  .catch(() => {
-                    // procedural fallback already active
+                  .catch((err) => {
+                    logAvatarEvent("clip_error", { action, clip_file: picked, error: String(err?.message || err) });
                   });
+              } else {
+                logAvatarEvent("clip_started", {
+                  action,
+                  clip_file: "procedural",
+                  clip_kind: "procedural",
+                  clip_dur_ms: dur,
+                  queue_wait_ms: Math.round(queueWaitMs),
+                });
               }
             }
           }
@@ -678,6 +729,33 @@
             activeEmo = "";
             activeEmoUntil = 0;
           }
+        }
+
+        triggerGestureFn = (action, emotion) => {
+          const now = performance.now();
+          if (
+            action
+            && SHOWCASE_ACTIONS.has(action)
+            && (stateRef === "thinking" || stateRef === "speaking")
+          ) {
+            queuedShowcase = {
+              action,
+              emotion,
+              queuedAt: now,
+              speechPreview: String(lastSpeechText || "").slice(0, 80),
+            };
+            if (emotion && emotion !== "neutral") {
+              activeEmo = emotion;
+              activeEmoUntil = now + 6000;
+            }
+            logAvatarEvent("action_queued", {
+              action,
+              emotion: emotion || "",
+              speech_preview: queuedShowcase.speechPreview,
+            });
+            return;
+          }
+          startActionNow(action, emotion, 0);
         };
         if (pendingAction) {
           triggerGestureFn(pendingAction.action, pendingAction.emotion);
@@ -774,6 +852,22 @@
               shadowMesh.position.x = walkX;
             }
 
+            // Wait for speech/thinking to finish before launching showcase actions
+            if (queuedShowcase) {
+              const waitMs = now - queuedShowcase.queuedAt;
+              const finishedTurn = st === "idle" || st === "mute" || st === "off";
+              if (finishedTurn || waitMs > 12000) {
+                const q = queuedShowcase;
+                queuedShowcase = null;
+                logAvatarEvent("action_dequeued", {
+                  action: q.action,
+                  queue_wait_ms: Math.round(waitMs),
+                  timed_out: !finishedTurn,
+                });
+                startActionNow(q.action, q.emotion, waitMs);
+              }
+            }
+
             // Active LLM gesture progress
             let actNow = "";
             let actP = 0;
@@ -863,7 +957,15 @@
               ? Math.min(1, (now - activeMixamoStart) / 280, (activeMixamoUntil - now) / 300)
               : 0;
             if (!mixamoPlaying && activeMixamo) {
+              logAvatarEvent("clip_finished", {
+                action: activeAct || "",
+                clip_file: activeMixamoFile,
+                actual_ms: Math.round(now - activeMixamoStart),
+                min_hips_dy: Number(activeMixamoMinDy.toFixed(3)),
+                max_hips_dy: Number(activeMixamoMaxDy.toFixed(3)),
+              });
               activeMixamo = null;
+              activeMixamoFile = "";
             }
             if (currentVrmaSlot.startsWith("srv:") && now >= activeMixamoUntil) {
               const prevSrv = vrmaActions[currentVrmaSlot];
@@ -1025,7 +1127,11 @@
             }
 
             if (mixamoWeight > 0.001 && activeMixamo) {
-              applyMixamoToVrm(activeMixamo, vrm, (now - activeMixamoStart) / 1000, mixamoWeight, THREE, baseHipsY);
+              const mxRes = applyMixamoToVrm(activeMixamo, vrm, (now - activeMixamoStart) / 1000, mixamoWeight, THREE, baseHipsY);
+              if (mxRes && typeof mxRes.hipsDeltaY === "number") {
+                if (mxRes.hipsDeltaY < activeMixamoMinDy) activeMixamoMinDy = mxRes.hipsDeltaY;
+                if (mxRes.hipsDeltaY > activeMixamoMaxDy) activeMixamoMaxDy = mxRes.hipsDeltaY;
+              }
             }
 
             // Realistic eye saccades + head lag + double-blinks + widget glance
@@ -1053,15 +1159,18 @@
             curHeadYaw += (targetYaw - curHeadYaw) * Math.min(1, dt * 5.8);
             curHeadPitch += (targetPitch - curHeadPitch) * Math.min(1, dt * 5.8);
 
-            if (neckNode) {
-              neckNode.rotation.y = curHeadYaw * 0.58;
-              neckNode.rotation.x = curHeadPitch * 0.58;
-              neckNode.rotation.z = targetTilt * 0.5;
-            }
-            if (headNode) {
-              headNode.rotation.y = curHeadYaw * 0.42;
-              headNode.rotation.x = curHeadPitch * 0.42 + (st === "speaking" && !reduceMotion ? Math.sin(elapsed * 6.5) * 0.022 : 0);
-              headNode.rotation.z = targetTilt * 0.5;
+            const gazeWeight = Math.max(0, 1 - mixamoWeight);
+            if (gazeWeight > 0.05) {
+              if (neckNode) {
+                neckNode.rotation.y = curHeadYaw * 0.58 * gazeWeight;
+                neckNode.rotation.x = curHeadPitch * 0.58 * gazeWeight;
+                neckNode.rotation.z = targetTilt * 0.5 * gazeWeight;
+              }
+              if (headNode) {
+                headNode.rotation.y = curHeadYaw * 0.42 * gazeWeight;
+                headNode.rotation.x = (curHeadPitch * 0.42 + (st === "speaking" && !reduceMotion ? Math.sin(elapsed * 6.5) * 0.022 : 0)) * gazeWeight;
+                headNode.rotation.z = targetTilt * 0.5 * gazeWeight;
+              }
             }
             if (lookTarget) {
               lookTarget.position.set(walkX + gaze.eyeX * 0.85, anchorY + gaze.eyeY * 0.65, anchorZ + 1.8);
