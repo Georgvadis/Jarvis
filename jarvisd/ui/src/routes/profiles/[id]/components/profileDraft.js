@@ -11,6 +11,9 @@ export function createProfile(base, state) {
     effort: "low", priority: true, web_search: true, idle_s: 8, prompt: state.prompts[0]?.id || "",
   });
   profile.avatar ||= "";
+  profile.avatar_3d_url ||= "";
+  profile.avatar_3d_frame ||= "";
+  profile.avatar_3d_toon ??= true;
   profile.tagline ||= "";
   profile.wake_profile ||= "";
   profile.reply_style ||= "";

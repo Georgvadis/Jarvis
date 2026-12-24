@@ -1,6 +1,6 @@
 <script>
   import { onMount } from "svelte";
-  import { getAvatar3DMeta, onAvatar3DChange } from "#helpers/avatar3d.js";
+  import { onAvatar3DChange, resolveAvatar3DMeta } from "#helpers/avatar3d.js";
   import { icon } from "#helpers/core.js";
   import AvatarModel3D from "./AvatarModel3D.svelte";
 
@@ -35,15 +35,14 @@
   let show3D = $derived(Boolean(meta3d?.enabled && !failed3d && profile?.id));
 
   $effect(() => {
-    const pid = profile?.id;
-    meta3d = getAvatar3DMeta(pid);
+    meta3d = resolveAvatar3DMeta(profile);
     failed3d = false;
   });
 
   onMount(() => {
     return onAvatar3DChange((pid) => {
       if (!pid || pid === profile?.id) {
-        meta3d = getAvatar3DMeta(profile?.id);
+        meta3d = resolveAvatar3DMeta(profile);
         failed3d = false;
       }
     });

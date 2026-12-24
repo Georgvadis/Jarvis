@@ -46,6 +46,33 @@ export function getAvatar3DMeta(profileId) {
   return map[profileId] || null;
 }
 
+export function resolveAvatar3DMeta(profile) {
+  if (!profile?.id) return null;
+  const local = getAvatar3DMeta(profile.id);
+  const serverUrl = String(profile.avatar_3d_url || "").trim();
+  if (serverUrl) {
+    const fileName = serverUrl.split("?")[0].split("/").pop() || "avatar.vrm";
+    return {
+      enabled: true,
+      format: detectFormat(fileName) || detectFormat(serverUrl) || "vrm",
+      name: (local?.source === "url" && local?.url === serverUrl && local?.name) ? local.name : fileName,
+      source: "url",
+      url: serverUrl,
+      frame: profile.avatar_3d_frame || local?.frame || "waist",
+      toon: profile.avatar_3d_toon !== undefined ? Boolean(profile.avatar_3d_toon) : (local?.toon !== false),
+      updatedAt: local?.updatedAt || 1,
+    };
+  }
+  if (local?.enabled && local.source === "file") {
+    return {
+      ...local,
+      frame: profile.avatar_3d_frame || local.frame || "waist",
+      toon: profile.avatar_3d_toon !== undefined ? Boolean(profile.avatar_3d_toon) : (local.toon !== false),
+    };
+  }
+  return local;
+}
+
 function openDb() {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === "undefined") {
@@ -118,19 +145,28 @@ function assertValidGltfBuffer(buffer) {
   }
 }
 
-export async function loadAvatar3DBuffer(profileId) {
+export async function loadAvatar3DBuffer(profileId, fallbackUrl = "") {
   if (!profileId) return null;
+  const meta = getAvatar3DMeta(profileId);
+  const targetUrl = String(fallbackUrl || meta?.url || "").trim();
+
   const cached = await idbGet(profileId);
   if (cached instanceof ArrayBuffer && cached.byteLength >= 12) {
-    return cached;
+    if (!targetUrl || meta?.url === targetUrl || meta?.source === "file") {
+      return cached;
+    }
+  } else if (cached && cached.buffer instanceof ArrayBuffer && cached.buffer.byteLength >= 12) {
+    if (!targetUrl || cached.url === targetUrl) {
+      return cached.buffer;
+    }
   }
-  const meta = getAvatar3DMeta(profileId);
-  if (meta?.url) {
-    const resp = await fetch(meta.url);
+
+  if (targetUrl) {
+    const resp = await fetch(targetUrl);
     if (!resp.ok) throw new Error(`Не удалось загрузить модель (HTTP ${resp.status})`);
     const buffer = await resp.arrayBuffer();
     assertValidGltfBuffer(buffer);
-    await idbSet(profileId, buffer);
+    await idbSet(profileId, { buffer, url: targetUrl });
     return buffer;
   }
   return null;
@@ -145,7 +181,7 @@ export async function saveAvatar3DFile(profileId, file, opts = {}) {
   }
   const buffer = await file.arrayBuffer();
   assertValidGltfBuffer(buffer);
-  await idbSet(profileId, buffer);
+  await idbSet(profileId, { buffer, url: "" });
 
   const map = readAllMeta();
   const prev = map[profileId] || {};
@@ -176,7 +212,7 @@ export async function saveAvatar3DUrl(profileId, rawUrl, opts = {}) {
   if (!resp.ok) throw new Error(`Ошибка загрузки модели (HTTP ${resp.status})`);
   const buffer = await resp.arrayBuffer();
   assertValidGltfBuffer(buffer);
-  await idbSet(profileId, buffer);
+  await idbSet(profileId, { buffer, url });
 
   const fileName = opts.name || url.split("?")[0].split("/").pop() || "avatar.vrm";
   const format = detectFormat(fileName) || detectFormat(url) || "vrm";

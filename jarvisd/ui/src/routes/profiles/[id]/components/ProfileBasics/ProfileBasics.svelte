@@ -5,8 +5,8 @@
     TEST_VRM_NAME,
     TEST_VRM_URL,
     clearAvatar3D,
-    getAvatar3DMeta,
     onAvatar3DChange,
+    resolveAvatar3DMeta,
     saveAvatar3DFile,
     saveAvatar3DUrl,
     updateAvatar3DOptions,
@@ -44,19 +44,18 @@
   let uploading = $state(false);
   let wakeModels = $state.raw([]);
   let wakeTrainingEnabled = $derived(Boolean(S.settings?.wake_training));
-  let avatar3d = $state(getAvatar3DMeta(untrack(() => initial)?.id));
+  let avatar3d = $state(resolveAvatar3DMeta(untrack(() => initial)));
   let avatar3dBusy = $state(false);
   let avatar3dUrl = $state("");
 
   $effect(() => {
-    const pid = draft.id || initial?.id;
-    avatar3d = getAvatar3DMeta(pid);
+    avatar3d = resolveAvatar3DMeta(draft);
   });
 
   onMount(() => {
     return onAvatar3DChange((pid) => {
       if (!pid || pid === (draft.id || initial?.id)) {
-        avatar3d = getAvatar3DMeta(draft.id || initial?.id);
+        avatar3d = resolveAvatar3DMeta(draft);
       }
     });
   });
@@ -71,7 +70,11 @@
     try {
       const meta = await saveAvatar3DFile(pid, file);
       avatar3d = meta;
-      toast(`3D-аватар загружен: ${meta.name}`);
+      draft.avatar_3d_url = "";
+      draft.avatar_3d_frame = meta.frame;
+      draft.avatar_3d_toon = meta.toon;
+      onedit({ avatar_3d_url: "", avatar_3d_frame: meta.frame, avatar_3d_toon: meta.toon });
+      toast(`3D-аватар загружен локально: ${meta.name}`);
     } catch (e) {
       toast(e.message, true);
     } finally {
@@ -87,7 +90,11 @@
       const meta = await saveAvatar3DUrl(pid, url, name ? { name } : {});
       avatar3d = meta;
       avatar3dUrl = "";
-      toast(`3D-модель подключена: ${meta.name}`);
+      draft.avatar_3d_url = meta.url;
+      draft.avatar_3d_frame = meta.frame;
+      draft.avatar_3d_toon = meta.toon;
+      onedit({ avatar_3d_url: meta.url, avatar_3d_frame: meta.frame, avatar_3d_toon: meta.toon });
+      toast(`3D-модель подключена: ${meta.name} — нажмите «Сохранить» для синхронизации`);
     } catch (e) {
       toast(e.message, true);
     } finally {
@@ -98,13 +105,18 @@
   function set3DFrame(frame) {
     const pid = draft.id || initial?.id;
     if (!pid) return;
-    avatar3d = updateAvatar3DOptions(pid, { frame });
+    avatar3d = updateAvatar3DOptions(pid, { frame }) || { ...(avatar3d || {}), frame };
+    draft.avatar_3d_frame = frame;
+    onedit({ avatar_3d_frame: frame });
   }
 
   function toggle3DToon() {
     const pid = draft.id || initial?.id;
     if (!pid || !avatar3d) return;
-    avatar3d = updateAvatar3DOptions(pid, { toon: avatar3d.toon === false });
+    const nextToon = avatar3d.toon === false;
+    avatar3d = updateAvatar3DOptions(pid, { toon: nextToon }) || { ...avatar3d, toon: nextToon };
+    draft.avatar_3d_toon = nextToon;
+    onedit({ avatar_3d_toon: nextToon });
   }
 
   async function remove3D() {
@@ -112,6 +124,8 @@
     if (!pid || avatar3dBusy) return;
     await clearAvatar3D(pid);
     avatar3d = null;
+    draft.avatar_3d_url = "";
+    onedit({ avatar_3d_url: "" });
     toast("3D-аватар убран — возвращён 2.5D орб");
   }
 

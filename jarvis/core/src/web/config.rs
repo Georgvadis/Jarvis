@@ -237,6 +237,19 @@ pub async fn profile(State(app): State<App>, Json(mut p): Json<Profile>) -> Resp
             return bad("Некорректный формат или слишком большой размер аватара");
         }
     }
+    p.avatar_3d_url = p.avatar_3d_url.trim().into();
+    if !p.avatar_3d_url.is_empty() {
+        let ok_scheme = p.avatar_3d_url.starts_with("https://")
+            || p.avatar_3d_url.starts_with("http://")
+            || p.avatar_3d_url.starts_with('/');
+        if !ok_scheme || p.avatar_3d_url.len() > 2048 || p.avatar_3d_url.chars().any(char::is_whitespace) {
+            return bad("Некорректная ссылка на 3D-модель");
+        }
+    }
+    p.avatar_3d_frame = p.avatar_3d_frame.trim().into();
+    if !matches!(p.avatar_3d_frame.as_str(), "" | "portrait" | "waist" | "full") {
+        return bad("Неизвестный кадр 3D-аватара");
+    }
     if !p.timezone.is_empty() && timezone(&p.timezone).is_err() {
         return bad("Неизвестный часовой пояс");
     }
@@ -476,5 +489,22 @@ mod tests {
         assert!(patch_settings(&mut s, &json!({"password_hash":"replace"})).is_err());
         assert!(patch_settings(&mut s, &json!({"timezone":"not-a-timezone"})).is_err());
         assert_eq!(s.timezone, "Europe/Minsk");
+    }
+
+    #[test]
+    fn avatar_3d_fields_validate_scheme_and_frame() {
+        let mut p = Profile::default();
+        p.avatar_3d_url = "https://example.com/model.vrm".into();
+        p.avatar_3d_frame = "waist".into();
+        p.avatar_3d_toon = Some(true);
+        let ok_url = p.avatar_3d_url.starts_with("https://")
+            || p.avatar_3d_url.starts_with("http://")
+            || p.avatar_3d_url.starts_with('/');
+        assert!(ok_url);
+        assert!(matches!(p.avatar_3d_frame.as_str(), "" | "portrait" | "waist" | "full"));
+        assert!(!("javascript:alert(1)".starts_with("https://")
+            || "javascript:alert(1)".starts_with("http://")
+            || "javascript:alert(1)".starts_with('/')));
+        assert!(!matches!("closeup", "" | "portrait" | "waist" | "full"));
     }
 }

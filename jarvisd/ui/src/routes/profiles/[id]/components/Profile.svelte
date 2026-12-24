@@ -2,6 +2,8 @@
   import { onMount, untrack } from "svelte";
   import { goto } from "$app/navigation";
   import AssistantsNav from "#components/Shell/AssistantsNav.svelte";
+  import AvatarModel3D from "#components/AvatarOrb3D/AvatarModel3D.svelte";
+  import { onAvatar3DChange, resolveAvatar3DMeta } from "#helpers/avatar3d.js";
   import { api, icon, setDirty, toast } from "#helpers/core.js";
   import { refreshRoute, reload, S } from "#state/panelState.js";
   import { profilePath } from "#helpers/paths.js";
@@ -30,6 +32,21 @@
   let basics = $state();
   let brain = $state();
   let voice = $state();
+  let avatar3dTick = $state(0);
+  let previewFailed = $state(false);
+  let preview3d = $derived.by(() => {
+    void avatar3dTick;
+    return resolveAvatar3DMeta(profile);
+  });
+
+  onMount(() => {
+    return onAvatar3DChange((pid) => {
+      if (!pid || pid === profile.id) {
+        previewFailed = false;
+        avatar3dTick += 1;
+      }
+    });
+  });
   let ttsProvider = $derived(profile.engine === "classic" ? profile.tts_engine : profile.engine === "eleven_realtime" ? "elevenlabs" : profile.engine);
   let engineReady = $derived(engines.some(({ id }) => id === profile.engine));
   let initialLetter = $derived((profile.name || "?").trim()[0] || "?");
@@ -218,7 +235,7 @@
     </svg>
 
     <div class="forge-orb-core">
-      <div class="forge-sphere-wrap" class:interactive={!isNew && Boolean(openNode)}>
+      <div class="forge-sphere-wrap" class:interactive={!isNew && Boolean(openNode) && !preview3d?.enabled}>
         {#if arcTagline}
           <svg class="forge-astrolabe-svg" viewBox="0 0 232 232" aria-hidden="true">
             <defs>
@@ -229,18 +246,35 @@
             </text>
           </svg>
         {/if}
-        <span id="pav" class="persona-orb-stage" class:active={active}>
-          <span class="persona-orb-ring" aria-hidden="true"></span>
-          <span class={"persona-orb-sphere c" + (profile.color || 1)}>
-            {#if profile.avatar}
-              <img class="persona-cover-img" src={profile.avatar} alt={profile.name || savedName} />
-            {:else}
-              <span class="persona-monogram" aria-hidden="true">{initialLetter}</span>
-            {/if}
-            <span class="orb3d-glass-dome" aria-hidden="true"></span>
+        {#if preview3d?.enabled && !previewFailed}
+          <div id="pav" class="persona-orb-stage persona-stage-3d" class:active={active}>
+            <span class="persona-orb-ring" aria-hidden="true"></span>
+            <div class="forge-stage-3d">
+              {#key `${profile.id}:${preview3d.url || ""}:${preview3d.updatedAt || 0}`}
+                <AvatarModel3D
+                  {profile}
+                  orbState="idle"
+                  size={240}
+                  meta={preview3d}
+                  onerror={() => { previewFailed = true; }}
+                />
+              {/key}
+            </div>
+          </div>
+        {:else}
+          <span id="pav" class="persona-orb-stage" class:active={active}>
+            <span class="persona-orb-ring" aria-hidden="true"></span>
+            <span class={"persona-orb-sphere c" + (profile.color || 1)}>
+              {#if profile.avatar}
+                <img class="persona-cover-img" src={profile.avatar} alt={profile.name || savedName} />
+              {:else}
+                <span class="persona-monogram" aria-hidden="true">{initialLetter}</span>
+              {/if}
+              <span class="orb3d-glass-dome" aria-hidden="true"></span>
+            </span>
           </span>
-        </span>
-        {#if !isNew && openNode}
+        {/if}
+        {#if !isNew && openNode && !(preview3d?.enabled && !previewFailed)}
           <button type="button" class="forge-sphere-hit" title="Ко всем аспектам"
             aria-label="Вернуться ко всем аспектам" onclick={() => { openNode = ""; }}></button>
         {/if}
@@ -347,6 +381,9 @@
           name: initial.name,
           tagline: initial.tagline,
           avatar: initial.avatar,
+          avatar_3d_url: initial.avatar_3d_url || "",
+          avatar_3d_frame: initial.avatar_3d_frame || "",
+          avatar_3d_toon: initial.avatar_3d_toon !== false,
           color: initial.color,
           prompt: initial.prompt,
           wake_profile: initial.wake_profile || "",
@@ -400,3 +437,31 @@
     </button>
   </div>
 {/if}
+
+<style>
+  .persona-stage-3d {
+    position: relative;
+    width: 280px;
+    height: 340px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .persona-stage-3d .persona-orb-ring {
+    width: 210px;
+    height: 210px;
+    top: 44%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    opacity: 0.65;
+  }
+  .forge-stage-3d {
+    position: relative;
+    z-index: 3;
+    width: 280px;
+    height: 340px;
+    overflow: hidden;
+    -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 84%, transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 0%, #000 84%, transparent 100%);
+  }
+</style>

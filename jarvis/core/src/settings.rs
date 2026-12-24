@@ -102,6 +102,12 @@ pub struct Profile {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub avatar: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub avatar_3d_url: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub avatar_3d_frame: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar_3d_toon: Option<bool>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub tagline: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub wake_profile: String,

@@ -61,10 +61,13 @@
   let userYaw = 0;
   let userPitch = 0;
   let userZoom = 1;
+  let lastInteractAt = 0;
+  let greetUntil = 0;
 
   function onPointerDown(event) {
     dragging = true;
     movedDist = 0;
+    lastInteractAt = performance.now();
     dragStartX = event.clientX;
     dragStartY = event.clientY;
     dragYawBase = userYaw;
@@ -78,6 +81,7 @@
     pointerY = ((event.clientY - rect.top) / Math.max(rect.height, 1)) * 2 - 1;
     pointerInside = true;
     if (dragging) {
+      lastInteractAt = performance.now();
       const dx = event.clientX - dragStartX;
       const dy = event.clientY - dragStartY;
       movedDist = Math.hypot(dx, dy);
@@ -90,6 +94,7 @@
 
   function onPointerUp() {
     dragging = false;
+    lastInteractAt = performance.now();
   }
 
   function onPointerLeave() {
@@ -101,6 +106,7 @@
     if (!applyFramingFn) return;
     event.preventDefault();
     event.stopPropagation();
+    lastInteractAt = performance.now();
     const step = event.deltaY > 0 ? 1.07 : 0.93;
     userZoom = Math.max(0.65, Math.min(1.65, userZoom * step));
     applyFramingFn(frameRef);
@@ -108,6 +114,7 @@
 
   function onClick() {
     if (movedDist > 6) return;
+    greetUntil = performance.now() + 900;
     onclick?.();
   }
 
@@ -177,7 +184,7 @@
           import("three"),
           import("three/examples/jsm/loaders/GLTFLoader.js"),
           import("@pixiv/three-vrm"),
-          loadAvatar3DBuffer(profileId),
+          loadAvatar3DBuffer(profileId, meta?.url || ""),
         ]);
 
         if (disposed) return;
@@ -342,12 +349,25 @@
         let curHeadYaw = 0;
         let curHeadPitch = 0;
         let curMouth = 0;
+        let prevState = stateRef;
+        let nodUntil = 0;
+        let idleGazeX = 0;
+        let idleGazeY = 0;
+        let nextIdleGazeAt = performance.now() + 2600;
+        const exprState = { happy: 0, relaxed: 0, surprised: 0 };
+        greetUntil = performance.now() + 900;
 
         renderLoop = (now) => {
           if (disposed) return;
           const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
           lastTs = now;
           elapsed += reduceMotion ? 0 : dt;
+
+          // Smooth orbit auto-return when idle for >2.2s after dragging
+          if (!dragging && lastInteractAt > 0 && now - lastInteractAt > 2200) {
+            userYaw += (0 - userYaw) * Math.min(1, dt * 2.2);
+            userPitch += (0 - userPitch) * Math.min(1, dt * 2.2);
+          }
 
           // Root orbit rotation from user drag (preserve VRM0 facing baseYaw)
           if (modelRoot) {
@@ -358,16 +378,33 @@
 
           if (vrm) {
             const st = stateRef;
-            // Breathing motion
+            if (st !== prevState) {
+              if (st === "listening") nodUntil = now + 520;
+              prevState = st;
+            }
+
+            // Gentle idle gaze shifts when pointer is outside
+            if (!pointerInside && !reduceMotion && now >= nextIdleGazeAt) {
+              idleGazeX = (Math.random() - 0.5) * 0.42;
+              idleGazeY = (Math.random() - 0.5) * 0.22;
+              nextIdleGazeAt = now + 2600 + Math.random() * 2000;
+            }
+
+            // Breathing motion + subtle attentive lean while listening
             const breathFreq = st === "speaking" ? 2.6 : st === "listening" ? 2.0 : 1.3;
             const breath = reduceMotion ? 0 : Math.sin(elapsed * breathFreq) * 0.018;
             if (spineNode) {
-              spineNode.rotation.x = breath;
+              spineNode.rotation.x = breath + (st === "listening" ? 0.032 : 0);
             }
 
-            // Head & gaze reaction to state + pointer
-            const targetYaw = st === "thinking" ? 0.16 : pointerInside ? pointerX * 0.22 : Math.sin(elapsed * 0.6) * 0.04;
-            const targetPitch = st === "listening" ? 0.07 : st === "thinking" ? -0.09 : pointerInside ? -pointerY * 0.12 : Math.sin(elapsed * 0.45) * 0.02;
+            // Head & gaze reaction to state + pointer / idle drift
+            const gazeX = st === "thinking" ? 0.48 : pointerInside ? pointerX * 0.55 : idleGazeX;
+            const gazeY = st === "thinking" ? 0.22 : pointerInside ? -pointerY * 0.35 : idleGazeY;
+            const targetYaw = st === "thinking" ? 0.16 : gazeX * 0.38 + Math.sin(elapsed * 0.55) * 0.03;
+            const nodWave = (now < nodUntil || now < greetUntil) && !reduceMotion
+              ? Math.sin(elapsed * 10) * 0.055
+              : 0;
+            const targetPitch = (st === "listening" ? 0.07 : st === "thinking" ? -0.09 : -gazeY * 0.32) + nodWave;
             curHeadYaw += (targetYaw - curHeadYaw) * Math.min(1, dt * 5.5);
             curHeadPitch += (targetPitch - curHeadPitch) * Math.min(1, dt * 5.5);
 
@@ -380,11 +417,7 @@
               headNode.rotation.x = curHeadPitch * 0.4 + (st === "speaking" && !reduceMotion ? Math.sin(elapsed * 6.5) * 0.025 : 0);
             }
             if (lookTarget) {
-              lookTarget.position.set(
-                (st === "thinking" ? 0.45 : pointerInside ? pointerX * 0.55 : 0),
-                anchorY + (st === "thinking" ? 0.22 : pointerInside ? -pointerY * 0.35 : 0),
-                anchorZ + 1.8,
-              );
+              lookTarget.position.set(gazeX, anchorY + gazeY, anchorZ + 1.8);
             }
 
             // Natural blinking
@@ -395,17 +428,41 @@
               else if (bElapsed < 175) blinkVal = 1 - (bElapsed - 85) / 90;
               else nextBlinkAt = now + 2600 + Math.random() * 2600;
             }
+
             const em = vrm.expressionManager;
             if (em) {
-              em.setValue("blink", blinkVal);
+              const setSafe = (name, val) => {
+                try { em.setValue(name, Math.max(0, Math.min(1, val))); } catch {}
+              };
+
+              setSafe("blink", blinkVal);
+
+              // Alive expressions blended smoothly per state
+              const greeting = now < greetUntil;
+              const wantHappy = greeting ? 0.68 : st === "speaking" ? 0.22 : 0;
+              const wantRelaxed = st === "thinking" ? 0.28 : st === "idle" && !greeting ? 0.18 : 0;
+              const wantSurprised = st === "listening" ? 0.14 : 0;
+
+              exprState.happy += (wantHappy - exprState.happy) * Math.min(1, dt * 6);
+              exprState.relaxed += (wantRelaxed - exprState.relaxed) * Math.min(1, dt * 5);
+              exprState.surprised += (wantSurprised - exprState.surprised) * Math.min(1, dt * 7);
+
+              setSafe("happy", exprState.happy);
+              setSafe("relaxed", exprState.relaxed);
+              setSafe("surprised", exprState.surprised);
+
+              // Richer multi-viseme lip-sync with natural syllable pauses
               const wantSpeak = st === "speaking" && !reduceMotion;
+              const pauseGate = Math.sin(elapsed * 2.1) > -0.68 ? 1 : 0.15;
               const env = wantSpeak
-                ? Math.max(0, Math.sin(elapsed * 11.2) * 0.55 + Math.sin(elapsed * 18.4) * 0.4 + 0.3)
+                ? Math.max(0, (Math.sin(elapsed * 11.4) * 0.55 + Math.sin(elapsed * 19.2) * 0.35 + 0.32) * pauseGate)
                 : 0;
               curMouth += (Math.min(1, env) - curMouth) * Math.min(1, dt * 16);
-              em.setValue("aa", curMouth * 0.85);
-              em.setValue("ih", wantSpeak ? Math.max(0, Math.sin(elapsed * 7.8)) * 0.28 : 0);
-              em.setValue("ou", wantSpeak ? Math.max(0, Math.cos(elapsed * 5.9)) * 0.22 : 0);
+              setSafe("aa", curMouth * 0.85);
+              setSafe("ih", wantSpeak ? Math.max(0, Math.sin(elapsed * 7.8)) * 0.32 * pauseGate : 0);
+              setSafe("ou", wantSpeak ? Math.max(0, Math.cos(elapsed * 5.9)) * 0.24 * pauseGate : 0);
+              setSafe("ee", wantSpeak ? Math.max(0, Math.sin(elapsed * 9.3 + 1.1)) * 0.22 * pauseGate : 0);
+              setSafe("oh", wantSpeak ? Math.max(0, Math.cos(elapsed * 4.7 + 0.5)) * 0.20 * pauseGate : 0);
             }
 
             vrm.update(dt);
