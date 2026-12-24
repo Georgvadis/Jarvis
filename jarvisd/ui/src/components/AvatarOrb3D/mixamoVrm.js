@@ -106,6 +106,8 @@ export async function loadMixamoClip(buffer, THREE, FBXLoader) {
     });
   };
 
+  const mixHipsRestY = bones.get("Hips")?.position?.y || 100;
+
   return {
     scene,
     mixer,
@@ -113,6 +115,7 @@ export async function loadMixamoClip(buffer, THREE, FBXLoader) {
     duration: Math.max(0.1, Number(clip.duration) || 1),
     bones,
     restData,
+    mixHipsRestY,
     dispose,
   };
 }
@@ -134,14 +137,16 @@ export function retargetMixamoQuaternion(parentRestWorld, mixLocalQuat, restRotI
 }
 
 /**
- * Evaluate a loaded Mixamo clip at timeSec and slerp onto VRM normalized bones.
+ * Evaluate a loaded Mixamo clip at timeSec and slerp onto VRM normalized bones,
+ * including scaled vertical hips motion for squats, jumps, and sitting.
  * @param {any} clipState
  * @param {any} vrm
  * @param {number} timeSec
  * @param {number} weight
  * @param {any} THREE
+ * @param {number} [baseVrmHipsY]
  */
-export function applyMixamoToVrm(clipState, vrm, timeSec, weight, THREE) {
+export function applyMixamoToVrm(clipState, vrm, timeSec, weight, THREE, baseVrmHipsY) {
   if (!clipState || !vrm?.humanoid || weight <= 0.001) return;
   const clampedW = Math.max(0, Math.min(1, weight));
   const isVrm0 = vrm?.meta?.metaVersion === "0";
@@ -158,5 +163,15 @@ export function applyMixamoToVrm(clipState, vrm, timeSec, weight, THREE) {
 
     retargetMixamoQuaternion(rest.parentRestWorld, mixBone.quaternion, rest.restRotInv, isVrm0, targetLocal);
     vrmBone.quaternion.slerp(targetLocal, clampedW);
+  }
+
+  const mixHips = clipState.bones.get("Hips");
+  const vrmHips = vrm.humanoid.getNormalizedBoneNode?.("hips");
+  if (mixHips && vrmHips && clipState.mixHipsRestY > 0.01) {
+    const refY = Number(baseVrmHipsY) > 0.1 ? Number(baseVrmHipsY) : 0.9;
+    const hipsScale = refY / clipState.mixHipsRestY;
+    const rawDeltaY = (mixHips.position.y - clipState.mixHipsRestY) * hipsScale;
+    const deltaY = Math.max(-0.65, Math.min(0.85, rawDeltaY));
+    vrmHips.position.y = refY + deltaY * clampedW;
   }
 }

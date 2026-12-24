@@ -880,13 +880,16 @@
               const actShrug = actNow === "shrug" ? Math.sin(Math.min(1, actP * 3) * Math.PI * 0.5) * (actP > 0.72 ? (1 - actP) / 0.28 : 1) : 0;
               const actCheer = actNow === "cheer" ? 1 : 0;
               const danceBeat = actT * 7.2;
+              const dStepL = Math.max(0, Math.sin(danceBeat));
+              const dStepR = Math.max(0, -Math.sin(danceBeat));
+              const dBounce = Math.abs(Math.sin(danceBeat)) * 0.11;
               const fightHit = Math.sin(actT * 10.5);
 
               if (hipsNode) {
                 hipsNode.position.x = baseHipsX + life.hipX + actDance * Math.sin(danceBeat * 0.5) * 0.08;
                 hipsNode.position.y = baseHipsY
                   + Math.abs(Math.cos(walkPhase)) * 0.022 * walkBlend
-                  - actDance * Math.abs(Math.sin(danceBeat)) * 0.045
+                  - actDance * dBounce
                   + actCheer * Math.abs(Math.sin(actT * 9)) * 0.04;
                 hipsNode.rotation.z = life.hipRoll + actDance * Math.sin(danceBeat * 0.5) * 0.14;
                 hipsNode.rotation.y = life.hipYaw + Math.sin(walkPhase) * 0.08 * walkBlend + actFight * Math.sin(actT * 6) * 0.28;
@@ -894,19 +897,19 @@
               if (lUpperLeg && rUpperLeg) {
                 const stride = Math.sin(walkPhase) * 0.42 * walkBlend;
                 const crouch = actNow === "jump" && (actP < 0.16 || actP > 0.84) ? -0.28 : 0;
-                const dKnee = actDance * Math.abs(Math.sin(danceBeat)) * 0.22;
-                lUpperLeg.rotation.x = stride + crouch - life.kneeL * 0.5 - dKnee - actFight * 0.18;
-                rUpperLeg.rotation.x = -stride + crouch - life.kneeR * 0.5 - dKnee + actFight * 0.12;
+                lUpperLeg.rotation.x = stride + crouch - life.kneeL * 0.5 - actDance * (0.18 + dStepL * 0.42) - actFight * 0.18;
+                rUpperLeg.rotation.x = -stride + crouch - life.kneeR * 0.5 - actDance * (0.18 + dStepR * 0.42) + actFight * 0.12;
+                lUpperLeg.rotation.z = actDance * (0.08 + dStepL * 0.12);
+                rUpperLeg.rotation.z = -actDance * (0.08 + dStepR * 0.12);
               }
               if (lLowerLeg && rLowerLeg) {
                 const kCrouch = actNow === "jump" && (actP < 0.16 || actP > 0.84) ? 0.52 : 0;
-                const dKnee = actDance * Math.abs(Math.sin(danceBeat)) * 0.42;
-                lLowerLeg.rotation.x = Math.max(0, -Math.sin(walkPhase)) * 0.56 * walkBlend + kCrouch + life.kneeL + dKnee + actFight * 0.24;
-                rLowerLeg.rotation.x = Math.max(0, Math.sin(walkPhase)) * 0.56 * walkBlend + kCrouch + life.kneeR + dKnee + actFight * 0.16;
+                lLowerLeg.rotation.x = Math.max(0, -Math.sin(walkPhase)) * 0.56 * walkBlend + kCrouch + life.kneeL + actDance * (0.30 + dStepL * 0.65) + actFight * 0.24;
+                rLowerLeg.rotation.x = Math.max(0, Math.sin(walkPhase)) * 0.56 * walkBlend + kCrouch + life.kneeR + actDance * (0.30 + dStepR * 0.65) + actFight * 0.16;
               }
               if (lFoot && rFoot) {
-                lFoot.rotation.x = -Math.cos(walkPhase) * 0.18 * walkBlend;
-                rFoot.rotation.x = Math.cos(walkPhase) * 0.18 * walkBlend;
+                lFoot.rotation.x = -Math.cos(walkPhase) * 0.18 * walkBlend - actDance * dStepL * 0.25;
+                rFoot.rotation.x = Math.cos(walkPhase) * 0.18 * walkBlend - actDance * dStepR * 0.25;
               }
 
               // Natural 3-phalanx finger curl (index -> pinky) + thumb opposition, blending to fist clench
@@ -1022,7 +1025,7 @@
             }
 
             if (mixamoWeight > 0.001 && activeMixamo) {
-              applyMixamoToVrm(activeMixamo, vrm, (now - activeMixamoStart) / 1000, mixamoWeight, THREE);
+              applyMixamoToVrm(activeMixamo, vrm, (now - activeMixamoStart) / 1000, mixamoWeight, THREE, baseHipsY);
             }
 
             // Realistic eye saccades + head lag + double-blinks + widget glance
