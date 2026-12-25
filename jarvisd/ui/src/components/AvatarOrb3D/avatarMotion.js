@@ -297,3 +297,204 @@ export function createSaccadeController() {
     },
   };
 }
+
+/**
+ * Instant (<100ms) decaying micro-impulse reflex when speaker state transitions.
+ */
+export function createPresenceReflex() {
+  let prevState = "idle";
+  let listenImp = 0;
+  let thinkImp = 0;
+  let speakImp = 0;
+
+  return {
+    /**
+     * @param {string} state
+     * @param {number} dt Seconds
+     * @param {boolean} [reduceMotion]
+     */
+    update(state, dt, reduceMotion = false) {
+      const safeDt = Math.max(0, Math.min(0.1, Number(dt) || 0));
+      if (state !== prevState) {
+        if (state === "listening") {
+          listenImp = 1;
+          thinkImp *= 0.25;
+        } else if (state === "thinking") {
+          thinkImp = 1;
+          listenImp *= 0.25;
+        } else if (state === "speaking") {
+          speakImp = 1;
+          thinkImp *= 0.2;
+        }
+        prevState = state;
+      }
+
+      if (reduceMotion) {
+        listenImp = 0;
+        thinkImp = 0;
+        speakImp = 0;
+        return {
+          chestPitch: 0,
+          spinePitch: 0,
+          shoulderLift: 0,
+          headPitch: 0,
+          headRoll: 0,
+          surprisedBoost: 0,
+          turnSpeedBoost: 1,
+        };
+      }
+
+      listenImp *= Math.exp(-safeDt / 0.35);
+      thinkImp *= Math.exp(-safeDt / 0.55);
+      speakImp *= Math.exp(-safeDt / 0.60);
+
+      return {
+        chestPitch: listenImp * 0.065,
+        spinePitch: speakImp * 0.045,
+        shoulderLift: listenImp * 0.035,
+        headPitch: listenImp * 0.045 - thinkImp * 0.05,
+        headRoll: thinkImp * 0.075,
+        surprisedBoost: listenImp * 0.22,
+        turnSpeedBoost: 1 + listenImp * 1.2 + speakImp * 0.45,
+      };
+    },
+  };
+}
+
+/**
+ * Per-bone shortest-path quaternion exponential damper (zero Three.js dependency).
+ * @param {number} [lambda] Responsiveness rate in 1/s
+ */
+export function createQuatDamper(lambda = 14) {
+  /** @type {Map<string, { x: number, y: number, z: number, w: number }>} */
+  const state = new Map();
+
+  function writeNorm(q, out) {
+    const len = Math.hypot(q.x, q.y, q.z, q.w) || 1;
+    out.x = q.x / len;
+    out.y = q.y / len;
+    out.z = q.z / len;
+    out.w = q.w / len;
+  }
+
+  return {
+    /**
+     * Smoothly damp `targetQuat` from stored bone state and write result to `outQuat`.
+     * @param {string} key
+     * @param {{ x: number, y: number, z: number, w: number }} targetQuat
+     * @param {number} dt Seconds
+     * @param {{ x: number, y: number, z: number, w: number }} outQuat
+     */
+    step(key, targetQuat, dt, outQuat) {
+      let cur = state.get(key);
+      if (!cur) {
+        cur = { x: targetQuat.x, y: targetQuat.y, z: targetQuat.z, w: targetQuat.w };
+        writeNorm(cur, cur);
+        state.set(key, cur);
+        outQuat.x = cur.x;
+        outQuat.y = cur.y;
+        outQuat.z = cur.z;
+        outQuat.w = cur.w;
+        return outQuat;
+      }
+
+      const alpha = 1 - Math.exp(-lambda * Math.max(0, dt));
+      let tx = targetQuat.x;
+      let ty = targetQuat.y;
+      let tz = targetQuat.z;
+      let tw = targetQuat.w;
+      let dot = cur.x * tx + cur.y * ty + cur.z * tz + cur.w * tw;
+      if (dot < 0) {
+        dot = -dot;
+        tx = -tx;
+        ty = -ty;
+        tz = -tz;
+        tw = -tw;
+      }
+
+      let rx;
+      let ry;
+      let rz;
+      let rw;
+      if (dot > 0.9995) {
+        rx = cur.x + alpha * (tx - cur.x);
+        ry = cur.y + alpha * (ty - cur.y);
+        rz = cur.z + alpha * (tz - cur.z);
+        rw = cur.w + alpha * (tw - cur.w);
+      } else {
+        const theta0 = Math.acos(Math.max(-1, Math.min(1, dot)));
+        const sinTheta0 = Math.sin(theta0) || 1;
+        const theta = theta0 * alpha;
+        const s0 = Math.cos(theta) - (dot * Math.sin(theta)) / sinTheta0;
+        const s1 = Math.sin(theta) / sinTheta0;
+        rx = s0 * cur.x + s1 * tx;
+        ry = s0 * cur.y + s1 * ty;
+        rz = s0 * cur.z + s1 * tz;
+        rw = s0 * cur.w + s1 * tw;
+      }
+
+      const len = Math.hypot(rx, ry, rz, rw) || 1;
+      cur.x = rx / len;
+      cur.y = ry / len;
+      cur.z = rz / len;
+      cur.w = rw / len;
+      outQuat.x = cur.x;
+      outQuat.y = cur.y;
+      outQuat.z = cur.z;
+      outQuat.w = cur.w;
+      return outQuat;
+    },
+
+    /**
+     * Synchronize stored bone quaternion without damping (e.g. right after Mixamo override).
+     * @param {string} key
+     * @param {{ x: number, y: number, z: number, w: number }} currentQuat
+     */
+    sync(key, currentQuat) {
+      let cur = state.get(key);
+      if (!cur) {
+        cur = { x: 0, y: 0, z: 0, w: 1 };
+        state.set(key, cur);
+      }
+      writeNorm(currentQuat, cur);
+    },
+
+    clear() {
+      state.clear();
+    },
+  };
+}
+
+/**
+ * Combine text-derived viseme weights with the live speaker RMS mouth envelope.
+ * Closes the mouth cleanly during silences whenever `hasLiveAudio` is true.
+ * @param {{ aa: number, ih: number, ou: number, ee: number, oh: number } | null} speechSample
+ * @param {number} mouthLevel 0..1 envelope from speaker SSE
+ * @param {boolean} hasLiveAudio
+ * @param {number} elapsed Seconds
+ */
+export function computeAudioLipSync(speechSample, mouthLevel, hasLiveAudio, elapsed) {
+  const lvl = Math.max(0, Math.min(1, Number(mouthLevel) || 0));
+  if (hasLiveAudio && lvl <= 0.025) {
+    return { aa: 0, ih: 0, ou: 0, ee: 0, oh: 0 };
+  }
+  const gain = hasLiveAudio ? Math.min(1.15, 0.22 + lvl * 1.25) : 1.0;
+  if (speechSample) {
+    return {
+      aa: Math.min(1, speechSample.aa * 0.90 * gain),
+      ih: Math.min(1, speechSample.ih * 0.85 * gain),
+      ou: Math.min(1, speechSample.ou * 0.85 * gain),
+      ee: Math.min(1, speechSample.ee * 0.85 * gain),
+      oh: Math.min(1, speechSample.oh * 0.85 * gain),
+    };
+  }
+  const pauseGate = hasLiveAudio ? 1 : (Math.sin(elapsed * 2.1) > -0.68 ? 1 : 0.15);
+  const env = Math.max(0, (Math.sin(elapsed * 11.4) * 0.55 + Math.sin(elapsed * 19.2) * 0.35 + 0.32) * pauseGate);
+  return {
+    aa: Math.min(1, env * 0.85 * gain),
+    ih: Math.min(1, Math.max(0, Math.sin(elapsed * 7.8)) * 0.32 * pauseGate * gain),
+    ou: Math.min(1, Math.max(0, Math.cos(elapsed * 5.9)) * 0.24 * pauseGate * gain),
+    ee: Math.min(1, Math.max(0, Math.sin(elapsed * 9.3 + 1.1)) * 0.22 * pauseGate * gain),
+    oh: Math.min(1, Math.max(0, Math.cos(elapsed * 4.7 + 0.5)) * 0.20 * pauseGate * gain),
+  };
+}

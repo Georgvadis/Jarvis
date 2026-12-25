@@ -67,6 +67,56 @@ pub fn speaker_style(name: &str) -> (f64, &'static str) {
     (1.0, COLORS[hash % COLORS.len()])
 }
 
+/// Проверяет, похож ли текст внутри `[...]` на галлюцинированный псевдо-вызов инструмента
+/// (например, `[play_music: "волна энергия"]` или `[music_control: "next"]`), который не должен звучать вслух.
+pub fn is_pseudo_tool_tag(inner: &str) -> bool {
+    let low = inner.trim().to_lowercase();
+    const TOOL_PREFIXES: &[&str] = &[
+        "play_music",
+        "play_yandex_music",
+        "music_control",
+        "avatar_action",
+        "control_ambient",
+        "manage_timer",
+        "manage_alarm",
+        "manage_list",
+        "manage_focus",
+        "set_speaker_volume",
+        "control_speaker_settings",
+        "get_weather",
+        "morning_briefing",
+        "run_scenario",
+        "stop_all",
+        "control_book",
+        "control_mode_or_game",
+        "manage_courses",
+        "start_debate",
+        "start_ai_dj",
+        "send_telegram",
+        "save_note",
+        "search_notes",
+        "web_search",
+        "tool_call",
+        "function_call",
+    ];
+    for prefix in TOOL_PREFIXES {
+        if let Some(rest) = low.strip_prefix(prefix) {
+            let trimmed = rest.trim_start();
+            if rest.is_empty()
+                || trimmed.starts_with(':')
+                || trimmed.starts_with('(')
+                || trimmed.starts_with('=')
+                || trimmed.starts_with('"')
+                || trimmed.starts_with('\'')
+                || trimmed.starts_with('{')
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Разобрать текст ответа на последовательность SFX, смены сцен и реплик с эмоциями/спикерами,
 /// сохраняя переносимую эмоцию между потоковыми фрагментами одной реплики.
 pub fn parse_segments_with_default(input: &str, initial_emotion: Option<&str>) -> (Vec<Segment>, Option<String>) {
@@ -111,7 +161,7 @@ pub fn parse_segments_with_default(input: &str, initial_emotion: Option<&str>) -
         while i < bytes.len() {
             if bytes[i] == b'['
                 && let Some(rel_end) = line[i + 1..].find(']')
-                && rel_end <= 40
+                && rel_end <= 96
             {
                 let inner = line[i + 1..i + 1 + rel_end].trim();
                 let low = inner.to_lowercase();
@@ -137,7 +187,7 @@ pub fn parse_segments_with_default(input: &str, initial_emotion: Option<&str>) -
                     i += rel_end + 2;
                     continue;
                 }
-                if crate::tools::normalize_avatar_action_tag(inner).is_some() {
+                if crate::tools::normalize_avatar_action_tag(inner).is_some() || is_pseudo_tool_tag(inner) {
                     flush_speech(&mut buf, &mut out, &cur_emotion, &line_speaker);
                     i += rel_end + 2;
                     continue;
@@ -182,7 +232,7 @@ pub fn strip_tags(input: &str) -> String {
         while i < bytes.len() {
             if bytes[i] == b'['
                 && let Some(rel_end) = work[i + 1..].find(']')
-                && rel_end <= 40
+                && rel_end <= 96
             {
                 let inner = work[i + 1..i + 1 + rel_end].trim();
                 let low = inner.to_lowercase();
@@ -191,6 +241,7 @@ pub fn strip_tags(input: &str) -> String {
                     || low.starts_with("сцена:")
                     || normalize_emotion(inner).is_some()
                     || crate::tools::normalize_avatar_action_tag(inner).is_some()
+                    || is_pseudo_tool_tag(inner)
                 {
                     i += rel_end + 2;
                     continue;
@@ -412,5 +463,26 @@ mod tests {
             assert!(pcm.iter().any(|&v| v.abs() > 50), "{name} silent");
         }
         assert!(generate_sfx("nonexistent_sfx").is_none());
+    }
+
+    #[test]
+    fn strips_hallucinated_pseudo_tool_tags_without_touching_speech() {
+        let raw = "Танцую! [play_music: \"волна энергия\"] — двигаемся дальше. [music_control: \"next\"] Погнали!";
+        assert_eq!(strip_tags(raw), "Танцую! — двигаемся дальше. Погнали!");
+        assert!(is_pseudo_tool_tag("play_music: \"волна энергия\""));
+        assert!(is_pseudo_tool_tag("music_control: \"next\""));
+        assert!(is_pseudo_tool_tag("avatar_action(\"dance\")"));
+        assert!(!is_pseudo_tool_tag("happy"));
+        assert!(!is_pseudo_tool_tag("привет друг"));
+        let segs = parse_segments("Смотри [play_music: \"волна энергия\"] вот так.");
+        let joined: String = segs
+            .into_iter()
+            .filter_map(|s| match s {
+                Segment::Speech { text, .. } => Some(text),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(joined, "Смотри вот так.");
     }
 }

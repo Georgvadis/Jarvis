@@ -156,6 +156,13 @@ pub const BACKEND_MODELS: &[&str] = &["gpt-6-luna", "gpt-6.2-sol", "gpt-6.2-astr
 pub const ELEVEN_DEFAULT_MODEL: &str = "eleven_flash_v2_5";
 
 impl Profile {
+    pub fn has_3d_avatar(&self) -> bool {
+        !self.avatar_3d_url.trim().is_empty()
+            || !self.avatar_3d_frame.trim().is_empty()
+            || self.avatar_3d_toon.is_some()
+            || self.avatar_3d_roam.is_some()
+    }
+
     pub fn is_classic(&self) -> bool {
         self.engine != "eleven_realtime"
             && (self.mode == "classic" || self.engine == "elevenlabs" || self.engine == "classic")

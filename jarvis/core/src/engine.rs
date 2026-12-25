@@ -1146,7 +1146,7 @@ impl Engine {
             };
             if p_lvl < 80.0 {
                 if border_prob >= 0.72 {
-                    log::info!("2-stage wake: отклонил тихий всплеск (oww={border_prob:.2}, peak={p_lvl:.0})");
+                    log::debug!("2-stage wake: отклонил тихий всплеск (oww={border_prob:.2}, peak={p_lvl:.0})");
                 }
                 return;
             }
@@ -1190,7 +1190,7 @@ impl Engine {
             let (matched, matched_pid) =
                 Self::match_wake_transcript(text, &candidates, &listener_phrase, border_tag.as_deref());
             if !matched {
-                log::info!("2-stage wake: отклонил «{text}» (oww={border_prob:.2})");
+                log::debug!("2-stage wake: отклонил «{text}» (oww={border_prob:.2})");
                 return;
             }
             if e.talking() || e.wake_primary_busy.load(Ordering::SeqCst) {

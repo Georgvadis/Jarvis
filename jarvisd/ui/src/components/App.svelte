@@ -6,7 +6,7 @@
   import { api, dirty, setDirty, toast } from "#helpers/core.js";
   import { legacyHashPath } from "#helpers/paths.js";
   import { setPanel } from "#state/panelContext.js";
-  import { S, access, applyJournal, readJournal, readOrb, readSidebar, reload, routeRequests, showGate, speaker } from "#state/panelState.js";
+  import { S, access, applyJournal, applyVoicePulse, readJournal, readOrb, readSidebar, reload, routeRequests, showGate, speaker } from "#state/panelState.js";
   import { musicData, refreshVolume } from "#state/player.js";
   import { applyActivity, resetActivityPolling, setActivitySseActive, startActivityPolling } from "#state/activity.js";
   import { initTheme } from "#state/theme.js";
@@ -180,6 +180,16 @@
           if (!applyJournal(data)) return;
           orb = readOrb();
           refreshVolume();
+          void pageRefresh?.();
+        } catch { /* ignore malformed event */ }
+      });
+      es.addEventListener("voice", (ev) => {
+        if (!session || eventSource !== es) return;
+        lastSseEventAt = Date.now();
+        try {
+          const data = JSON.parse(ev.data);
+          if (!applyVoicePulse(data)) return;
+          orb = readOrb();
           void pageRefresh?.();
         } catch { /* ignore malformed event */ }
       });

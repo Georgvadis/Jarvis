@@ -6,13 +6,16 @@
     FINGER_RELAX_CURVES,
     THUMB_RELAX,
     buildSpeechTrack,
+    computeAudioLipSync,
     computeContrapposto,
     computeStrideFreq,
+    createPresenceReflex,
+    createQuatDamper,
     createSaccadeController,
     sampleSpeechTrack,
   } from "./avatarMotion.js";
 
-  /** @type {{ profile?: any, orbState?: string, size?: number, meta?: any, roam?: boolean, fullStage?: boolean, roamBounds?: { min: number, max: number }, avatarAction?: any, speechText?: string, musicPlaying?: boolean, promptFocused?: boolean, isNight?: boolean, glanceDir?: number, onclick?: (() => void) | null, onstageclick?: ((event: MouseEvent) => void) | null, oncontextmenu?: ((event: MouseEvent) => void) | null, onheadpos?: ((x: number, y: number) => void) | null, title?: string, onerror?: ((err: any) => void) | null }} */
+  /** @type {{ profile?: any, orbState?: string, size?: number, meta?: any, roam?: boolean, fullStage?: boolean, roamBounds?: { min: number, max: number }, avatarAction?: any, speechText?: string, mouthLevel?: number, speakerEmotion?: string, musicPlaying?: boolean, promptFocused?: boolean, isNight?: boolean, glanceDir?: number, onclick?: (() => void) | null, onstageclick?: ((event: MouseEvent) => void) | null, oncontextmenu?: ((event: MouseEvent) => void) | null, onheadpos?: ((x: number, y: number) => void) | null, title?: string, onerror?: ((err: any) => void) | null }} */
   let {
     profile = null,
     orbState = "idle",
@@ -23,6 +26,8 @@
     roamBounds = { min: -1, max: 1 },
     avatarAction = null,
     speechText = "",
+    mouthLevel = 0,
+    speakerEmotion = "",
     musicPlaying = false,
     promptFocused = false,
     isNight = false,
@@ -56,6 +61,9 @@
   let promptRef = false;
   let nightRef = false;
   let glanceRef = 0;
+  let mouthRef = 0;
+  let speakerEmoRef = "";
+  let hasLiveMouth = false;
   let speechTrack = null;
   let speechStartMs = 0;
   let lastSpeechText = "";
@@ -68,6 +76,13 @@
 
   $effect(() => {
     stateRef = orbState || "idle";
+    if (stateRef !== "speaking") hasLiveMouth = false;
+  });
+
+  $effect(() => {
+    mouthRef = Math.max(0, Math.min(1, Number(mouthLevel) || 0));
+    if (stateRef === "speaking" && mouthRef > 0.02) hasLiveMouth = true;
+    speakerEmoRef = String(speakerEmotion || "").trim().toLowerCase();
   });
 
   $effect(() => {
@@ -491,6 +506,27 @@
         const baseHipsY = hipsNode?.position?.y || 0;
         const baseHipsX = hipsNode?.position?.x || 0;
         const saccadeCtrl = createSaccadeController();
+        const reflexCtrl = createPresenceReflex();
+        const quatDamper = createQuatDamper(14);
+        const dampedBones = [
+          ["hips", hipsNode],
+          ["spine", spineNode],
+          ["chest", chestNode],
+          ["neck", neckNode],
+          ["head", headNode],
+          ["lShoulder", lShoulder],
+          ["rShoulder", rShoulder],
+          ["lUpperArm", lUpperArm],
+          ["rUpperArm", rUpperArm],
+          ["lLowerArm", lLowerArm],
+          ["rLowerArm", rLowerArm],
+          ["lUpperLeg", lUpperLeg],
+          ["rUpperLeg", rUpperLeg],
+          ["lLowerLeg", lLowerLeg],
+          ["rLowerLeg", rLowerLeg],
+          ["lFoot", lFoot],
+          ["rFoot", rFoot],
+        ].filter(([, node]) => Boolean(node));
 
         // Lazy load optional user-uploaded .vrma mocap clips (cached in browser IndexedDB)
         let mixer = null;
@@ -550,7 +586,7 @@
         let idleGazeX = 0;
         let idleGazeY = 0;
         let nextIdleGazeAt = performance.now() + 2600;
-        const exprState = { happy: 0, relaxed: 0, surprised: 0, angry: 0, sad: 0 };
+        const exprState = { happy: 0, relaxed: 0, surprised: 0, angry: 0, sad: 0, wink: 0 };
         greetUntil = performance.now() + 900;
 
         // Active LLM avatar_action gesture state
@@ -559,6 +595,8 @@
         let activeActUntil = 0;
         let activeEmo = "";
         let activeEmoUntil = 0;
+        let activeActToken = 0;
+        let currentJumpY = 0;
 
         // Server-hosted animation library (jarvis-voice -> /api/avatar/animations)
         let serverAnimByTag = {};
@@ -574,11 +612,87 @@
         let activeMixamoUntil = 0;
         let activeMixamoDur = 0;
 
+        function buildCuratedAnimMap(data) {
+          const map = {};
+          const rawByTag = data?.by_tag && typeof data.by_tag === "object" ? data.by_tag : {};
+          for (const [k, list] of Object.entries(rawByTag)) {
+            if (Array.isArray(list)) map[k] = [...list];
+          }
+          const items = Array.isArray(data?.items) ? data.items : [];
+          const names = items.map((it) => String(it?.name || "")).filter(Boolean);
+          const pickMatches = (preferred, fallbackPatterns) => {
+            const out = [];
+            for (const exact of preferred) {
+              const found = names.find((n) => n.toLowerCase() === exact.toLowerCase());
+              if (found && !out.includes(found)) out.push(found);
+            }
+            for (const pat of fallbackPatterns) {
+              for (const n of names) {
+                if (pat.test(n) && !out.includes(n)) out.push(n);
+              }
+            }
+            return out;
+          };
+          const sitList = pickMatches(
+            ["Sitting.fbx", "Sitting_Idle.fbx", "Male_Sitting_Pose.fbx", "Female_Sitting_Pose.fbx", "Crouch_Idle.fbx"],
+            [/^sitting/i, /^crouch_idle/i],
+          );
+          if (sitList.length) map.sit = sitList.slice(0, 5);
+          const runList = pickMatches(
+            ["Jogging.fbx", "Fast_Run.fbx", "Standard_Run.fbx", "Idle_To_Running.fbx"],
+            [/^jog_forward/i, /^running/i],
+          );
+          if (runList.length) map.run = runList.slice(0, 4);
+          const pushList = pickMatches(
+            ["Push_Up.fbx", "Plank.fbx", "Situps.fbx"],
+            [/push_up/i, /plank/i],
+          );
+          if (pushList.length) map.pushup = pushList.slice(0, 3);
+          const flipList = pickMatches(
+            ["Backflip.fbx", "Front_Flip.fbx", "Cartwheel.fbx", "Kip_Up.fbx"],
+            [/backflip/i, /front_flip/i],
+          );
+          if (flipList.length) map.flip = flipList.slice(0, 4);
+          const aimList = pickMatches(
+            ["Aim_Pistol.fbx", "Aiming_Gun.fbx", "Shooting_Arrow.fbx", "Ninja_Idle.fbx"],
+            [/^aim/i, /shooting_arrow/i],
+          );
+          if (aimList.length) map.aim = aimList.slice(0, 4);
+          const stretchList = pickMatches(
+            ["Arm_Stretching.fbx", "Neck_Stretching.fbx", "Yawn.fbx"],
+            [/stretch/i],
+          );
+          if (stretchList.length) map.stretch = stretchList.slice(0, 3);
+          return map;
+        }
+
+        function prewarmCoreClips() {
+          const coreTags = ["jump", "dance", "wave", "sit", "fight", "flip"];
+          let idx = 0;
+          const next = () => {
+            if (disposed || idx >= coreTags.length) return;
+            const tag = coreTags[idx++];
+            const list = serverAnimByTag[tag];
+            const first = Array.isArray(list) && list.length > 0 ? list[0] : "";
+            if (!first || serverClipCache.has(first)) {
+              next();
+              return;
+            }
+            loadServerClip(first)
+              .catch(() => {})
+              .finally(() => {
+                if (!disposed) setTimeout(next, 180);
+              });
+          };
+          next();
+        }
+
         fetch("/api/avatar/animations")
           .then((r) => (r.ok ? r.json() : null))
           .then((data) => {
-            if (!disposed && data?.by_tag && typeof data.by_tag === "object") {
-              serverAnimByTag = data.by_tag;
+            if (!disposed && data) {
+              serverAnimByTag = buildCuratedAnimMap(data);
+              setTimeout(() => { if (!disposed) prewarmCoreClips(); }, 1200);
             }
           })
           .catch(() => {});
@@ -614,8 +728,6 @@
           throw new Error("unsupported clip");
         }
 
-        const SHOWCASE_ACTIONS = new Set(["fight", "dance", "jump", "spin", "bow", "cheer"]);
-        let queuedShowcase = null;
         let activeMixamoFile = "";
         let activeMixamoMinDy = 0;
         let activeMixamoMaxDy = 0;
@@ -636,8 +748,60 @@
           } catch {}
         }
 
+        function activateServerEntry(action, picked, entry, queueWaitMs = 0) {
+          const tNow = performance.now();
+          if (entry.kind === "fbx") {
+            activeAct = action;
+            activeActStart = tNow;
+            activeMixamo = entry.clip;
+            activeMixamoFile = picked;
+            activeMixamoStart = tNow;
+            activeMixamoDur = action === "dance"
+              ? 8000
+              : action === "sit"
+                ? 5200
+                : action === "pushup"
+                  ? 4400
+                  : action === "run"
+                    ? 3600
+                    : Math.max(1200, entry.clip.duration * 1000);
+            activeMixamoUntil = tNow + activeMixamoDur;
+            activeMixamoMinDy = 0;
+            activeMixamoMaxDy = 0;
+            activeActUntil = activeMixamoUntil;
+            logAvatarEvent("clip_started", {
+              action,
+              clip_file: picked,
+              clip_kind: "fbx",
+              clip_dur_ms: Math.round(activeMixamoDur),
+              mapped_bones: entry.clip.mappedCount || 0,
+              queue_wait_ms: Math.round(queueWaitMs),
+            });
+          } else if (entry.kind === "vrma") {
+            activeAct = action;
+            activeActStart = tNow;
+            vrmaActions[`srv:${picked}`] = entry.action;
+            const prevAct = currentVrmaSlot ? vrmaActions[currentVrmaSlot] : null;
+            entry.action.reset().setEffectiveWeight(1).play();
+            if (prevAct && prevAct !== entry.action) prevAct.crossFadeTo(entry.action, 0.3, true);
+            currentVrmaSlot = `srv:${picked}`;
+            activeMixamo = null;
+            activeMixamoFile = picked;
+            activeMixamoUntil = tNow + (action === "dance" ? 8000 : Math.max(1200, entry.duration * 1000));
+            activeActUntil = activeMixamoUntil;
+            logAvatarEvent("clip_started", {
+              action,
+              clip_file: picked,
+              clip_kind: "vrma",
+              clip_dur_ms: Math.round(activeMixamoUntil - tNow),
+              queue_wait_ms: Math.round(queueWaitMs),
+            });
+          }
+        }
+
         function startActionNow(action, emotion, queueWaitMs = 0) {
           const now = performance.now();
+          const token = ++activeActToken;
           if (action && action !== "none") {
             if (action === "come_closer") {
               userZoom = 0.72;
@@ -648,8 +812,6 @@
               if (applyFramingFn) applyFramingFn(frameRef);
               logAvatarEvent("action_camera", { action, queue_wait_ms: queueWaitMs });
             } else {
-              activeAct = action;
-              activeActStart = now;
               const durMap = {
                 jump: 950,
                 spin: 1100,
@@ -661,57 +823,64 @@
                 laugh: 2400,
                 shrug: 1800,
                 cheer: 2400,
+                sit: 5200,
+                run: 3600,
+                pushup: 4400,
+                flip: 2100,
+                aim: 2800,
+                stretch: 3200,
               };
               const dur = durMap[action] || 1200;
-              activeActUntil = now + dur;
-
               const candidates = serverAnimByTag[action];
               if (vrm && Array.isArray(candidates) && candidates.length > 0) {
-                const picked = candidates[Math.floor(Math.random() * candidates.length)];
-                loadServerClip(picked)
-                  .then((entry) => {
-                    if (disposed || !entry) return;
-                    const tNow = performance.now();
-                    if (entry.kind === "fbx") {
-                      activeMixamo = entry.clip;
-                      activeMixamoFile = picked;
-                      activeMixamoStart = tNow;
-                      activeMixamoDur = action === "dance" ? 8000 : Math.max(1200, entry.clip.duration * 1000);
-                      activeMixamoUntil = tNow + activeMixamoDur;
-                      activeMixamoMinDy = 0;
-                      activeMixamoMaxDy = 0;
-                      activeActUntil = activeMixamoUntil;
-                      logAvatarEvent("clip_started", {
-                        action,
-                        clip_file: picked,
-                        clip_kind: "fbx",
-                        clip_dur_ms: Math.round(activeMixamoDur),
-                        mapped_bones: entry.clip.mappedCount || 0,
-                        queue_wait_ms: Math.round(queueWaitMs),
-                      });
-                    } else if (entry.kind === "vrma") {
-                      vrmaActions[`srv:${picked}`] = entry.action;
-                      const prevAct = currentVrmaSlot ? vrmaActions[currentVrmaSlot] : null;
-                      entry.action.reset().setEffectiveWeight(1).play();
-                      if (prevAct && prevAct !== entry.action) prevAct.crossFadeTo(entry.action, 0.3, true);
-                      currentVrmaSlot = `srv:${picked}`;
-                      activeMixamo = null;
-                      activeMixamoFile = picked;
-                      activeMixamoUntil = tNow + (action === "dance" ? 8000 : Math.max(1200, entry.duration * 1000));
-                      activeActUntil = activeMixamoUntil;
-                      logAvatarEvent("clip_started", {
-                        action,
-                        clip_file: picked,
-                        clip_kind: "vrma",
-                        clip_dur_ms: Math.round(activeMixamoUntil - tNow),
-                        queue_wait_ms: Math.round(queueWaitMs),
-                      });
-                    }
-                  })
-                  .catch((err) => {
-                    logAvatarEvent("clip_error", { action, clip_file: picked, error: String(err?.message || err) });
-                  });
+                const preferredPool = action === "sit" || action === "run" || action === "pushup" || action === "flip" || action === "aim" || action === "stretch"
+                  ? candidates.slice(0, 3)
+                  : candidates;
+                const cachedPick = preferredPool.find((f) => serverClipCache.has(f));
+                const picked = cachedPick || preferredPool[Math.floor(Math.random() * preferredPool.length)];
+                if (serverClipCache.has(picked)) {
+                  activateServerEntry(action, picked, serverClipCache.get(picked), queueWaitMs);
+                } else {
+                  // Subtle anticipation poise during brief network load so we never snap mid-air
+                  activeAct = "anticipation";
+                  activeActStart = now;
+                  activeActUntil = now + 450;
+                  let settled = false;
+                  const deadline = setTimeout(() => {
+                    if (settled || disposed || token !== activeActToken) return;
+                    settled = true;
+                    activeAct = action;
+                    activeActStart = performance.now();
+                    activeActUntil = activeActStart + dur;
+                    logAvatarEvent("clip_started", {
+                      action,
+                      clip_file: "procedural_timeout",
+                      clip_kind: "procedural",
+                      clip_dur_ms: dur,
+                      queue_wait_ms: Math.round(queueWaitMs),
+                    });
+                  }, 450);
+                  loadServerClip(picked)
+                    .then((entry) => {
+                      if (settled || disposed || !entry || token !== activeActToken) return;
+                      settled = true;
+                      clearTimeout(deadline);
+                      activateServerEntry(action, picked, entry, performance.now() - now);
+                    })
+                    .catch((err) => {
+                      if (settled || disposed || token !== activeActToken) return;
+                      settled = true;
+                      clearTimeout(deadline);
+                      activeAct = action;
+                      activeActStart = performance.now();
+                      activeActUntil = activeActStart + dur;
+                      logAvatarEvent("clip_error", { action, clip_file: picked, error: String(err?.message || err) });
+                    });
+                }
               } else {
+                activeAct = action;
+                activeActStart = now;
+                activeActUntil = now + dur;
                 logAvatarEvent("clip_started", {
                   action,
                   clip_file: "procedural",
@@ -724,7 +893,7 @@
           }
           if (emotion && emotion !== "neutral") {
             activeEmo = emotion;
-            activeEmoUntil = now + 4000;
+            activeEmoUntil = now + 4200;
           } else if (emotion === "neutral") {
             activeEmo = "";
             activeEmoUntil = 0;
@@ -732,29 +901,7 @@
         }
 
         triggerGestureFn = (action, emotion) => {
-          const now = performance.now();
-          if (
-            action
-            && SHOWCASE_ACTIONS.has(action)
-            && (stateRef === "thinking" || stateRef === "speaking")
-          ) {
-            queuedShowcase = {
-              action,
-              emotion,
-              queuedAt: now,
-              speechPreview: String(lastSpeechText || "").slice(0, 80),
-            };
-            if (emotion && emotion !== "neutral") {
-              activeEmo = emotion;
-              activeEmoUntil = now + 6000;
-            }
-            logAvatarEvent("action_queued", {
-              action,
-              emotion: emotion || "",
-              speech_preview: queuedShowcase.speechPreview,
-            });
-            return;
-          }
+          // Execute immediately on command/tag arrival instead of freezing until speech ends
           startActionNow(action, emotion, 0);
         };
         if (pendingAction) {
@@ -807,8 +954,9 @@
               minX = -limit;
               maxX = limit;
             }
+            const mixamoPlaying = Boolean(activeMixamo && now < activeMixamoUntil && !reduceMotion);
             const speed = fullStageRef ? 0.72 : 0.42;
-            const canRoam = st === "idle" || st === "mute" || st === "off";
+            const canRoam = (st === "idle" || st === "mute" || st === "off") && !activeAct && !mixamoPlaying;
 
             if (roamActive && canRoam) {
               // Clamp target immediately if user opened a side wing drawer
@@ -852,21 +1000,7 @@
               shadowMesh.position.x = walkX;
             }
 
-            // Wait for speech/thinking to finish before launching showcase actions
-            if (queuedShowcase) {
-              const waitMs = now - queuedShowcase.queuedAt;
-              const finishedTurn = st === "idle" || st === "mute" || st === "off";
-              if (finishedTurn || waitMs > 12000) {
-                const q = queuedShowcase;
-                queuedShowcase = null;
-                logAvatarEvent("action_dequeued", {
-                  action: q.action,
-                  queue_wait_ms: Math.round(waitMs),
-                  timed_out: !finishedTurn,
-                });
-                startActionNow(q.action, q.emotion, waitMs);
-              }
-            }
+            const reflex = reflexCtrl.update(st, dt, reduceMotion);
 
             // Active LLM gesture progress
             let actNow = "";
@@ -885,6 +1019,9 @@
               actP = Math.max(0, Math.min(1, (now - activeActStart) / Math.max(1, activeActUntil - activeActStart)));
               if (actNow === "jump") {
                 actJumpY = Math.sin(actP * Math.PI) * 0.48;
+              } else if (actNow === "flip") {
+                actJumpY = Math.sin(actP * Math.PI) * 0.52;
+                actSpinYaw = Math.PI * 2 * (actP < 0.5 ? 2 * actP * actP : 1 - Math.pow(-2 * actP + 2, 2) / 2);
               } else if (actNow === "spin") {
                 const ease = actP < 0.5 ? 2 * actP * actP : 1 - Math.pow(-2 * actP + 2, 2) / 2;
                 actSpinYaw = Math.PI * 2 * ease;
@@ -903,20 +1040,23 @@
               activeAct = "";
             }
 
+            const wantJumpY = mixamoPlaying ? 0 : actJumpY;
+            currentJumpY += (wantJumpY - currentJumpY) * Math.min(1, dt * 16);
+
             if (shadowMesh) {
-              const shS = Math.max(0.5, 1 - actJumpY * 1.1);
+              const shS = Math.max(0.5, 1 - currentJumpY * 1.1);
               shadowMesh.scale.set(shS, shS, 1);
             }
 
-            const mixamoPlaying = Boolean(activeMixamo && now < activeMixamoUntil && !reduceMotion);
             if (modelRoot) {
               modelRoot.position.x = walkX;
-              modelRoot.position.y = baseModelY + (mixamoPlaying ? 0 : actJumpY);
+              modelRoot.position.y = baseModelY + currentJumpY;
               const wantZ = promptRef && !reduceMotion ? 0.14 : 0;
               approachZ += (wantZ - approachZ) * Math.min(1, dt * 4.2);
               modelRoot.position.z = approachZ;
               const targetRootYaw = baseYaw + facingYaw + userYaw + actSpinYaw;
-              modelRoot.rotation.y += (targetRootYaw - modelRoot.rotation.y) * Math.min(1, dt * (actNow === "spin" ? 24 : 10));
+              const yawRate = actNow === "spin" || actNow === "flip" ? 24 : 10 * reflex.turnSpeedBoost;
+              modelRoot.rotation.y += (targetRootYaw - modelRoot.rotation.y) * Math.min(1, dt * yawRate);
               modelRoot.rotation.x += (userPitch - modelRoot.rotation.x) * Math.min(1, dt * 10);
             }
 
@@ -954,7 +1094,7 @@
               : computeContrapposto(elapsed, walkBlend, musicRef, nightRef);
 
             const mixamoWeight = mixamoPlaying
-              ? Math.min(1, (now - activeMixamoStart) / 280, (activeMixamoUntil - now) / 300)
+              ? Math.min(1, (now - activeMixamoStart) / 320, (activeMixamoUntil - now) / 380)
               : 0;
             if (!mixamoPlaying && activeMixamo) {
               logAvatarEvent("clip_finished", {
@@ -973,7 +1113,7 @@
               currentVrmaSlot = "";
             }
 
-            if (!usingVrma && mixamoWeight < 0.95) {
+            if (!usingVrma) {
               vrm.humanoid?.resetNormalizedPose?.();
               // Procedural humanoid stride + ankle pitch + hip/chest counter-twist
               const actDance = actNow === "dance" ? 1 : 0;
@@ -981,7 +1121,16 @@
               const actLaugh = actNow === "laugh" ? 1 : 0;
               const actShrug = actNow === "shrug" ? Math.sin(Math.min(1, actP * 3) * Math.PI * 0.5) * (actP > 0.72 ? (1 - actP) / 0.28 : 1) : 0;
               const actCheer = actNow === "cheer" ? 1 : 0;
+              const actSit = actNow === "sit" ? 1 : 0;
+              const actRun = actNow === "run" ? 1 : 0;
+              const actPushup = actNow === "pushup" ? 1 : 0;
+              const actFlip = actNow === "flip" ? 1 : 0;
+              const actAim = actNow === "aim" ? 1 : 0;
+              const actStretch = actNow === "stretch" ? 1 : 0;
+              const actAnticipate = actNow === "anticipation" ? 1 : 0;
               const danceBeat = actT * 7.2;
+              const runPhase = actT * 11.0;
+              const pushPress = 0.5 + 0.5 * Math.sin(actT * 4.2);
               const dStepL = Math.max(0, Math.sin(danceBeat));
               const dStepR = Math.max(0, -Math.sin(danceBeat));
               const dBounce = Math.abs(Math.sin(danceBeat)) * 0.11;
@@ -991,31 +1140,35 @@
                 hipsNode.position.x = baseHipsX + life.hipX + actDance * Math.sin(danceBeat * 0.5) * 0.08;
                 hipsNode.position.y = baseHipsY
                   + Math.abs(Math.cos(walkPhase)) * 0.022 * walkBlend
+                  + Math.abs(Math.cos(runPhase)) * 0.038 * actRun
                   - actDance * dBounce
+                  - actSit * 0.34
+                  - actPushup * (0.28 + pushPress * 0.10)
+                  - actAnticipate * 0.08
                   + actCheer * Math.abs(Math.sin(actT * 9)) * 0.04;
                 hipsNode.rotation.z = life.hipRoll + actDance * Math.sin(danceBeat * 0.5) * 0.14;
-                hipsNode.rotation.y = life.hipYaw + Math.sin(walkPhase) * 0.08 * walkBlend + actFight * Math.sin(actT * 6) * 0.28;
+                hipsNode.rotation.y = life.hipYaw + Math.sin(walkPhase) * 0.08 * walkBlend + actFight * Math.sin(actT * 6) * 0.28 - actAim * 0.22;
               }
               if (lUpperLeg && rUpperLeg) {
-                const stride = Math.sin(walkPhase) * 0.42 * walkBlend;
-                const crouch = actNow === "jump" && (actP < 0.16 || actP > 0.84) ? -0.28 : 0;
-                lUpperLeg.rotation.x = stride + crouch - life.kneeL * 0.5 - actDance * (0.18 + dStepL * 0.42) - actFight * 0.18;
-                rUpperLeg.rotation.x = -stride + crouch - life.kneeR * 0.5 - actDance * (0.18 + dStepR * 0.42) + actFight * 0.12;
-                lUpperLeg.rotation.z = actDance * (0.08 + dStepL * 0.12);
-                rUpperLeg.rotation.z = -actDance * (0.08 + dStepR * 0.12);
+                const stride = Math.sin(walkPhase) * 0.42 * walkBlend + Math.sin(runPhase) * 0.68 * actRun;
+                const crouch = (actNow === "jump" && (actP < 0.16 || actP > 0.84)) || actAnticipate ? -0.28 : 0;
+                lUpperLeg.rotation.x = stride + crouch - life.kneeL * 0.5 - actDance * (0.18 + dStepL * 0.42) - actFight * 0.18 - actSit * 1.18 - actPushup * 0.28 - actFlip * 0.55;
+                rUpperLeg.rotation.x = -stride + crouch - life.kneeR * 0.5 - actDance * (0.18 + dStepR * 0.42) + actFight * 0.12 - actSit * 1.18 - actPushup * 0.28 - actFlip * 0.55;
+                lUpperLeg.rotation.z = actDance * (0.08 + dStepL * 0.12) + actSit * 0.10;
+                rUpperLeg.rotation.z = -actDance * (0.08 + dStepR * 0.12) - actSit * 0.10;
               }
               if (lLowerLeg && rLowerLeg) {
-                const kCrouch = actNow === "jump" && (actP < 0.16 || actP > 0.84) ? 0.52 : 0;
-                lLowerLeg.rotation.x = Math.max(0, -Math.sin(walkPhase)) * 0.56 * walkBlend + kCrouch + life.kneeL + actDance * (0.30 + dStepL * 0.65) + actFight * 0.24;
-                rLowerLeg.rotation.x = Math.max(0, Math.sin(walkPhase)) * 0.56 * walkBlend + kCrouch + life.kneeR + actDance * (0.30 + dStepR * 0.65) + actFight * 0.16;
+                const kCrouch = (actNow === "jump" && (actP < 0.16 || actP > 0.84)) || actAnticipate ? 0.52 : 0;
+                lLowerLeg.rotation.x = Math.max(0, -Math.sin(walkPhase)) * 0.56 * walkBlend + Math.max(0, -Math.sin(runPhase)) * 0.92 * actRun + kCrouch + life.kneeL + actDance * (0.30 + dStepL * 0.65) + actFight * 0.24 + actSit * 1.24 + actPushup * 0.48 + actFlip * 0.85;
+                rLowerLeg.rotation.x = Math.max(0, Math.sin(walkPhase)) * 0.56 * walkBlend + Math.max(0, Math.sin(runPhase)) * 0.92 * actRun + kCrouch + life.kneeR + actDance * (0.30 + dStepR * 0.65) + actFight * 0.16 + actSit * 1.24 + actPushup * 0.48 + actFlip * 0.85;
               }
               if (lFoot && rFoot) {
-                lFoot.rotation.x = -Math.cos(walkPhase) * 0.18 * walkBlend - actDance * dStepL * 0.25;
-                rFoot.rotation.x = Math.cos(walkPhase) * 0.18 * walkBlend - actDance * dStepR * 0.25;
+                lFoot.rotation.x = -Math.cos(walkPhase) * 0.18 * walkBlend - actDance * dStepL * 0.25 - actSit * 0.08;
+                rFoot.rotation.x = Math.cos(walkPhase) * 0.18 * walkBlend - actDance * dStepR * 0.25 - actSit * 0.08;
               }
 
               // Natural 3-phalanx finger curl (index -> pinky) + thumb opposition, blending to fist clench
-              const fistAmt = Math.max(actFist, actFight);
+              const fistAmt = Math.max(actFist, actFight, actAim * 0.85);
               for (const f of fingerPhalanges) {
                 const curl = fistAmt > 0.05 ? f.base + fistAmt * (1.28 - f.base) : f.base;
                 f.n.rotation.z = f.s * curl;
@@ -1027,29 +1180,38 @@
               if (lThumbDist) lThumbDist.rotation.z = THUMB_RELAX.distalZ - fistAmt * 0.65;
               if (rThumbDist) rThumbDist.rotation.z = -THUMB_RELAX.distalZ + fistAmt * 0.65;
 
-              // Subtle shoulder breathing lift + shrug / laugh
-              if (lShoulder) lShoulder.rotation.z = life.shoulderLift + actShrug * 0.32 + actLaugh * Math.abs(Math.sin(actT * 14)) * 0.08;
-              if (rShoulder) rShoulder.rotation.z = -life.shoulderLift - actShrug * 0.32 - actLaugh * Math.abs(Math.sin(actT * 14)) * 0.08;
+              // Subtle shoulder breathing lift + reflex perk + shrug / laugh
+              if (lShoulder) lShoulder.rotation.z = life.shoulderLift + reflex.shoulderLift + actShrug * 0.32 + actLaugh * Math.abs(Math.sin(actT * 14)) * 0.08;
+              if (rShoulder) rShoulder.rotation.z = -life.shoulderLift - reflex.shoulderLift - actShrug * 0.32 - actLaugh * Math.abs(Math.sin(actT * 14)) * 0.08;
 
-              // Arms: relaxed idle + walking swing + elbow lag + speaking gestures + thinking pose + wave/fist/jump/dance/fight/shrug/cheer
+              // Arms: relaxed idle + walking swing + elbow lag + speaking gestures + thinking pose + actions
               const speakGesture = st === "speaking" && !reduceMotion ? 1 : 0;
               const thinkPose = st === "thinking" && !reduceMotion ? 1 : 0;
-              const jumpArm = actNow === "jump" ? Math.sin(actP * Math.PI) * 0.42 : 0;
-              const armSwing = Math.sin(walkPhase) * 0.34 * walkBlend;
+              const jumpArm = actNow === "jump" || actFlip ? Math.sin(actP * Math.PI) * 0.42 : 0;
+              const armSwing = Math.sin(walkPhase) * 0.34 * walkBlend + Math.sin(runPhase) * 0.72 * actRun;
               const elbowLag = Math.max(0, Math.sin(walkPhase - 0.55)) * 0.28 * walkBlend;
               if (lUpperArm) {
-                if (actCheer) {
-                  lUpperArm.rotation.z = -0.35 + Math.sin(actT * 9) * 0.14;
-                  lUpperArm.rotation.x = -0.2;
+                if (actCheer || actStretch) {
+                  lUpperArm.rotation.z = actStretch ? -0.52 + Math.sin(actT * 2.4) * 0.08 : -0.35 + Math.sin(actT * 9) * 0.14;
+                  lUpperArm.rotation.x = actStretch ? -0.32 : -0.2;
                 } else if (actDance) {
                   lUpperArm.rotation.z = 0.72 + Math.sin(danceBeat) * 0.52;
                   lUpperArm.rotation.x = -0.45 + Math.cos(danceBeat) * 0.38;
                 } else if (actFight) {
                   lUpperArm.rotation.z = 0.62;
                   lUpperArm.rotation.x = -0.82 - Math.max(0, fightHit) * 0.65;
+                } else if (actAim) {
+                  lUpperArm.rotation.z = 0.72;
+                  lUpperArm.rotation.x = -0.78;
+                } else if (actPushup) {
+                  lUpperArm.rotation.z = 0.48;
+                  lUpperArm.rotation.x = -0.95 - pushPress * 0.30;
                 } else if (actShrug > 0.05) {
                   lUpperArm.rotation.z = 1.40 - actShrug * 0.48;
                   lUpperArm.rotation.x = -actShrug * 0.22;
+                } else if (actSit) {
+                  lUpperArm.rotation.z = 1.24;
+                  lUpperArm.rotation.x = -0.28;
                 } else {
                   lUpperArm.rotation.z = 1.40 - life.armSwayZ - jumpArm - speakGesture * (0.14 + Math.abs(Math.sin(elapsed * 3.1)) * 0.16) - actFist * 0.32;
                   lUpperArm.rotation.x = -armSwing + life.armSwayX - speakGesture * (0.18 + Math.sin(elapsed * 2.6) * 0.16) - actFist * 0.52;
@@ -1059,18 +1221,27 @@
                 if (actWave) {
                   rUpperArm.rotation.z = 0.45;
                   rUpperArm.rotation.x = -0.25;
-                } else if (actCheer) {
-                  rUpperArm.rotation.z = 0.35 - Math.sin(actT * 9) * 0.14;
-                  rUpperArm.rotation.x = -0.2;
+                } else if (actCheer || actStretch) {
+                  rUpperArm.rotation.z = actStretch ? 0.52 - Math.sin(actT * 2.4) * 0.08 : 0.35 - Math.sin(actT * 9) * 0.14;
+                  rUpperArm.rotation.x = actStretch ? -0.32 : -0.2;
                 } else if (actDance) {
                   rUpperArm.rotation.z = -0.72 + Math.sin(danceBeat) * 0.52;
                   rUpperArm.rotation.x = -0.45 - Math.cos(danceBeat) * 0.38;
                 } else if (actFight) {
                   rUpperArm.rotation.z = -0.62;
                   rUpperArm.rotation.x = -0.82 - Math.max(0, -fightHit) * 0.72;
+                } else if (actAim) {
+                  rUpperArm.rotation.z = -0.22;
+                  rUpperArm.rotation.x = -1.48;
+                } else if (actPushup) {
+                  rUpperArm.rotation.z = -0.48;
+                  rUpperArm.rotation.x = -0.95 - pushPress * 0.30;
                 } else if (actShrug > 0.05) {
                   rUpperArm.rotation.z = -1.40 + actShrug * 0.48;
                   rUpperArm.rotation.x = -actShrug * 0.22;
+                } else if (actSit) {
+                  rUpperArm.rotation.z = -1.24;
+                  rUpperArm.rotation.x = -0.28;
                 } else {
                   rUpperArm.rotation.z = -1.40 + life.armSwayZ + jumpArm + speakGesture * (0.14 + Math.abs(Math.cos(elapsed * 2.8)) * 0.16) + thinkPose * 0.24 + actFist * 0.36;
                   rUpperArm.rotation.x = armSwing - life.armSwayX - speakGesture * (0.18 + Math.cos(elapsed * 2.9) * 0.16) - thinkPose * 0.42 - actFist * 0.68;
@@ -1083,12 +1254,24 @@
                 } else if (actFight) {
                   lLowerArm.rotation.z = 0.22;
                   lLowerArm.rotation.y = -(1.25 - Math.max(0, fightHit) * 0.95);
+                } else if (actRun) {
+                  lLowerArm.rotation.z = 0.12;
+                  lLowerArm.rotation.y = -1.28;
+                } else if (actPushup) {
+                  lLowerArm.rotation.z = 0.18;
+                  lLowerArm.rotation.y = -(0.35 + pushPress * 0.72);
+                } else if (actAim) {
+                  lLowerArm.rotation.z = 0.16;
+                  lLowerArm.rotation.y = -1.15;
                 } else if (actShrug > 0.05) {
                   lLowerArm.rotation.z = 0.08 + actShrug * 0.25;
                   lLowerArm.rotation.y = -(0.22 + actShrug * 0.95);
-                } else if (actCheer) {
+                } else if (actCheer || actStretch) {
                   lLowerArm.rotation.z = 0.22;
                   lLowerArm.rotation.y = -0.18;
+                } else if (actSit) {
+                  lLowerArm.rotation.z = 0.10;
+                  lLowerArm.rotation.y = -0.58;
                 } else {
                   lLowerArm.rotation.z = 0.08 + speakGesture * 0.14 + actFist * 0.26;
                   lLowerArm.rotation.y = -(0.22 + elbowLag + speakGesture * (0.28 + Math.sin(elapsed * 3.4) * 0.22) + actFist * 0.65);
@@ -1104,33 +1287,37 @@
                 } else if (actFight) {
                   rLowerArm.rotation.z = -0.22;
                   rLowerArm.rotation.y = 1.25 - Math.max(0, -fightHit) * 0.95;
+                } else if (actRun) {
+                  rLowerArm.rotation.z = -0.12;
+                  rLowerArm.rotation.y = 1.28;
+                } else if (actPushup) {
+                  rLowerArm.rotation.z = -0.18;
+                  rLowerArm.rotation.y = 0.35 + pushPress * 0.72;
+                } else if (actAim) {
+                  rLowerArm.rotation.z = -0.04;
+                  rLowerArm.rotation.y = 0.10;
                 } else if (actShrug > 0.05) {
                   rLowerArm.rotation.z = -0.08 - actShrug * 0.25;
                   rLowerArm.rotation.y = 0.22 + actShrug * 0.95;
-                } else if (actCheer) {
+                } else if (actCheer || actStretch) {
                   rLowerArm.rotation.z = -0.22;
                   rLowerArm.rotation.y = 0.18;
+                } else if (actSit) {
+                  rLowerArm.rotation.z = -0.10;
+                  rLowerArm.rotation.y = 0.58;
                 } else {
                   rLowerArm.rotation.z = -0.08 - speakGesture * 0.14 - thinkPose * 0.22 - actFist * 0.32;
                   rLowerArm.rotation.y = 0.22 + elbowLag + speakGesture * (0.28 + Math.cos(elapsed * 3.2) * 0.22) + thinkPose * 0.56 + actFist * 0.85;
                 }
               }
 
-              // Breathing + spine counter-balance + chest counter-twist + prompt lean + bow + dance/laugh
+              // Breathing + spine counter-balance + chest counter-twist + prompt lean + reflex + actions
               if (spineNode) {
-                spineNode.rotation.x = life.chestPitch + (st === "listening" || promptRef ? 0.036 : 0) + walkBlend * 0.04 + actBowX + actFist * 0.10 + actFight * 0.16 - actLaugh * Math.abs(Math.sin(actT * 14)) * 0.12;
+                spineNode.rotation.x = life.chestPitch + reflex.chestPitch + reflex.spinePitch + (st === "listening" || promptRef ? 0.036 : 0) + walkBlend * 0.04 + actRun * 0.16 + actBowX + actFist * 0.10 + actFight * 0.16 + actPushup * 0.52 - actStretch * 0.18 - actLaugh * Math.abs(Math.sin(actT * 14)) * 0.12;
                 spineNode.rotation.z = life.spineRoll + actDance * Math.sin(danceBeat * 0.5 + 0.6) * 0.12;
               }
               if (chestNode) {
-                chestNode.rotation.y = life.chestYaw - Math.sin(walkPhase) * 0.06 * walkBlend + actDance * Math.cos(danceBeat * 0.5) * 0.22 + actFight * fightHit * 0.28;
-              }
-            }
-
-            if (mixamoWeight > 0.001 && activeMixamo) {
-              const mxRes = applyMixamoToVrm(activeMixamo, vrm, (now - activeMixamoStart) / 1000, mixamoWeight, THREE, baseHipsY);
-              if (mxRes && typeof mxRes.hipsDeltaY === "number") {
-                if (mxRes.hipsDeltaY < activeMixamoMinDy) activeMixamoMinDy = mxRes.hipsDeltaY;
-                if (mxRes.hipsDeltaY > activeMixamoMaxDy) activeMixamoMaxDy = mxRes.hipsDeltaY;
+                chestNode.rotation.y = life.chestYaw - Math.sin(walkPhase) * 0.06 * walkBlend - Math.sin(runPhase) * 0.10 * actRun + actDance * Math.cos(danceBeat * 0.5) * 0.22 + actFight * fightHit * 0.28 + actAim * 0.20;
               }
             }
 
@@ -1154,13 +1341,13 @@
               ? Math.sin(elapsed * 10) * 0.055
               : 0;
             const targetYaw = gaze.headYaw + actHeadShake;
-            const targetPitch = gaze.headPitch + (st === "listening" ? 0.05 : st === "thinking" ? -0.08 : 0) + nodWave + actHeadNod + actBowX * 0.45 + life.headBob;
-            const targetTilt = speechSample ? speechSample.headTilt : 0;
+            const targetPitch = gaze.headPitch + reflex.headPitch + (st === "listening" ? 0.05 : st === "thinking" ? -0.08 : 0) + nodWave + actHeadNod + actBowX * 0.45 + life.headBob;
+            const targetTilt = (speechSample ? speechSample.headTilt : 0) + reflex.headRoll;
             curHeadYaw += (targetYaw - curHeadYaw) * Math.min(1, dt * 5.8);
             curHeadPitch += (targetPitch - curHeadPitch) * Math.min(1, dt * 5.8);
 
             const gazeWeight = Math.max(0, 1 - mixamoWeight);
-            if (gazeWeight > 0.05) {
+            if (!usingVrma && gazeWeight > 0.05) {
               if (neckNode) {
                 neckNode.rotation.y = curHeadYaw * 0.58 * gazeWeight;
                 neckNode.rotation.x = curHeadPitch * 0.58 * gazeWeight;
@@ -1170,6 +1357,24 @@
                 headNode.rotation.y = curHeadYaw * 0.42 * gazeWeight;
                 headNode.rotation.x = (curHeadPitch * 0.42 + (st === "speaking" && !reduceMotion ? Math.sin(elapsed * 6.5) * 0.022 : 0)) * gazeWeight;
                 headNode.rotation.z = targetTilt * 0.5 * gazeWeight;
+              }
+            }
+
+            // Continuous shortest-path quaternion damping across all tracked bones prevents 1-frame snaps
+            if (!usingVrma) {
+              for (const [bName, bNode] of dampedBones) {
+                quatDamper.step(bName, bNode.quaternion, dt, bNode.quaternion);
+              }
+            }
+
+            if (mixamoWeight > 0.001 && activeMixamo) {
+              const mxRes = applyMixamoToVrm(activeMixamo, vrm, (now - activeMixamoStart) / 1000, mixamoWeight, THREE, baseHipsY);
+              for (const [bName, bNode] of dampedBones) {
+                quatDamper.sync(bName, bNode.quaternion);
+              }
+              if (mxRes && typeof mxRes.hipsDeltaY === "number") {
+                if (mxRes.hipsDeltaY < activeMixamoMinDy) activeMixamoMinDy = mxRes.hipsDeltaY;
+                if (mxRes.hipsDeltaY > activeMixamoMaxDy) activeMixamoMaxDy = mxRes.hipsDeltaY;
               }
             }
             if (lookTarget) {
@@ -1182,49 +1387,55 @@
                 try { em.setValue(name, Math.max(0, Math.min(1, val))); } catch {}
               };
 
-              setSafe("blink", gaze.blink);
-
-              // Alive expressions blended smoothly per state + LLM avatar_action emotion + punctuation
-              const emoOverride = activeEmo && now < activeEmoUntil ? activeEmo : "";
+              // Alive expressions blended smoothly per state + LLM avatar_action + speaker LED emotion + punctuation
+              const emoOverride = activeEmo && now < activeEmoUntil ? activeEmo : speakerEmoRef;
               const greeting = now < greetUntil;
-              const wantHappy = emoOverride === "happy" || actWave || actNow === "dance" || actNow === "laugh" || actNow === "cheer" ? 0.85 : greeting ? 0.68 : st === "speaking" ? 0.22 : 0;
-              const wantRelaxed = emoOverride === "relaxed" || actNow === "shrug" ? 0.75 : st === "thinking" ? 0.28 : st === "idle" && !greeting && !emoOverride ? (nightRef ? 0.34 : 0.18) : 0;
-              const wantSurprised = emoOverride === "surprised" ? 0.82 : (speechSample ? speechSample.browRaise : 0) || (st === "listening" ? 0.14 : 0);
-              const wantAngry = emoOverride === "angry" || actFist > 0.2 || actNow === "fight" ? 0.75 : 0;
+              const wantHappy = emoOverride === "happy" || actWave || actNow === "dance" || actNow === "laugh" || actNow === "cheer" || actNow === "flip" ? 0.85 : greeting ? 0.68 : st === "speaking" ? 0.22 : 0;
+              const wantRelaxed = emoOverride === "relaxed" || emoOverride === "calm" || actNow === "shrug" || actNow === "sit" || actNow === "stretch" ? 0.75 : st === "thinking" ? 0.28 : st === "idle" && !greeting && !emoOverride ? (nightRef ? 0.34 : 0.18) : 0;
+              const wantSurprised = emoOverride === "surprised" || emoOverride === "excited" ? 0.82 : Math.max(speechSample ? speechSample.browRaise : 0, reflex.surprisedBoost) || (st === "listening" ? 0.14 : 0);
+              const wantAngry = emoOverride === "angry" || actFist > 0.2 || actNow === "fight" || actNow === "aim" ? 0.75 : 0;
               const wantSad = emoOverride === "sad" ? 0.75 : 0;
+              const wantWink = emoOverride === "wink" || emoOverride === "sarcastic" ? 0.85 : 0;
 
               exprState.happy += (wantHappy - exprState.happy) * Math.min(1, dt * 6);
               exprState.relaxed += (wantRelaxed - exprState.relaxed) * Math.min(1, dt * 5);
               exprState.surprised += (wantSurprised - exprState.surprised) * Math.min(1, dt * 7);
               exprState.angry += (wantAngry - exprState.angry) * Math.min(1, dt * 7);
               exprState.sad += (wantSad - exprState.sad) * Math.min(1, dt * 6);
+              exprState.wink += (wantWink - exprState.wink) * Math.min(1, dt * 8);
 
+              if (exprState.wink > 0.1) {
+                setSafe("blink", 0);
+                setSafe("blinkLeft", gaze.blink);
+                setSafe("blinkRight", Math.max(gaze.blink, exprState.wink));
+              } else {
+                setSafe("blinkLeft", 0);
+                setSafe("blinkRight", 0);
+                setSafe("blink", gaze.blink);
+              }
               setSafe("happy", exprState.happy);
               setSafe("relaxed", exprState.relaxed);
               setSafe("surprised", exprState.surprised);
               setSafe("angry", exprState.angry);
               setSafe("sad", exprState.sad);
 
-              // Text-driven viseme lip-sync (falls back to rhythmic syllable synth when no text)
+              // Audio-envelope-driven lip-sync modulated by text visemes
               const wantSpeak = st === "speaking" && !reduceMotion;
-              if (wantSpeak && speechSample) {
-                curMouth += (speechSample.aa - curMouth) * Math.min(1, dt * 18);
-                setSafe("aa", curMouth * 0.90);
-                setSafe("ih", speechSample.ih * 0.85);
-                setSafe("ou", speechSample.ou * 0.85);
-                setSafe("ee", speechSample.ee * 0.85);
-                setSafe("oh", speechSample.oh * 0.85);
+              if (wantSpeak) {
+                const lips = computeAudioLipSync(speechSample, mouthRef, hasLiveMouth, elapsed);
+                curMouth += (lips.aa - curMouth) * Math.min(1, dt * 18);
+                setSafe("aa", curMouth);
+                setSafe("ih", lips.ih);
+                setSafe("ou", lips.ou);
+                setSafe("ee", lips.ee);
+                setSafe("oh", lips.oh);
               } else {
-                const pauseGate = Math.sin(elapsed * 2.1) > -0.68 ? 1 : 0.15;
-                const env = wantSpeak
-                  ? Math.max(0, (Math.sin(elapsed * 11.4) * 0.55 + Math.sin(elapsed * 19.2) * 0.35 + 0.32) * pauseGate)
-                  : 0;
-                curMouth += (Math.min(1, env) - curMouth) * Math.min(1, dt * 16);
-                setSafe("aa", curMouth * 0.85);
-                setSafe("ih", wantSpeak ? Math.max(0, Math.sin(elapsed * 7.8)) * 0.32 * pauseGate : 0);
-                setSafe("ou", wantSpeak ? Math.max(0, Math.cos(elapsed * 5.9)) * 0.24 * pauseGate : 0);
-                setSafe("ee", wantSpeak ? Math.max(0, Math.sin(elapsed * 9.3 + 1.1)) * 0.22 * pauseGate : 0);
-                setSafe("oh", wantSpeak ? Math.max(0, Math.cos(elapsed * 4.7 + 0.5)) * 0.20 * pauseGate : 0);
+                curMouth += (0 - curMouth) * Math.min(1, dt * 18);
+                setSafe("aa", curMouth);
+                setSafe("ih", 0);
+                setSafe("ou", 0);
+                setSafe("ee", 0);
+                setSafe("oh", 0);
               }
             }
 

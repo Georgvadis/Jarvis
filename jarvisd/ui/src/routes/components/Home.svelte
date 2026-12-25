@@ -131,6 +131,8 @@
   let avatar3dTick = $state(0);
   let avatar3dFailed = $state(false);
   let avatarAction = $state(S.avatar_action || null);
+  let mouthLevel = $state(Number(S.speaker?.mouth) || 0);
+  let speakerEmotion = $state(String(S.speaker?.face_emotion || ""));
   let radialOpen = $state(false);
   let radialPos = $state({ x: 50, y: 50 });
   let waveCanvas = $state();
@@ -241,7 +243,13 @@
       const h = c.height;
       const rgb = COLOR_RGB[Number(activeProfile?.color || 1)] || COLOR_RGB[1];
       const activeVoice = orbState === "speaking" || orbState === "listening" || isTalking;
-      const amp = activeVoice ? 9.5 : promptOpen ? 4.5 : 3.0;
+      const amp = orbState === "speaking"
+        ? 4.0 + Math.max(0.25, mouthLevel) * 9.0
+        : activeVoice
+          ? 9.5
+          : promptOpen
+            ? 4.5
+            : 3.0;
       const speed = activeVoice ? 8.0 : 2.1;
 
       ctx.clearRect(0, 0, w, h);
@@ -320,6 +328,8 @@
     isTalking = Boolean(S.speaker?.talking);
     orbState = readOrb().state;
     avatarAction = S.avatar_action || null;
+    mouthLevel = Number(S.speaker?.mouth) || 0;
+    speakerEmotion = String(S.speaker?.face_emotion || "");
     lastAnswer = readLastAnswer();
     chat?.refresh();
   }
@@ -624,6 +634,8 @@
             {roamBounds}
             {avatarAction}
             speechText={lastAnswer.text}
+            {mouthLevel}
+            {speakerEmotion}
             musicPlaying={Boolean(ambActive || liveItems.some((i) => i.id === "music"))}
             promptFocused={isPromptExpanded}
             isNight={Boolean(S.settings?.night_now)}

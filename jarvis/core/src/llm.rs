@@ -17,9 +17,9 @@ pub const GROK_TEXT_MODEL: &str = "grok-4.7";
 pub const GEMINI_TEXT_MODEL: &str = "gemini-3.1-flash-lite";
 pub const GEMINI_FALLBACK_MODELS: &[&str] = &[
     "gemini-3.1-flash-lite",
+    "gemini-3.5-flash-lite",
     "gemini-3-flash-preview",
     "gemini-3.6-flash",
-    "gemini-3.5-flash-lite",
 ];
 
 pub fn memory_available(host: &Host, settings: &Settings, provider: &str) -> bool {
@@ -332,8 +332,8 @@ fn gemini_stream_client(proxy: Option<&crate::vpn::Proxy>) -> Result<reqwest::Cl
         .user_agent(crate::net::user_agent())
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(8))
-        .timeout(Duration::from_secs(18));
+        .connect_timeout(Duration::from_millis(3500))
+        .timeout(Duration::from_secs(14));
     if let Some((ref socks, ref user, ref pass)) = tun_key {
         let p = reqwest::Proxy::all(format!("socks5h://{socks}"))
             .map_err(|e| e.to_string())?
@@ -375,6 +375,7 @@ pub async fn ask_gemini_stream(
     instructions: &str,
     history: &[Turn],
     text: &str,
+    tools: &Tools,
     defs: &[Value],
     gemini_pool: Option<&crate::gemini_pool::GeminiPool>,
     delta_tx: tokio::sync::mpsc::UnboundedSender<String>,
@@ -404,115 +405,218 @@ pub async fn ask_gemini_stream(
         return Err("Все ключи Gemini в лимите".into());
     }
     let temp = adaptive_temperature(text, &p.reply_style);
-    let mut contents: Vec<Value> = history
+    let mut base_contents: Vec<Value> = history
         .iter()
         .map(|t| json!({"role": if t.role == "assistant" { "model" } else { "user" }, "parts": [{"text": t.content}]}))
         .collect();
-    contents.push(json!({"role": "user", "parts": [{"text": text}]}));
-    let skip_tools = is_fast_local_eligible(text) && !has_avatar_gesture_hint(text);
+    base_contents.push(json!({"role": "user", "parts": [{"text": text}]}));
+    let skip_tools = (is_fast_local_eligible(text) && !has_avatar_gesture_hint(text))
+        || crate::classic_voice::is_pure_avatar_gesture_turn(text);
     let declarations = if skip_tools { Vec::new() } else { crate::gemini::declarations(defs) };
+    let compound_or_timer = crate::music::has_compound_or_timer_clause(&crate::fastcmd::norm_text(text));
 
     let mut last_err = String::from("Все ключи Gemini в лимите");
     for (key, key_index, model) in cands {
-        let mut body = json!({
-            "contents": contents,
-            "systemInstruction": {"parts": [{"text": instructions}]},
-            "generationConfig": gemini_generation_config(&model, temp)
-        });
-        if !declarations.is_empty() {
-            body["tools"] = json!([{"functionDeclarations": declarations}]);
-        }
-        let url = format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse&key={key}");
-        let mut resp = match client.post(&url).json(&body).send().await {
-            Ok(r) => r,
-            Err(e) => {
-                last_err = format!("Gemini stream: {e}");
-                continue;
+        let mut round_contents = base_contents.clone();
+        let mut music_turn = crate::music::MusicTurnTracker::default();
+        let mut last_tool_result: Option<String> = None;
+        let mut executed_any_tool = false;
+        let mut sent_any = false;
+        let mut round_failed_before_side_effect = false;
+
+        for _round in 0..3 {
+            let mut body = json!({
+                "contents": round_contents,
+                "systemInstruction": {"parts": [{"text": instructions}]},
+                "generationConfig": gemini_generation_config(&model, temp)
+            });
+            if !declarations.is_empty() {
+                body["tools"] = json!([{"functionDeclarations": declarations}]);
             }
-        };
-        if resp.status().as_u16() == 400 && body["generationConfig"].get("thinkingConfig").is_some() {
-            let err_txt = resp.text().await.unwrap_or_default();
-            if gemini_should_retry_without_thinking(&err_txt) {
-                body = gemini_without_thinking(&body);
-                resp = match client.post(&url).json(&body).send().await {
-                    Ok(r) => r,
-                    Err(e) => {
-                        last_err = format!("Gemini stream: {e}");
-                        continue;
+            let url = format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse&key={key}");
+            let mut resp = match client.post(&url).json(&body).send().await {
+                Ok(r) => r,
+                Err(e) => {
+                    last_err = format!("Gemini stream: {e}");
+                    if !executed_any_tool && !sent_any {
+                        round_failed_before_side_effect = true;
+                        break;
                     }
-                };
-            } else {
-                last_err = format!("Gemini stream HTTP 400: {}", err_txt.chars().take(180).collect::<String>());
+                    if let Some(fallback) = last_tool_result.filter(|v| !v.trim().is_empty()) {
+                        let _ = delta_tx.send(fallback.clone());
+                        return Ok(AskReply { text: fallback, close_dialog: false, final_streamed: true });
+                    }
+                    return Err(last_err);
+                }
+            };
+            if resp.status().as_u16() == 400 && body["generationConfig"].get("thinkingConfig").is_some() {
+                let err_txt = resp.text().await.unwrap_or_default();
+                if gemini_should_retry_without_thinking(&err_txt) {
+                    body = gemini_without_thinking(&body);
+                    resp = match client.post(&url).json(&body).send().await {
+                        Ok(r) => r,
+                        Err(e) => {
+                            last_err = format!("Gemini stream: {e}");
+                            if !executed_any_tool && !sent_any {
+                                round_failed_before_side_effect = true;
+                                break;
+                            }
+                            return Err(last_err);
+                        }
+                    };
+                } else {
+                    last_err = format!("Gemini stream HTTP 400: {}", err_txt.chars().take(180).collect::<String>());
+                    if let Some(pool) = gemini_pool {
+                        let failure = crate::voice_error::classify("gemini", crate::voice_error::Stage::Connect, &last_err, None, false);
+                        let _ = pool.record_failure(&key, key_index, &model, &failure, crate::gemini_pool::now_unix(), &tz);
+                    }
+                    if !executed_any_tool && !sent_any {
+                        round_failed_before_side_effect = true;
+                        break;
+                    }
+                    return Err(last_err);
+                }
+            }
+            if !resp.status().is_success() {
+                let status_code = resp.status().as_u16();
+                last_err = format!("Gemini stream HTTP {status_code}");
                 if let Some(pool) = gemini_pool {
                     let failure = crate::voice_error::classify("gemini", crate::voice_error::Stage::Connect, &last_err, None, false);
                     let _ = pool.record_failure(&key, key_index, &model, &failure, crate::gemini_pool::now_unix(), &tz);
                 }
-                continue;
-            }
-        }
-        if !resp.status().is_success() {
-            let status_code = resp.status().as_u16();
-            last_err = format!("Gemini stream HTTP {status_code}");
-            if let Some(pool) = gemini_pool {
-                let failure = crate::voice_error::classify("gemini", crate::voice_error::Stage::Connect, &last_err, None, false);
-                let _ = pool.record_failure(&key, key_index, &model, &failure, crate::gemini_pool::now_unix(), &tz);
-            }
-            continue;
-        }
-        let mut stream = resp.bytes_stream();
-        let mut buf = String::new();
-        let mut full = String::new();
-        let mut sent_any = false;
-        while let Some(chunk) = stream.next().await {
-            let chunk = match chunk {
-                Ok(c) => c,
-                Err(e) => {
-                    last_err = format!("Gemini stream read: {e}");
+                if !executed_any_tool && !sent_any {
+                    round_failed_before_side_effect = true;
                     break;
                 }
-            };
-            buf.push_str(&String::from_utf8_lossy(&chunk));
-            while let Some(pos) = buf.find('\n') {
-                let line = buf[..pos].trim().to_string();
-                buf.drain(..=pos);
-                let Some(data) = line.strip_prefix("data:").map(str::trim) else {
-                    continue;
+                return Err(last_err);
+            }
+            let mut stream = resp.bytes_stream();
+            let mut buf = String::new();
+            let mut full = String::new();
+            let mut model_parts: Vec<Value> = Vec::new();
+            let mut round_calls: Vec<Call> = Vec::new();
+            while let Some(chunk) = stream.next().await {
+                let chunk = match chunk {
+                    Ok(c) => c,
+                    Err(e) => {
+                        last_err = format!("Gemini stream read: {e}");
+                        break;
+                    }
                 };
-                if data.is_empty() || data == "[DONE]" {
-                    continue;
-                }
-                let Ok(val) = serde_json::from_str::<Value>(data) else {
-                    continue;
-                };
-                if let Some(parts) = val.pointer("/candidates/0/content/parts").and_then(Value::as_array) {
-                    for part in parts {
-                        if part.get("functionCall").is_some() {
-                            return Err("tool_call".into());
-                        }
-                        if let Some(t) = part.get("text").and_then(Value::as_str)
-                            && !t.is_empty()
-                        {
-                            full.push_str(t);
-                            if delta_tx.send(t.to_string()).is_ok() {
-                                sent_any = true;
+                buf.push_str(&String::from_utf8_lossy(&chunk));
+                while let Some(pos) = buf.find('\n') {
+                    let line = buf[..pos].trim().to_string();
+                    buf.drain(..=pos);
+                    let Some(data) = line.strip_prefix("data:").map(str::trim) else {
+                        continue;
+                    };
+                    if data.is_empty() || data == "[DONE]" {
+                        continue;
+                    }
+                    let Ok(val) = serde_json::from_str::<Value>(data) else {
+                        continue;
+                    };
+                    if let Some(parts) = val.pointer("/candidates/0/content/parts").and_then(Value::as_array) {
+                        for part in parts {
+                            if part.get("thought").and_then(Value::as_bool) == Some(true) {
+                                model_parts.push(part.clone());
+                                continue;
+                            }
+                            if let Some(c) = part.get("functionCall").filter(|v| v.is_object()) {
+                                model_parts.push(part.clone());
+                                round_calls.push(Call {
+                                    name: c["name"].as_str().unwrap_or("").to_string(),
+                                    arguments: c["args"].to_string(),
+                                    id: c["id"].as_str().unwrap_or("").to_string(),
+                                });
+                                continue;
+                            }
+                            if let Some(t) = part.get("text").and_then(Value::as_str)
+                                && !t.is_empty()
+                            {
+                                model_parts.push(part.clone());
+                                if round_calls.is_empty() {
+                                    full.push_str(t);
+                                    if delta_tx.send(t.to_string()).is_ok() {
+                                        sent_any = true;
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-        }
-        if !full.trim().is_empty() {
-            if let Some(pool) = gemini_pool {
-                pool.record_success(&key, &model);
+            if round_calls.is_empty() {
+                if !full.trim().is_empty() {
+                    if let Some(pool) = gemini_pool {
+                        pool.record_success(&key, &model);
+                    }
+                    let close_dialog = music_turn.should_close(&full);
+                    return Ok(AskReply {
+                        text: full,
+                        close_dialog,
+                        final_streamed: sent_any,
+                    });
+                }
+                if let Some(fallback) = last_tool_result.filter(|v| !v.trim().is_empty()) {
+                    if !sent_any {
+                        let _ = delta_tx.send(fallback.clone());
+                        sent_any = true;
+                    }
+                    if let Some(pool) = gemini_pool {
+                        pool.record_success(&key, &model);
+                    }
+                    return Ok(AskReply {
+                        text: fallback.clone(),
+                        close_dialog: music_turn.should_close(&fallback),
+                        final_streamed: sent_any,
+                    });
+                }
+                if last_err.is_empty() || last_err == "Все ключи Gemini в лимите" {
+                    last_err = "Gemini stream: пустой ответ".into();
+                }
+                if !executed_any_tool && !sent_any {
+                    round_failed_before_side_effect = true;
+                    break;
+                }
+                return Err(last_err);
             }
-            return Ok(AskReply {
-                text: full,
-                close_dialog: false,
-                final_streamed: sent_any,
-            });
+            round_contents.push(json!({"role": "model", "parts": model_parts}));
+            let mut fn_parts = Vec::with_capacity(round_calls.len());
+            for call in round_calls {
+                executed_any_tool = true;
+                let result = run_tool(tools, defs, &call).await?;
+                music_turn.observe_tool(&call.name, &call.arguments, &result);
+                if !result.trim().is_empty() {
+                    last_tool_result = Some(result.clone());
+                }
+                let mut value = json!({"name": call.name, "response": {"result": result}});
+                if !call.id.is_empty() {
+                    value["id"] = call.id.into();
+                }
+                fn_parts.push(json!({"functionResponse": value}));
+            }
+            if !compound_or_timer
+                && !crate::music::wants_keep_talking(text)
+                && let Some(title) = music_turn.can_instant_close()
+            {
+                let msg = crate::humanize::music_start_reply(&format!("Включил «{title}»."), &p.name, "", s.is_night());
+                if !sent_any {
+                    let _ = delta_tx.send(msg.clone());
+                }
+                if let Some(pool) = gemini_pool {
+                    pool.record_success(&key, &model);
+                }
+                return Ok(AskReply {
+                    text: msg,
+                    close_dialog: true,
+                    final_streamed: true,
+                });
+            }
+            round_contents.push(json!({"role": "user", "parts": fn_parts}));
         }
-        if last_err.is_empty() || last_err == "Все ключи Gemini в лимите" {
-            last_err = "Gemini stream: пустой ответ".into();
+        if !round_failed_before_side_effect {
+            break;
         }
     }
     Err(last_err)
@@ -676,15 +780,20 @@ async fn ask_cloud_provider(
                         for (i, cand) in cands.iter().enumerate() {
                             let mut cand_body = body_with_search.as_ref().unwrap_or(&body_no_search).clone();
                             cand_body["generationConfig"] = gemini_generation_config(&cand.model, temp);
+                            let req_timeout = if i + 1 < cands.len() {
+                                Duration::from_secs(15)
+                            } else {
+                                Duration::from_secs(60)
+                            };
                             let attempt = match provider
-                                .request(id, json!({"op": "text", "key": &cand.key, "model": &cand.model, "body": &cand_body}), Duration::from_secs(60))
+                                .request(id, json!({"op": "text", "key": &cand.key, "model": &cand.model, "body": &cand_body}), req_timeout)
                                 .await
                             {
                                 Ok(val) => Ok(val),
                                 Err(err) if gemini_should_retry_without_thinking(&err) => {
                                     let no_think = gemini_without_thinking(&cand_body);
                                     provider
-                                        .request(id, json!({"op": "text", "key": &cand.key, "model": &cand.model, "body": &no_think}), Duration::from_secs(60))
+                                        .request(id, json!({"op": "text", "key": &cand.key, "model": &cand.model, "body": &no_think}), req_timeout)
                                         .await
                                 }
                                 Err(err) if use_web && gemini_should_retry_without_search(&err) => {
@@ -692,7 +801,7 @@ async fn ask_cloud_provider(
                                     let mut no_search = body_no_search.clone();
                                     no_search["generationConfig"] = gemini_generation_config(&cand.model, temp);
                                     provider
-                                        .request(id, json!({"op": "text", "key": &cand.key, "model": &cand.model, "body": &no_search}), Duration::from_secs(60))
+                                        .request(id, json!({"op": "text", "key": &cand.key, "model": &cand.model, "body": &no_search}), req_timeout)
                                         .await
                                 }
                                 Err(err) => Err(err),
@@ -906,12 +1015,17 @@ fn has_avatar_gesture_hint(text: &str) -> bool {
         "помаш", "махай", "махни", "кулак", "прыг", "подпрыг", "поклон",
         "покрут", "крут", "кивн", "покачай", "подойд", "ближе", "отойд",
         "дальше", "улыбн", "разозл", "удив", "груст", "жест", "анимац", "эмоц",
+        "сядь", "садис", "присяд", "беги", "побеж", "отжим", "отожм",
+        "кувыр", "сальто", "стреля", "прицел", "растяж", "выгни",
+        "танц", "станц", "потанц", "боевой",
     ];
     HINTS.iter().any(|kw| low.contains(kw))
 }
 
 fn local_ollama_schemas_for_text(defs: &[Value], text: &str) -> Vec<Value> {
-    if is_fast_local_eligible(text) && !has_avatar_gesture_hint(text) {
+    if (is_fast_local_eligible(text) && !has_avatar_gesture_hint(text))
+        || crate::classic_voice::is_pure_avatar_gesture_turn(text)
+    {
         return Vec::new();
     }
     local_ollama_schemas(defs)
@@ -1886,10 +2000,21 @@ fn decode(id:&str,response:&Value)->Result<(String,Vec<Call>),String>{
         ];
         assert!(local_ollama_schemas_for_text(&defs, "Как дела?").is_empty());
         assert!(local_ollama_schemas_for_text(&defs, "Да, второй.").is_empty());
-        let gesture = local_ollama_schemas_for_text(&defs, "помаши рукой");
-        assert!(gesture.iter().any(|s| s["function"]["name"] == "avatar_action"));
+        assert!(local_ollama_schemas_for_text(&defs, "помаши рукой").is_empty());
+        let compound = local_ollama_schemas_for_text(&defs, "включи музыку и помаши рукой");
+        assert!(compound.iter().any(|s| s["function"]["name"] == "avatar_action"));
         assert_eq!(local_ollama_schemas_for_text(&defs, "поставь таймер на 5 минут").len(), 3);
         assert_eq!(local_ollama_schemas_for_text(&defs, "включи музыку и поставь таймер").len(), 3);
+    }
+
+    #[test]
+    fn gemini_fallback_order_prefers_lite_before_flash_36() {
+        let lite_idx = GEMINI_FALLBACK_MODELS.iter().position(|m| *m == "gemini-3.5-flash-lite").unwrap();
+        let flash36_idx = GEMINI_FALLBACK_MODELS.iter().position(|m| *m == "gemini-3.6-flash").unwrap();
+        assert!(lite_idx < flash36_idx);
+        let p = Profile { avatar_3d_frame: "full".into(), ..Default::default() };
+        assert!(p.has_3d_avatar());
+        assert!(!Profile::default().has_3d_avatar());
     }
 
     #[test]

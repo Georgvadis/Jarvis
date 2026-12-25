@@ -125,6 +125,11 @@ export async function loadMixamoClip(buffer, THREE, FBXLoader) {
   };
 }
 
+export function smoothWeight(w) {
+  const c = Math.max(0, Math.min(1, Number(w) || 0));
+  return c * c * (3 - 2 * c);
+}
+
 /**
  * Official Pixiv Mixamo -> VRM normalized bone quaternion formula.
  * @param {any} parentRestWorld
@@ -143,7 +148,7 @@ export function retargetMixamoQuaternion(parentRestWorld, mixLocalQuat, restRotI
 
 /**
  * Evaluate a loaded Mixamo clip at timeSec and slerp onto VRM normalized bones,
- * including scaled vertical hips motion for squats, jumps, and sitting.
+ * including loop-seam crossfade and scaled vertical hips motion for squats, jumps, and sitting.
  * @param {any} clipState
  * @param {any} vrm
  * @param {number} timeSec
@@ -153,12 +158,47 @@ export function retargetMixamoQuaternion(parentRestWorld, mixLocalQuat, restRotI
  */
 export function applyMixamoToVrm(clipState, vrm, timeSec, weight, THREE, baseVrmHipsY) {
   if (!clipState || !vrm?.humanoid || weight <= 0.001) return;
-  const clampedW = Math.max(0, Math.min(1, weight));
+  const sw = smoothWeight(weight);
   const isVrm0 = vrm?.meta?.metaVersion === "0";
-  clipState.action.time = ((timeSec % clipState.duration) + clipState.duration) % clipState.duration;
-  clipState.mixer.update(0);
+  const dur = Math.max(0.1, Number(clipState.duration) || 1);
+  const localT = ((timeSec % dur) + dur) % dur;
+  const loopBlend = Math.min(0.28, dur * 0.25);
+  const needLoopCrossfade = timeSec >= dur && dur > 0.6 && localT < loopBlend;
 
-  const targetLocal = new THREE.Quaternion();
+  const targetLocal = clipState._targetLocal || (clipState._targetLocal = new THREE.Quaternion());
+  const tailCache = clipState._tailCache || (clipState._tailCache = new Map());
+  let tailHipsDy = 0;
+
+  const refY = Number(baseVrmHipsY) > 0.1 ? Number(baseVrmHipsY) : 0.9;
+  const mixHips = clipState.bones.get("Hips");
+  const computeHipsDy = () => {
+    if (!mixHips || clipState.mixHipsRestY <= 0.01) return 0;
+    const hipsScale = refY / clipState.mixHipsRestY;
+    const rawDeltaY = (mixHips.position.y - clipState.mixHipsRestY) * hipsScale;
+    return Math.max(-0.65, Math.min(0.85, rawDeltaY));
+  };
+
+  if (needLoopCrossfade) {
+    const tailT = Math.max(0, Math.min(dur - 0.001, dur - loopBlend + localT));
+    clipState.action.time = tailT;
+    clipState.mixer.update(0);
+    for (const [mixKey] of Object.entries(MIXAMO_TO_VRM)) {
+      const mixBone = clipState.bones.get(mixKey);
+      const rest = clipState.restData.get(mixKey);
+      if (!mixBone || !rest) continue;
+      let q = tailCache.get(mixKey);
+      if (!q) {
+        q = new THREE.Quaternion();
+        tailCache.set(mixKey, q);
+      }
+      retargetMixamoQuaternion(rest.parentRestWorld, mixBone.quaternion, rest.restRotInv, isVrm0, q);
+    }
+    tailHipsDy = computeHipsDy();
+  }
+
+  clipState.action.time = localT;
+  clipState.mixer.update(0);
+  const loopU = needLoopCrossfade ? smoothWeight(localT / loopBlend) : 1;
 
   for (const [mixKey, vrmBoneName] of Object.entries(MIXAMO_TO_VRM)) {
     const mixBone = clipState.bones.get(mixKey);
@@ -167,18 +207,21 @@ export function applyMixamoToVrm(clipState, vrm, timeSec, weight, THREE, baseVrm
     if (!mixBone || !rest || !vrmBone) continue;
 
     retargetMixamoQuaternion(rest.parentRestWorld, mixBone.quaternion, rest.restRotInv, isVrm0, targetLocal);
-    vrmBone.quaternion.slerp(targetLocal, clampedW);
+    if (needLoopCrossfade) {
+      const tailQ = tailCache.get(mixKey);
+      if (tailQ) {
+        targetLocal.copy(tailQ).slerp(targetLocal, loopU);
+      }
+    }
+    vrmBone.quaternion.slerp(targetLocal, sw);
   }
 
-  const mixHips = clipState.bones.get("Hips");
   const vrmHips = vrm.humanoid.getNormalizedBoneNode?.("hips");
   let hipsDeltaY = 0;
   if (mixHips && vrmHips && clipState.mixHipsRestY > 0.01) {
-    const refY = Number(baseVrmHipsY) > 0.1 ? Number(baseVrmHipsY) : 0.9;
-    const hipsScale = refY / clipState.mixHipsRestY;
-    const rawDeltaY = (mixHips.position.y - clipState.mixHipsRestY) * hipsScale;
-    hipsDeltaY = Math.max(-0.65, Math.min(0.85, rawDeltaY));
-    vrmHips.position.y = refY + hipsDeltaY * clampedW;
+    const headDy = computeHipsDy();
+    hipsDeltaY = needLoopCrossfade ? tailHipsDy + (headDy - tailHipsDy) * loopU : headDy;
+    vrmHips.position.y = refY + hipsDeltaY * sw;
   }
   return { hipsDeltaY };
 }

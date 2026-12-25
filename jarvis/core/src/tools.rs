@@ -108,10 +108,12 @@ pub fn latest_avatar_action() -> Value {
 pub fn normalize_avatar_action_tag(tag: &str) -> Option<&'static str> {
     let low = tag.trim().to_lowercase();
     let core = low
-        .strip_prefix("avatar:")
+        .strip_prefix("avatar_action:")
+        .or_else(|| low.strip_prefix("avatar:"))
         .or_else(|| low.strip_prefix("action:"))
         .unwrap_or(&low)
-        .trim();
+        .trim()
+        .trim_matches(|c: char| matches!(c, '"' | '\'' | '«' | '»' | ',' | ';'));
     match core {
         "wave" => Some("wave"),
         "fist" => Some("fist"),
@@ -127,24 +129,57 @@ pub fn normalize_avatar_action_tag(tag: &str) -> Option<&'static str> {
         "laugh" => Some("laugh"),
         "shrug" => Some("shrug"),
         "cheer" => Some("cheer"),
+        "sit" => Some("sit"),
+        "run" => Some("run"),
+        "pushup" => Some("pushup"),
+        "flip" => Some("flip"),
+        "aim" => Some("aim"),
+        "stretch" => Some("stretch"),
+        _ => None,
+    }
+}
+
+pub fn face_emotion_for_avatar(action: &str, emotion: &str) -> Option<crate::led::FaceEmotion> {
+    match emotion.trim().to_lowercase().as_str() {
+        "happy" => return Some(crate::led::FaceEmotion::Happy),
+        "angry" => return Some(crate::led::FaceEmotion::Angry),
+        "surprised" => return Some(crate::led::FaceEmotion::Excited),
+        "sad" => return Some(crate::led::FaceEmotion::Sad),
+        "relaxed" => return Some(crate::led::FaceEmotion::Calm),
+        _ => {}
+    }
+    match action.trim().to_lowercase().as_str() {
+        "jump" | "dance" | "laugh" | "cheer" | "flip" | "run" => Some(crate::led::FaceEmotion::Happy),
+        "fight" | "fist" | "aim" => Some(crate::led::FaceEmotion::Angry),
+        "sit" | "shrug" | "stretch" | "bow" => Some(crate::led::FaceEmotion::Calm),
+        "wave" => Some(crate::led::FaceEmotion::Wink),
         _ => None,
     }
 }
 
 pub fn detect_avatar_action_from_user(text: &str) -> Option<(&'static str, &'static str)> {
-    let low = text.to_lowercase();
+    let low = text.to_lowercase().replace('ё', "е");
     const NEGATIONS: &[&str] = &[
         "не прыг", "не подпрыг", "не маш", "не махай", "не кланя",
         "не крут", "не сжима", "не подход", "не отход",
-        "не танц", "не дерис", "не бей", "не смей", "не хлопай", "don't ",
+        "не танц", "не дерис", "не бей", "не смей", "не хлопай",
+        "не садис", "не сядь", "не приседа", "не беги", "не бегай",
+        "не отжим", "не кувыр", "не стреля", "не целься", "не тянис",
+        "don't ",
     ];
     if NEGATIONS.iter().any(|neg| low.contains(neg)) {
         return None;
     }
     const RULES: &[(&[&str], &str, &str)] = &[
+        (&["отжим", "отожм", "отжат", "упор лежа", "планк", "pushup", "push-up", "push up"], "pushup", ""),
+        (&["кувыр", "сальто", "кульбит", "переворот через", "колесо", "backflip", "frontflip", "flip"], "flip", "happy"),
+        (&["стреля", "выстрел", "прицел", "целься", "куна", "сюрикен", "чидори", "райкири", "пистолет", "shoot", "aim"], "aim", "angry"),
+        (&["сядь", "садис", "присяд", "посид", "сделай сит", "позу лотоса", "поза лотоса", "sit"], "sit", "relaxed"),
+        (&["беги", "побеж", "пробеж", "бегом", "можешь бежать", "бег на месте", "run", "sprint", "jog"], "run", "happy"),
+        (&["растяж", "потян", "выгни", "разминк", "разомн", "stretch"], "stretch", "relaxed"),
         (&["танцуй", "станцуй", "потанцуй", "танец", "dance"], "dance", "happy"),
-        (&["дерис", "подерис", "боевой приём", "боевой прием", "ударь", "вдарь", "карат", "кунг", "fight", "punch", "kick"], "fight", "angry"),
-        (&["посмей", "рассмей", "посмеёмся", "laugh"], "laugh", "happy"),
+        (&["дерис", "подерис", "боевой прием", "ударь", "вдарь", "карат", "кунг", "fight", "punch", "kick"], "fight", "angry"),
+        (&["посмей", "рассмей", "посмеемся", "laugh"], "laugh", "happy"),
         (&["пожми плеч", "пожать плеч", "shrug"], "shrug", "relaxed"),
         (&["поаплодируй", "похлопай", "браво", "cheer", "clap"], "cheer", "happy"),
         (&["прыгн", "подпрыг", "попрыг", "прыгай", "прыжок", "jump"], "jump", "happy"),
@@ -1843,11 +1878,11 @@ impl Tools {
         defs.push(json!({
             "type": "function",
             "name": "avatar_action",
-            "description": "Выполнить физический жест или эмоцию 3D-персонажем на экране: помахать (wave), сжать кулак / боевая стойка (fist), подпрыгнуть (jump), поклониться (bow), покрутиться 360 (spin), станцевать (dance), боевые удары/приём (fight), посмеяться (laugh), пожать плечами (shrug), поаплодировать/порадоваться (cheer), кивнуть (nod), покачать головой (shake), подойти ближе (come_closer), отойти (step_back). Вызывай, когда пользователь просит действие или когда жест естественно дополняет ответ.",
+            "description": "Выполнить физический жест или эмоцию 3D-персонажем на экране: помахать (wave), сжать кулак / боевая стойка (fist), подпрыгнуть (jump), поклониться (bow), покрутиться 360 (spin), станцевать (dance), боевые удары/приём (fight), посмеяться (laugh), пожать плечами (shrug), поаплодировать/порадоваться (cheer), сесть/отдохнуть (sit), пробежаться (run), отжиматься (pushup), кувырок/сальто (flip), прицелиться/бросить кунай (aim), потянуться/размяться (stretch), кивнуть (nod), покачать головой (shake), подойти ближе (come_closer), отойти (step_back). Вызывай, когда пользователь просит действие или когда жест естественно дополняет ответ.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["wave", "fist", "jump", "bow", "spin", "dance", "fight", "laugh", "shrug", "cheer", "nod", "shake", "come_closer", "step_back", "none"], "description": "физическое действие 3D-аватара"},
+                    "action": {"type": "string", "enum": ["wave", "fist", "jump", "bow", "spin", "dance", "fight", "laugh", "shrug", "cheer", "sit", "run", "pushup", "flip", "aim", "stretch", "nod", "shake", "come_closer", "step_back", "none"], "description": "физическое действие 3D-аватара"},
                     "emotion": {"type": "string", "enum": ["", "happy", "angry", "surprised", "sad", "relaxed", "neutral"], "description": "эмоция лица (необязательно)"}
                 }
             }
@@ -1878,7 +1913,7 @@ impl Tools {
             let emotion = field("emotion");
             let valid_act = matches!(
                 action.as_str(),
-                "" | "none" | "wave" | "fist" | "jump" | "bow" | "spin" | "dance" | "fight" | "laugh" | "shrug" | "cheer" | "nod" | "shake" | "come_closer" | "step_back"
+                "" | "none" | "wave" | "fist" | "jump" | "bow" | "spin" | "dance" | "fight" | "laugh" | "shrug" | "cheer" | "sit" | "run" | "pushup" | "flip" | "aim" | "stretch" | "nod" | "shake" | "come_closer" | "step_back"
             );
             let valid_emo = matches!(
                 emotion.as_str(),
@@ -1888,6 +1923,11 @@ impl Tools {
                 return "Неизвестное действие или эмоция для 3D-аватара.".into();
             }
             record_avatar_action(&action, &emotion);
+            if let Some(leds) = &self.leds
+                && let Some(fe) = face_emotion_for_avatar(&action, &emotion)
+            {
+                leds.set_emotion(fe);
+            }
             return "Жест выполнен на экране.".into();
         }
         let ch = match name {
@@ -5255,5 +5295,26 @@ mod tests {
 
         trigger_avatar_tags_in_text("[jump] Прыгнул.");
         assert_eq!(latest_avatar_action()["action"], "jump");
+    }
+
+    #[test]
+    fn detect_new_body_actions_negations_and_led_emotions() {
+        assert_eq!(detect_avatar_action_from_user("А можешь сесть? Сядь."), Some(("sit", "relaxed")));
+        assert_eq!(detect_avatar_action_from_user("Сделай сит"), Some(("sit", "relaxed")));
+        assert_eq!(detect_avatar_action_from_user("А ты можешь бежать? Беги."), Some(("run", "happy")));
+        assert_eq!(detect_avatar_action_from_user("Покажи отжимания"), Some(("pushup", "")));
+        assert_eq!(detect_avatar_action_from_user("А сделай кувырок"), Some(("flip", "happy")));
+        assert_eq!(detect_avatar_action_from_user("Покажи, как ты стреляешь"), Some(("aim", "angry")));
+        assert_eq!(detect_avatar_action_from_user("Выгни"), Some(("stretch", "relaxed")));
+        assert_eq!(detect_avatar_action_from_user("Включи музыку и сядь"), Some(("sit", "relaxed")));
+        assert_eq!(detect_avatar_action_from_user("не садись"), None);
+        assert_eq!(detect_avatar_action_from_user("не беги"), None);
+        assert_eq!(detect_avatar_action_from_user("не стреляй"), None);
+        assert_eq!(detect_avatar_action_from_user("не отжимайся"), None);
+        assert_eq!(normalize_avatar_action_tag("avatar_action: \"sit\""), Some("sit"));
+        assert_eq!(face_emotion_for_avatar("jump", ""), Some(crate::led::FaceEmotion::Happy));
+        assert_eq!(face_emotion_for_avatar("aim", ""), Some(crate::led::FaceEmotion::Angry));
+        assert_eq!(face_emotion_for_avatar("sit", ""), Some(crate::led::FaceEmotion::Calm));
+        assert_eq!(face_emotion_for_avatar("wave", ""), Some(crate::led::FaceEmotion::Wink));
     }
 }

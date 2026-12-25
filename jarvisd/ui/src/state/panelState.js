@@ -45,8 +45,21 @@ export function applyJournal(data) {
   S.speaker.mic_why = data.mic_why || "";
   S.speaker.talking = data.talking;
   S.speaker.phase = data.phase || "";
+  if ("mouth" in data) S.speaker.mouth = Number(data.mouth) || 0;
+  if ("face_emotion" in data) S.speaker.face_emotion = data.face_emotion || "";
   if (data.volume >= 0) S.speaker.volume = data.volume;
   S.sys = data.sys || {};
+  if ("avatar_action" in data) S.avatar_action = data.avatar_action || null;
+  speaker.set(S);
+  return true;
+}
+
+export function applyVoicePulse(data) {
+  if (!data || !S?.speaker) return false;
+  S.speaker.talking = Boolean(data.talking);
+  S.speaker.phase = data.phase || "";
+  S.speaker.mouth = Number(data.mouth) || 0;
+  S.speaker.face_emotion = data.face_emotion || "";
   if ("avatar_action" in data) S.avatar_action = data.avatar_action || null;
   speaker.set(S);
   return true;

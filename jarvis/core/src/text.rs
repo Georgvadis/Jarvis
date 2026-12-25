@@ -23,6 +23,9 @@ impl Engine {
         self.tools.begin_user_turn();
         if let Some((act, emo)) = crate::tools::detect_avatar_action_from_user(command) {
             crate::tools::record_avatar_action(act, emo);
+            if let Some(fe) = crate::tools::face_emotion_for_avatar(act, emo) {
+                self.leds.set_emotion(fe);
+            }
         }
         if fastcmd::is_stop(command) {
             self.tools.stop_all_activities(Some(&self), true);
@@ -258,13 +261,18 @@ impl Engine {
             } else {
                 ""
             };
+            let whisper_hint = if p.has_3d_avatar() {
+                format!("{whisper_hint}{}", rules::AVATAR_3D_RULES)
+            } else {
+                whisper_hint.to_string()
+            };
             let base_rules = format!("{}{}", rules::TEXT_RULES, rules::BACKEND_RULES);
             let instructions = ModeManager::build_prompt(
                 &active_mode,
                 &self.instructions(&s, &p),
                 &base_rules,
                 &context,
-                whisper_hint,
+                &whisper_hint,
             );
             if active_mode == SpecialMode::Normal {
                 crate::llm::ask_with_pool(

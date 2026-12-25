@@ -354,6 +354,11 @@ impl Classic {
         context.tools.begin_user_turn();
         if let Some((act, emo)) = crate::tools::detect_avatar_action_from_user(command) {
             crate::tools::record_avatar_action(act, emo);
+            if let Some(leds) = &context.tools.leds
+                && let Some(fe) = crate::tools::face_emotion_for_avatar(act, emo)
+            {
+                leds.set_emotion(fe);
+            }
         }
         if crate::fastcmd::is_stop(command){
             context.pending_user_text.lock().unwrap().clear();
@@ -678,7 +683,8 @@ impl Classic {
                 && crate::chatgpt::signed_in(&context.settings.chatgpt)
                 && matches!(active_mode, SpecialMode::Normal | SpecialMode::Chat);
             let needs_tools = matches!(active_mode, SpecialMode::Normal | SpecialMode::Chat)
-                && !is_pure_social_or_face_turn(command);
+                && !is_pure_social_or_face_turn(command)
+                && !is_pure_avatar_gesture_turn(command);
             let ((extra, defs), prefetched_auth) = tokio::join!(
                 async {
                     if needs_tools {
@@ -710,6 +716,11 @@ impl Classic {
                 ""
             }
             .to_string();
+            let whisper_hint = if context.profile.has_3d_avatar() {
+                format!("{whisper_hint}{}", crate::rules::AVATAR_3D_RULES)
+            } else {
+                whisper_hint
+            };
             let whisper_hint = if is_night && !is_bedtime && !is_whisper {
                 format!("{whisper_hint}{night_hint}")
             } else {
@@ -811,6 +822,7 @@ impl Classic {
                     &sys_prompt,
                     &history,
                     text,
+                    &context.tools,
                     &defs,
                     context.gemini_pool.as_deref(),
                     delta_tx,
@@ -1045,7 +1057,7 @@ impl Classic {
         t_tts0: std::time::Instant,
         recorded_timing: &AtomicBool,
     ) -> Result<bool, String> {
-        const PREBUFFER_SAMPLES: usize = 6000; // 250 мс анти-джиттер буфер при 24 кГц
+        const PREBUFFER_SAMPLES: usize = 4800; // 200 мс анти-джиттер буфер при 24 кГц
         let client = fish_http_client(context.proxy.as_deref())?;
         let payload = json!({
             "text": text,
@@ -1517,7 +1529,6 @@ impl Classic {
         use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest, http::HeaderValue};
 
         if whisper
-            || context.settings.expressive_mode
             || (context.profile.tts_speed - 1.0).abs() > 0.02
             || context.profile.effective_tts_engine() != "fish-audio-tts"
         {
@@ -1570,12 +1581,76 @@ impl Classic {
         let mut rx = rx;
         let sent_any_text = Arc::new(AtomicBool::new(false));
         let sent_any_w = sent_any_text.clone();
-        let first_emotion: Arc<std::sync::Mutex<Option<crate::led::FaceEmotion>>> = Arc::new(std::sync::Mutex::new(None));
-        let first_emo_w = first_emotion.clone();
+        let emotion_cues: Arc<std::sync::Mutex<std::collections::VecDeque<(crate::led::FaceEmotion, Option<&'static str>)>>> =
+            Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
+        let emotion_cues_w = emotion_cues.clone();
         let writer = tokio::spawn(async move {
             let mut buf = String::new();
             let mut full = String::new();
             let mut sent_first = false;
+            let mut carried_emotion: Option<String> = None;
+            let handle_chunk = |chunk: &str,
+                                sent_first: &mut bool,
+                                carried_emotion: &mut Option<String>|
+             -> String {
+                crate::tools::trigger_avatar_tags_in_text(chunk);
+                let (chunk_segs, next_emo) =
+                    crate::sfx::parse_segments_with_default(chunk, carried_emotion.as_deref());
+                *carried_emotion = next_emo;
+                let mut spoken_parts: Vec<String> = Vec::new();
+                let mut cue: Option<(crate::led::FaceEmotion, Option<&'static str>)> = None;
+                for seg in chunk_segs {
+                    match seg {
+                        crate::sfx::Segment::Scene(scene) => {
+                            if let Some(amb) = &ctx.tools.ambient {
+                                let mapped = match scene.as_str() {
+                                    "tavern" | "fireplace" | "таверна" => Some("fireplace"),
+                                    "storm" | "rain" | "forest" | "шторм" | "лес" => Some("rain"),
+                                    "ocean" | "sea" | "океан" => Some("ocean"),
+                                    "noir" | "jazz" | "нуар" => Some("jazz"),
+                                    "chill" => Some("chill"),
+                                    _ => None,
+                                };
+                                if let Some(id) = mapped {
+                                    let _ = amb.start(id);
+                                }
+                            }
+                        }
+                        crate::sfx::Segment::Sfx(_) => {}
+                        crate::sfx::Segment::Speech { text: seg_text, emotion, speaker } => {
+                            let clean_seg = clean_for_tts(&seg_text);
+                            if !clean_seg.chars().any(char::is_alphanumeric) {
+                                continue;
+                            }
+                            if cue.is_none() {
+                                let emo_ref = emotion.as_deref();
+                                let led_color = emo_ref
+                                    .and_then(crate::sfx::emotion_led_color)
+                                    .or_else(|| {
+                                        speaker
+                                            .as_deref()
+                                            .map(|sp| crate::sfx::speaker_style(sp).1)
+                                            .filter(|c| !c.is_empty())
+                                    });
+                                let face_emo = resolve_face_emotion(emo_ref, &clean_seg, whisper);
+                                cue = Some((face_emo, led_color));
+                            }
+                            spoken_parts.push(clean_seg);
+                        }
+                    }
+                }
+                let joined = spoken_parts.join(" ");
+                if !joined.is_empty() {
+                    if let Some(c) = cue {
+                        emotion_cues_w.lock().unwrap().push_back(c);
+                    }
+                    let msg = if *sent_first { format!(" {joined}") } else { joined };
+                    *sent_first = true;
+                    msg
+                } else {
+                    String::new()
+                }
+            };
             while let Some(delta) = rx.recv().await {
                 if me.closed.load(Ordering::SeqCst) || me.generation.load(Ordering::SeqCst) != generation {
                     break;
@@ -1587,24 +1662,14 @@ impl Classic {
                     if !shown.is_empty() {
                         me.dialog.set_bot(&shown);
                     }
-                    let (chunk_segs, _) = crate::sfx::parse_segments_with_default(&chunk, None);
-                    let chunk_emo = chunk_segs.into_iter().find_map(|seg| match seg {
-                        crate::sfx::Segment::Speech { emotion, .. } => emotion,
-                        _ => None,
-                    });
-                    let clean = clean_for_tts(&crate::sfx::strip_tags(&chunk));
-                    if clean.chars().any(char::is_alphanumeric) {
-                        if !sent_first {
-                            *first_emo_w.lock().unwrap() = Some(resolve_face_emotion(chunk_emo.as_deref(), &clean, whisper));
-                        }
-                        let text_msg = if sent_first { format!(" {clean}") } else { clean };
+                    let text_msg = handle_chunk(&chunk, &mut sent_first, &mut carried_emotion);
+                    if !text_msg.is_empty() {
                         if ws_tx.send(Message::Binary(crate::msgpack::encode_fish_text(&text_msg).into())).await.is_err() {
                             return;
                         }
                         if ws_tx.send(Message::Binary(crate::msgpack::encode_fish_flush().into())).await.is_err() {
                             return;
                         }
-                        sent_first = true;
                         sent_any_w.store(true, Ordering::SeqCst);
                     }
                 }
@@ -1613,28 +1678,21 @@ impl Classic {
             if !shown.is_empty() {
                 me.dialog.set_bot(&shown);
             }
-            let (rest_segs, _) = crate::sfx::parse_segments_with_default(buf.trim(), None);
-            let rest_emo = rest_segs.into_iter().find_map(|seg| match seg {
-                crate::sfx::Segment::Speech { emotion, .. } => emotion,
-                _ => None,
-            });
-            let rest = clean_for_tts(&crate::sfx::strip_tags(buf.trim()));
-            if rest.chars().any(char::is_alphanumeric) {
-                if !sent_first {
-                    *first_emo_w.lock().unwrap() = Some(resolve_face_emotion(rest_emo.as_deref(), &rest, whisper));
+            let rest_raw = buf.trim().to_string();
+            if !rest_raw.is_empty() {
+                let text_msg = handle_chunk(&rest_raw, &mut sent_first, &mut carried_emotion);
+                if !text_msg.is_empty() {
+                    let _ = ws_tx.send(Message::Binary(crate::msgpack::encode_fish_text(&text_msg).into())).await;
+                    let _ = ws_tx.send(Message::Binary(crate::msgpack::encode_fish_flush().into())).await;
+                    sent_any_w.store(true, Ordering::SeqCst);
                 }
-                let text_msg = if sent_first { format!(" {rest}") } else { rest };
-                let _ = ws_tx.send(Message::Binary(crate::msgpack::encode_fish_text(&text_msg).into())).await;
-                let _ = ws_tx.send(Message::Binary(crate::msgpack::encode_fish_flush().into())).await;
-                sent_any_w.store(true, Ordering::SeqCst);
             }
             let _ = ws_tx.send(Message::Binary(crate::msgpack::encode_fish_stop().into())).await;
-            let _ = ctx;
         });
 
-        const PREBUFFER_SAMPLES: usize = 8400; // 350 мс анти-джиттер при 24 кГц
+        const PREBUFFER_SAMPLES: usize = 4800; // 200 мс анти-джиттер при 24 кГц
         let mut carry: Option<u8> = None;
-        let mut pcm_buf: Vec<i16> = Vec::with_capacity(8400);
+        let mut pcm_buf: Vec<i16> = Vec::with_capacity(4800);
         let mut started_audio = false;
         let mut recorded_timing = false;
 
@@ -1663,9 +1721,11 @@ impl Classic {
                         }
                         let need = if started_audio { 1200 } else { PREBUFFER_SAMPLES };
                         if pcm_buf.len() >= need {
-                            if !started_audio {
-                                let emo = first_emotion.lock().unwrap().unwrap_or(crate::led::FaceEmotion::Neutral);
-                                context.schedule_emotion(emo, None, pcm_buf.len());
+                            let next_cue = emotion_cues.lock().unwrap().pop_front();
+                            if let Some((emo, color)) = next_cue {
+                                context.schedule_emotion(emo, color, pcm_buf.len());
+                            } else if !started_audio {
+                                context.schedule_emotion(crate::led::FaceEmotion::Neutral, None, pcm_buf.len());
                             } else {
                                 context.advance_silence(pcm_buf.len());
                             }
@@ -1693,9 +1753,11 @@ impl Classic {
         }
         writer.abort();
         if !pcm_buf.is_empty() && !self.closed.load(Ordering::SeqCst) && self.generation.load(Ordering::SeqCst) == generation {
-            if !started_audio {
-                let emo = first_emotion.lock().unwrap().unwrap_or(crate::led::FaceEmotion::Neutral);
-                context.schedule_emotion(emo, None, pcm_buf.len());
+            let next_cue = emotion_cues.lock().unwrap().pop_front();
+            if let Some((emo, color)) = next_cue {
+                context.schedule_emotion(emo, color, pcm_buf.len());
+            } else if !started_audio {
+                context.schedule_emotion(crate::led::FaceEmotion::Neutral, None, pcm_buf.len());
             } else {
                 context.advance_silence(pcm_buf.len());
             }
@@ -1788,6 +1850,7 @@ impl Classic {
                                 buf.push_str(&delta);
                                 full.push_str(&delta);
                                 while let Some(chunk) = pop_ready_sentence(&mut buf, !queued_any) {
+                                    crate::tools::trigger_avatar_tags_in_text(&chunk);
                                     let shown = strip_web_citations(&crate::sfx::strip_tags(&full));
                                     if !shown.is_empty() {
                                         self.dialog.set_bot(&shown);
@@ -1806,6 +1869,9 @@ impl Classic {
                                 }
                                 let rest = buf.trim().to_string();
                                 buf.clear();
+                                if !rest.is_empty() {
+                                    crate::tools::trigger_avatar_tags_in_text(&rest);
+                                }
                                 if !rest.is_empty() && has_speakable_chunk(&rest) {
                                     queued_any = true;
                                     pending.push_back(rest);
@@ -2248,18 +2314,18 @@ impl Capture {
 
     fn effective_silence_limit(&self) -> usize {
         let base = if self.voiced_samples < 16000 * 12 / 10 {
-            (self.silence_limit * 82 / 100).clamp(650 * 16, 900 * 16)
+            (self.silence_limit * 72 / 100).clamp(520 * 16, 780 * 16)
         } else {
             self.silence_limit
         };
-        // Короткая чёткая команда (0.12–0.9 с, например «Стоп», «Пауза», «Дальше») + полная тишина по earshot:
-        // закрываем захват за 400 мс вместо 820 мс.
-        if (1920..14400).contains(&self.voiced_samples) && self.neural_quiet_samples >= 400 * 16 {
-            return 400 * 16;
+        // Короткая чёткая команда (0.12–1.1 с, например «Стоп», «Пауза», «Дальше», «Прыгни») + полная тишина по earshot:
+        // закрываем захват за 320 мс вместо 720 мс.
+        if (1920..17600).contains(&self.voiced_samples) && self.neural_quiet_samples >= 320 * 16 {
+            return 320 * 16;
         }
-        // Для обычных фраз с подтверждённой тишиной (>= 540 мс) не тянем лишние ~200 мс.
-        if self.neural_quiet_samples >= 540 * 16 && self.voiced_samples >= 4800 {
-            (base * 82 / 100).clamp(540 * 16, base)
+        // Для обычных фраз с подтверждённой тишиной (>= 440 мс) не тянем лишние 250–380 мс.
+        if self.neural_quiet_samples >= 440 * 16 && self.voiced_samples >= 4800 {
+            (base * 65 / 100).clamp(440 * 16, 600 * 16)
         } else {
             base
         }
@@ -3234,6 +3300,32 @@ fn is_pure_social_or_face_turn(command: &str) -> bool {
     SOCIAL_OR_FACE.iter().any(|k| low.contains(k))
 }
 
+/// Возвращает true для одиночных команд на движение/жест 3D-аватара без каких-либо команд
+/// колонке, музыке, таймерам или поиску — чтобы не грузить LLM 22 схемами инструментов и отвечать быстрее.
+pub(crate) fn is_pure_avatar_gesture_turn(command: &str) -> bool {
+    let trimmed = command.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 80 {
+        return false;
+    }
+    if crate::tools::detect_avatar_action_from_user(trimmed).is_none() {
+        return false;
+    }
+    let low = trimmed.to_lowercase().replace('ё', "е");
+    const NON_GESTURE_KEYWORDS: &[&str] = &[
+        "включи", "выключи", "поставь", "найди", "сколько", "погод", "таймер", "будильник",
+        "громк", "тише", "музык", "песн", "заметк", "список", "экран", "телеграм", "напомни",
+        "запомни", "сценари", "режим", "игр", "книг", "новост", "курс", "доллар",
+        "запусти", "открой", "закрой", "удали", "убери", "отмени", "измени", "обнови",
+        "сохрани", "запиши", "прочитай", "почитай", "подкаст", "урок", "блиц", "диджей",
+        "вайб", "переключ", "позови", "останови", "стоп", "фокус", "помодоро", "брифинг",
+        "сводк", "спор", "поспорь", "камин", "дожд", "океан", "радио", "шум", "поищи",
+        "погугл", "отправь", "скинь", "пришли", "вспомни", "забудь", "глав", "цитат",
+        "лайк", "трек", "плейлист", "следующ", "предыдущ", "пауз", "продолж", "свет", "ламп",
+        "пылесос", "кондиц", "плюс", "заодно",
+    ];
+    !NON_GESTURE_KEYWORDS.iter().any(|k| low.contains(k))
+}
+
 struct StreamChunkOutcome {
     ops: Vec<StreamAudioOp>,
     streamed_any: bool,
@@ -3404,8 +3496,8 @@ fn wav(pcm:&[i16])->Vec<u8>{
     #[test]
     fn capture_rejects_short_click_and_keeps_comfortable_pause_window() {
         let mut capture = Capture::new(280, 1000);
-        // Для короткой фразы при vad_silence_ms=1000 даём 820 мс паузы вместо прежних 720 мс
-        assert_eq!(capture.effective_silence_limit(), 820 * 16);
+        // Для короткой фразы при vad_silence_ms=1000 даём 720 мс паузы (а при подтверждённой тишине earshot закрываем быстрее)
+        assert_eq!(capture.effective_silence_limit(), 720 * 16);
         let click: Vec<i16> = (0..320)
             .map(|i| ((i as f32 * std::f32::consts::TAU * 250.0 / 16000.0).sin() * 900.0) as i16)
             .collect();
@@ -3561,5 +3653,21 @@ fn wav(pcm:&[i16])->Vec<u8>{
         let pcm2=recv_speech();assert_eq!(pcm2.len(),3);
         let items=journal.items(10);assert!(items.iter().any(|t|t.answer=="ответ 2"));
         sess.close();host.stop_all().await;std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn pure_avatar_gesture_turn_skips_tools_only_for_standalone_gestures() {
+        assert!(is_pure_avatar_gesture_turn("Прыгни"));
+        assert!(is_pure_avatar_gesture_turn("Потанцуй."));
+        assert!(is_pure_avatar_gesture_turn("А можешь сесть? Сядь."));
+        assert!(is_pure_avatar_gesture_turn("Сделай кувырок"));
+        assert!(is_pure_avatar_gesture_turn("Покажи отжимания"));
+        // Compound commands & non-gesture requests MUST keep full tools
+        assert!(!is_pure_avatar_gesture_turn("включи музыку и прыгни"));
+        assert!(!is_pure_avatar_gesture_turn("станцуй и поставь таймер на 5 минут"));
+        assert!(!is_pure_avatar_gesture_turn("поставь таймер и сядь"));
+        assert!(!is_pure_avatar_gesture_turn("включи музыку"));
+        assert!(!is_pure_avatar_gesture_turn("какая погода сегодня"));
+        assert!(!is_pure_avatar_gesture_turn("не прыгай"));
     }
 }

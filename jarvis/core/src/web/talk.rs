@@ -224,6 +224,7 @@ pub async fn events(State(app): State<App>) -> impl axum::response::IntoResponse
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Event>(32);
     tokio::spawn(async move {
         let mut last_journal_sig = String::new();
+        let mut last_voice_sig = String::new();
         let mut last_activity_sig = String::new();
         let mut last_music_sig = String::new();
         let mut last_sys_push = Instant::now() - Duration::from_secs(60);
@@ -231,25 +232,45 @@ pub async fn events(State(app): State<App>) -> impl axum::response::IntoResponse
         let mut last_event_sent = Instant::now();
         let mut last_vol_gen: u64 = u64::MAX;
         let mut cached_vol: i64 = -1;
+        let mut was_talking = false;
 
         loop {
             if tx.is_closed() {
                 break;
             }
+            let e = &app.engine;
+            let talking = e.talking();
+            let phase = if talking { e.leds.phase().name() } else { "" };
+            let mouth = if talking { e.leds.mouth_level() } else { 0.0 };
+            let face_emotion = if talking { e.leds.emotion_name() } else { "" };
+            let avatar_action = crate::tools::latest_avatar_action();
+            let avatar_act_id = avatar_action["id"].as_u64().unwrap_or(0);
+            let mouth_bucket = (mouth * 16.0).round() as u8;
+            let v_sig = format!("{talking}|{phase}|{face_emotion}|{avatar_act_id}|{mouth_bucket}");
+            if v_sig != last_voice_sig {
+                last_voice_sig = v_sig;
+                let v_payload = json!({
+                    "talking": talking,
+                    "phase": phase,
+                    "mouth": mouth,
+                    "face_emotion": face_emotion,
+                    "avatar_action": avatar_action,
+                });
+                if tx.send(Event::default().event("voice").data(v_payload.to_string())).await.is_err() {
+                    break;
+                }
+                last_event_sent = Instant::now();
+            }
+
             let vol_gen = crate::speakervol::volume_generation();
             if vol_gen != last_vol_gen || last_vol_read.elapsed() >= Duration::from_millis(1500) {
                 cached_vol = tokio::task::spawn_blocking(super::vol).await.unwrap_or(cached_vol);
                 last_vol_read = Instant::now();
                 last_vol_gen = vol_gen;
             }
-            let e = &app.engine;
-            let talking = e.talking();
-            let phase = if talking { e.leds.phase().name() } else { "" };
             let mic = e.mic.online();
             let items = e.journal.items(50);
             let active = app.store.with(|s| s.active.clone());
-            let avatar_action = crate::tools::latest_avatar_action();
-            let avatar_act_id = avatar_action["id"].as_u64().unwrap_or(0);
             let items_sig = format!(
                 "{}|{}",
                 items.len(),
@@ -276,6 +297,8 @@ pub async fn events(State(app): State<App>) -> impl axum::response::IntoResponse
                     "mic_why": e.mic.why(),
                     "talking": talking,
                     "phase": phase,
+                    "mouth": mouth,
+                    "face_emotion": face_emotion,
                     "sys": sys,
                     "volume": cached_vol,
                     "active": active,
@@ -334,7 +357,12 @@ pub async fn events(State(app): State<App>) -> impl axum::response::IntoResponse
                 last_event_sent = Instant::now();
             }
 
-            let step = if talking { Duration::from_millis(180) } else { Duration::from_millis(600) };
+            let step = if talking || was_talking {
+                Duration::from_millis(85)
+            } else {
+                Duration::from_millis(600)
+            };
+            was_talking = talking;
             tokio::time::sleep(step).await;
         }
     });
@@ -1127,9 +1155,12 @@ pub async fn journal(State(app): State<App>) -> Response {
     let e = &app.engine;
     let talking = e.talking();
     let phase = if talking { e.leds.phase().name() } else { "" };
+    let mouth = if talking { e.leds.mouth_level() } else { 0.0 };
+    let face_emotion = if talking { e.leds.emotion_name() } else { "" };
     reply(
         StatusCode::OK,
         json!({"items": e.journal.items(50), "mic": e.mic.online(), "mic_why": e.mic.why(), "talking": talking, "phase": phase,
+               "mouth": mouth, "face_emotion": face_emotion,
                "sys": sys, "volume": vol, "active": app.store.with(|s| s.active.clone()),
                "avatar_action": crate::tools::latest_avatar_action(), "version": crate::version()}),
     )

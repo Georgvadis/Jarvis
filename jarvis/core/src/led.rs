@@ -944,6 +944,33 @@ impl Leds {
         st.lvl_at = Instant::now();
     }
 
+    /// Текущая сглаженная огибающая речи (0..1) для синхронного липсинка 3D-аватара по SSE.
+    pub fn mouth_level(&self) -> f32 {
+        let st = self.inner.st.lock().unwrap();
+        if st.mode == Mode::Speaking {
+            (st.mouth as f32).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// Имя текущей эмоции LED-глазок для синхронизации с 3D-аватаром.
+    pub fn emotion_name(&self) -> &'static str {
+        let st = self.inner.st.lock().unwrap();
+        match st.emotion {
+            FaceEmotion::Neutral => "neutral",
+            FaceEmotion::Happy => "happy",
+            FaceEmotion::Wink => "wink",
+            FaceEmotion::Sarcastic => "sarcastic",
+            FaceEmotion::Excited => "excited",
+            FaceEmotion::Curious => "curious",
+            FaceEmotion::Sad => "sad",
+            FaceEmotion::Angry => "angry",
+            FaceEmotion::Whisper => "whisper",
+            FaceEmotion::Calm => "calm",
+        }
+    }
+
     /// Задать текущую эмоцию лица на фронтальном дисплее (не сбрасывая фазу анимации).
     pub fn set_emotion(&self, emotion: FaceEmotion) {
         let mut st = self.inner.st.lock().unwrap();
