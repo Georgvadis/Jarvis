@@ -75,7 +75,7 @@ struct Context {
 impl Context {
     /// Сдвигает курсор планируемого воспроизведения вперёд (при отправке аудио или паузы) и ставит эмоцию лица
     /// ровно на момент старта воспроизведения этого фрагмента, чтобы длинные/многофразовые ответы не опережали звук.
-    fn schedule_emotion(&self, emotion: crate::led::FaceEmotion, led_color: Option<&'static str>, samples_24k: usize) {
+    fn schedule_emotion(&self, emotion: crate::led::FaceEmotion, led_color: Option<&str>, samples_24k: usize) {
         let now = std::time::Instant::now();
         let start_at = {
             let mut cur = crate::sync_util::lock_or_recover(&self.play_cursor);
@@ -1438,12 +1438,25 @@ impl Classic {
                 return Ok(StreamChunkOutcome { ops: Vec::new(), streamed_any });
             }
             match seg {
-                crate::sfx::Segment::Scene(scene) => ops.push(StreamAudioOp::Scene(scene)),
+                crate::sfx::Segment::Scene(scene) => {
+                    let col = crate::sfx::scene_stage_color(&scene);
+                    crate::avatar::record_stage_fx("scene", col, 1.8, 2200);
+                    ops.push(StreamAudioOp::Scene(scene));
+                }
+                crate::sfx::Segment::AvatarAction(act) => {
+                    crate::avatar::record_avatar_action(&act, "");
+                }
+                crate::sfx::Segment::LedColor(hex) => {
+                    crate::avatar::record_stage_fx("led", &hex, 2.2, 1600);
+                }
                 crate::sfx::Segment::Sfx(name) => {
+                    if let Some(col) = crate::sfx::sfx_stage_color(&name) {
+                        crate::avatar::record_stage_fx(&name, col, 2.8, 750);
+                    }
                     if let Some(pcm) = crate::sfx::generate_sfx(&name) {
                         ops.push(StreamAudioOp::Pcm {
                             samples: pcm,
-                            led_color: None,
+                            led_color: crate::sfx::sfx_stage_color(&name),
                             emotion: crate::led::FaceEmotion::Neutral,
                         });
                     }
@@ -1592,9 +1605,17 @@ impl Classic {
         let sent_any_w = sent_any_text.clone();
         let tts_start_slot: Arc<std::sync::Mutex<Option<std::time::Instant>>> = Arc::new(std::sync::Mutex::new(None));
         let tts_start_w = tts_start_slot.clone();
-        let emotion_cues: Arc<std::sync::Mutex<std::collections::VecDeque<(crate::led::FaceEmotion, Option<&'static str>)>>> =
+        struct DirectorBeat {
+            emotion: crate::led::FaceEmotion,
+            led_color: Option<String>,
+            explicit_led: bool,
+            avatar_action: Option<String>,
+            sfx: Option<String>,
+            scene: Option<String>,
+        }
+        let director_beats: Arc<std::sync::Mutex<std::collections::VecDeque<DirectorBeat>>> =
             Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
-        let emotion_cues_w = emotion_cues.clone();
+        let director_beats_w = director_beats.clone();
         let writer = tokio::spawn(async move {
             let mut buf = String::new();
             let mut full = String::new();
@@ -1604,47 +1625,58 @@ impl Classic {
                                 sent_first: &mut bool,
                                 carried_emotion: &mut Option<String>|
              -> String {
-                crate::tools::trigger_avatar_tags_in_text(chunk);
                 let (chunk_segs, next_emo) =
                     crate::sfx::parse_segments_with_default(chunk, carried_emotion.as_deref());
                 *carried_emotion = next_emo;
                 let mut spoken_parts: Vec<String> = Vec::new();
-                let mut cue: Option<(crate::led::FaceEmotion, Option<&'static str>)> = None;
+                let mut beat = DirectorBeat {
+                    emotion: crate::led::FaceEmotion::Neutral,
+                    led_color: None,
+                    explicit_led: false,
+                    avatar_action: None,
+                    sfx: None,
+                    scene: None,
+                };
+                let mut has_speech = false;
                 for seg in chunk_segs {
                     match seg {
                         crate::sfx::Segment::Scene(scene) => {
-                            if let Some(amb) = &ctx.tools.ambient {
-                                let mapped = match scene.as_str() {
-                                    "tavern" | "fireplace" | "таверна" => Some("fireplace"),
-                                    "storm" | "rain" | "forest" | "шторм" | "лес" => Some("rain"),
-                                    "ocean" | "sea" | "океан" => Some("ocean"),
-                                    "noir" | "jazz" | "нуар" => Some("jazz"),
-                                    "chill" => Some("chill"),
-                                    _ => None,
-                                };
-                                if let Some(id) = mapped {
-                                    let _ = amb.start(id);
-                                }
+                            beat.scene = Some(scene);
+                        }
+                        crate::sfx::Segment::Sfx(name) => {
+                            if beat.sfx.is_none() {
+                                beat.sfx = Some(name);
                             }
                         }
-                        crate::sfx::Segment::Sfx(_) => {}
+                        crate::sfx::Segment::AvatarAction(act) => {
+                            if beat.avatar_action.is_none() {
+                                beat.avatar_action = Some(act);
+                            }
+                        }
+                        crate::sfx::Segment::LedColor(hex) => {
+                            beat.led_color = Some(hex);
+                            beat.explicit_led = true;
+                        }
                         crate::sfx::Segment::Speech { text: seg_text, emotion, speaker } => {
                             let clean_seg = clean_for_tts(&seg_text);
                             if !clean_seg.chars().any(char::is_alphanumeric) {
                                 continue;
                             }
-                            if cue.is_none() {
+                            if !has_speech {
                                 let emo_ref = emotion.as_deref();
-                                let led_color = emo_ref
-                                    .and_then(crate::sfx::emotion_led_color)
-                                    .or_else(|| {
-                                        speaker
-                                            .as_deref()
-                                            .map(|sp| crate::sfx::speaker_style(sp).1)
-                                            .filter(|c| !c.is_empty())
-                                    });
-                                let face_emo = resolve_face_emotion(emo_ref, &clean_seg, whisper);
-                                cue = Some((face_emo, led_color));
+                                if beat.led_color.is_none() {
+                                    beat.led_color = emo_ref
+                                        .and_then(crate::sfx::emotion_led_color)
+                                        .or_else(|| {
+                                            speaker
+                                                .as_deref()
+                                                .map(|sp| crate::sfx::speaker_style(sp).1)
+                                                .filter(|c| !c.is_empty())
+                                        })
+                                        .map(String::from);
+                                }
+                                beat.emotion = resolve_face_emotion(emo_ref, &clean_seg, whisper);
+                                has_speech = true;
                             }
                             spoken_parts.push(clean_seg);
                         }
@@ -1652,13 +1684,35 @@ impl Classic {
                 }
                 let joined = spoken_parts.join(" ");
                 if !joined.is_empty() {
-                    if let Some(c) = cue {
-                        crate::sync_util::lock_or_recover(&emotion_cues_w).push_back(c);
-                    }
+                    crate::sync_util::lock_or_recover(&director_beats_w).push_back(beat);
                     let msg = if *sent_first { format!(" {joined}") } else { joined };
                     *sent_first = true;
                     msg
                 } else {
+                    if let Some(ref sc) = beat.scene
+                        && let Some(amb) = &ctx.tools.ambient
+                    {
+                        let mapped = match sc.as_str() {
+                            "tavern" | "fireplace" | "таверна" => Some("fireplace"),
+                            "storm" | "rain" | "forest" | "шторм" | "лес" => Some("rain"),
+                            "ocean" | "sea" | "океан" => Some("ocean"),
+                            "noir" | "jazz" | "нуар" => Some("jazz"),
+                            "chill" => Some("chill"),
+                            _ => None,
+                        };
+                        if let Some(id) = mapped {
+                            let _ = amb.start(id);
+                        }
+                        crate::avatar::record_stage_fx("scene", crate::sfx::scene_stage_color(sc), 1.8, 2200);
+                    }
+                    if let Some(ref act) = beat.avatar_action {
+                        crate::avatar::record_avatar_action(act, "");
+                    }
+                    if beat.explicit_led
+                        && let Some(ref hex) = beat.led_color
+                    {
+                        crate::avatar::record_stage_fx("led", hex, 2.2, 1600);
+                    }
                     String::new()
                 }
             };
@@ -1749,9 +1803,42 @@ impl Classic {
                         }
                         let need = if started_audio { 1200 } else { PREBUFFER_SAMPLES };
                         if pcm_buf.len() >= need {
-                            let next_cue = crate::sync_util::lock_or_recover(&emotion_cues).pop_front();
-                            if let Some((emo, color)) = next_cue {
-                                context.schedule_emotion(emo, color, pcm_buf.len());
+                            let next_beat = crate::sync_util::lock_or_recover(&director_beats).pop_front();
+                            if let Some(beat) = next_beat {
+                                if let Some(ref sc) = beat.scene {
+                                    if let Some(amb) = &context.tools.ambient {
+                                        let mapped = match sc.as_str() {
+                                            "tavern" | "fireplace" | "таверна" => Some("fireplace"),
+                                            "storm" | "rain" | "forest" | "шторм" | "лес" => Some("rain"),
+                                            "ocean" | "sea" | "океан" => Some("ocean"),
+                                            "noir" | "jazz" | "нуар" => Some("jazz"),
+                                            "chill" => Some("chill"),
+                                            _ => None,
+                                        };
+                                        if let Some(id) = mapped {
+                                            let _ = amb.start(id);
+                                        }
+                                    }
+                                    crate::avatar::record_stage_fx("scene", crate::sfx::scene_stage_color(sc), 1.8, 2200);
+                                }
+                                if let Some(ref sfx_name) = beat.sfx {
+                                    if let Some(col) = crate::sfx::sfx_stage_color(sfx_name) {
+                                        crate::avatar::record_stage_fx(sfx_name, col, 2.8, 750);
+                                    }
+                                    if !whisper && let Some(sfx_pcm) = crate::sfx::generate_sfx(sfx_name) {
+                                        context.advance_silence(sfx_pcm.len());
+                                        let _ = self.send_pcm_samples_ctx(Some(context), &sfx_pcm, generation).await;
+                                    }
+                                }
+                                if let Some(ref act) = beat.avatar_action {
+                                    crate::avatar::record_avatar_action(act, "");
+                                }
+                                if beat.explicit_led
+                                    && let Some(ref hex) = beat.led_color
+                                {
+                                    crate::avatar::record_stage_fx("led", hex, 2.2, 1600);
+                                }
+                                context.schedule_emotion(beat.emotion, beat.led_color.as_deref(), pcm_buf.len());
                             } else if !started_audio {
                                 context.schedule_emotion(crate::led::FaceEmotion::Neutral, None, pcm_buf.len());
                             } else {
@@ -1783,9 +1870,29 @@ impl Classic {
         }
         writer.abort();
         if !pcm_buf.is_empty() && !self.closed.load(Ordering::SeqCst) && self.generation.load(Ordering::SeqCst) == generation {
-            let next_cue = crate::sync_util::lock_or_recover(&emotion_cues).pop_front();
-            if let Some((emo, color)) = next_cue {
-                context.schedule_emotion(emo, color, pcm_buf.len());
+            let next_beat = crate::sync_util::lock_or_recover(&director_beats).pop_front();
+            if let Some(beat) = next_beat {
+                if let Some(ref sc) = beat.scene {
+                    crate::avatar::record_stage_fx("scene", crate::sfx::scene_stage_color(sc), 1.8, 2200);
+                }
+                if let Some(ref sfx_name) = beat.sfx {
+                    if let Some(col) = crate::sfx::sfx_stage_color(sfx_name) {
+                        crate::avatar::record_stage_fx(sfx_name, col, 2.8, 750);
+                    }
+                    if !whisper && let Some(sfx_pcm) = crate::sfx::generate_sfx(sfx_name) {
+                        context.advance_silence(sfx_pcm.len());
+                        let _ = self.send_pcm_samples_ctx(Some(context), &sfx_pcm, generation).await;
+                    }
+                }
+                if let Some(ref act) = beat.avatar_action {
+                    crate::avatar::record_avatar_action(act, "");
+                }
+                if beat.explicit_led
+                    && let Some(ref hex) = beat.led_color
+                {
+                    crate::avatar::record_stage_fx("led", hex, 2.2, 1600);
+                }
+                context.schedule_emotion(beat.emotion, beat.led_color.as_deref(), pcm_buf.len());
             } else if !started_audio {
                 context.schedule_emotion(crate::led::FaceEmotion::Neutral, None, pcm_buf.len());
             } else {
@@ -2032,8 +2139,18 @@ impl Classic {
                             let _ = amb.start(id);
                         }
                     }
+                    crate::avatar::record_stage_fx("scene", crate::sfx::scene_stage_color(&scene), 1.8, 2200);
+                }
+                crate::sfx::Segment::AvatarAction(act) => {
+                    crate::avatar::record_avatar_action(&act, "");
+                }
+                crate::sfx::Segment::LedColor(hex) => {
+                    crate::avatar::record_stage_fx("led", &hex, 2.2, 1600);
                 }
                 crate::sfx::Segment::Sfx(name) => {
+                    if let Some(col) = crate::sfx::sfx_stage_color(&name) {
+                        crate::avatar::record_stage_fx(&name, col, 2.8, 750);
+                    }
                     if let Some(pcm) = crate::sfx::generate_sfx(&name) {
                         context.advance_silence(pcm.len());
                         self.send_pcm_samples_ctx(Some(context), &pcm, generation).await?;
@@ -3087,7 +3204,7 @@ pub(crate) fn strip_web_citations(input: &str) -> String {
 fn has_speakable_chunk(chunk: &str) -> bool {
     for seg in crate::sfx::parse_segments(chunk) {
         match seg {
-            crate::sfx::Segment::Scene(_) | crate::sfx::Segment::Sfx(_) => return true,
+            crate::sfx::Segment::Scene(_) | crate::sfx::Segment::Sfx(_) | crate::sfx::Segment::AvatarAction(_) | crate::sfx::Segment::LedColor(_) => return true,
             crate::sfx::Segment::Speech { text, .. } => {
                 if clean_for_tts(&text).chars().any(char::is_alphanumeric) {
                     return true;

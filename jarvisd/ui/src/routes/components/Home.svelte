@@ -153,6 +153,7 @@
   let avatar3dTick = $state(0);
   let avatar3dFailed = $state(false);
   let avatarAction = $state(S.avatar_action || null);
+  let stageFx = $state(S.stage_fx || null);
   let mouthLevel = $state(Number(S.speaker?.mouth) || 0);
   let speakerEmotion = $state(String(S.speaker?.face_emotion || ""));
   let radialOpen = $state(false);
@@ -364,6 +365,7 @@
     isTalking = Boolean(S.speaker?.talking);
     orbState = readOrb().state;
     avatarAction = S.avatar_action || null;
+    stageFx = S.stage_fx || null;
     mouthLevel = Number(S.speaker?.mouth) || 0;
     speakerEmotion = String(S.speaker?.face_emotion || "");
     const nextAns = readLastAnswer();
@@ -673,6 +675,7 @@
               fullStage={true}
               {roamBounds}
               {avatarAction}
+              {stageFx}
               speechText={lastAnswer.text}
               {mouthLevel}
               {speakerEmotion}
@@ -891,6 +894,7 @@
             orbState={orbState}
             switchDir={switchDir}
             {avatarAction}
+            {stageFx}
             speechText={lastAnswer.text}
             {mouthLevel}
             {speakerEmotion}

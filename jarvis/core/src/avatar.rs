@@ -4,6 +4,60 @@ use crate::sync_util::lock_or_recover;
 use serde_json::{Value, json};
 use std::sync::{Mutex, OnceLock};
 
+#[derive(Clone, Debug, Default)]
+struct StageFxSlot {
+    id: u64,
+    kind: String,
+    color: String,
+    intensity: f32,
+    dur_ms: u64,
+    ts_ms: u64,
+}
+
+static STAGE_FX: OnceLock<Mutex<StageFxSlot>> = OnceLock::new();
+
+pub fn record_stage_fx(kind: &str, color: &str, intensity: f32, dur_ms: u64) -> Value {
+    let ts_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let slot = STAGE_FX.get_or_init(|| Mutex::new(StageFxSlot::default()));
+    let mut g = lock_or_recover(slot);
+    g.id = g.id.saturating_add(1);
+    g.kind = kind.to_string();
+    g.color = color.to_string();
+    g.intensity = intensity.clamp(0.5, 4.5);
+    g.dur_ms = dur_ms.clamp(150, 8000);
+    g.ts_ms = ts_ms;
+    json!({
+        "id": g.id,
+        "kind": g.kind,
+        "color": g.color,
+        "intensity": g.intensity,
+        "dur_ms": g.dur_ms,
+        "ts_ms": g.ts_ms,
+    })
+}
+
+pub fn latest_stage_fx() -> Value {
+    let Some(slot) = STAGE_FX.get() else {
+        return Value::Null;
+    };
+    let g = lock_or_recover(slot);
+    if g.id == 0 {
+        Value::Null
+    } else {
+        json!({
+            "id": g.id,
+            "kind": g.kind,
+            "color": g.color,
+            "intensity": g.intensity,
+            "dur_ms": g.dur_ms,
+            "ts_ms": g.ts_ms,
+        })
+    }
+}
+
 struct AvatarActionSlot {
     id: u64,
     action: String,
@@ -262,5 +316,15 @@ mod tests {
         assert_eq!(face_emotion_for_avatar("aim", ""), Some(crate::led::FaceEmotion::Angry));
         assert_eq!(face_emotion_for_avatar("sit", ""), Some(crate::led::FaceEmotion::Calm));
         assert_eq!(face_emotion_for_avatar("wave", ""), Some(crate::led::FaceEmotion::Wink));
+    }
+
+    #[test]
+    fn stage_fx_increments_id_and_clamps_bounds() {
+        let fx1 = record_stage_fx("thunder", "#e0f2fe", 9.0, 50);
+        let fx2 = record_stage_fx("magic", "#a855f7", 2.4, 900);
+        assert!(fx2["id"].as_u64().unwrap() > fx1["id"].as_u64().unwrap());
+        assert_eq!(fx1["intensity"].as_f64().unwrap(), 4.5);
+        assert_eq!(fx1["dur_ms"], 150);
+        assert_eq!(latest_stage_fx()["kind"], "magic");
     }
 }

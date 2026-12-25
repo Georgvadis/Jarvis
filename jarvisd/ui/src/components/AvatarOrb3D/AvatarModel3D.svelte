@@ -18,7 +18,7 @@
     sampleSpeechTrack,
   } from "./avatarMotion.js";
 
-  /** @type {{ profile?: any, orbState?: string, size?: number, meta?: any, roam?: boolean, fullStage?: boolean, roamBounds?: { min: number, max: number }, avatarAction?: any, speechText?: string, mouthLevel?: number, speakerEmotion?: string, musicPlaying?: boolean, promptFocused?: boolean, isNight?: boolean, glanceDir?: number, onclick?: (() => void) | null, onstageclick?: ((event: MouseEvent) => void) | null, oncontextmenu?: ((event: MouseEvent) => void) | null, onheadpos?: ((x: number, y: number) => void) | null, title?: string, onerror?: ((err: any) => void) | null }} */
+  /** @type {{ profile?: any, orbState?: string, size?: number, meta?: any, roam?: boolean, fullStage?: boolean, roamBounds?: { min: number, max: number }, avatarAction?: any, stageFx?: any, speechText?: string, mouthLevel?: number, speakerEmotion?: string, musicPlaying?: boolean, promptFocused?: boolean, isNight?: boolean, glanceDir?: number, onclick?: (() => void) | null, onstageclick?: ((event: MouseEvent) => void) | null, oncontextmenu?: ((event: MouseEvent) => void) | null, onheadpos?: ((x: number, y: number) => void) | null, title?: string, onerror?: ((err: any) => void) | null }} */
   let {
     profile = null,
     orbState = "idle",
@@ -28,6 +28,7 @@
     fullStage = false,
     roamBounds = { min: -1, max: 1 },
     avatarAction = null,
+    stageFx = null,
     speechText = "",
     mouthLevel = 0,
     speakerEmotion = "",
@@ -76,6 +77,9 @@
   let lastActionId = 0;
   let hasInitAction = false;
   let pendingAction = null;
+  let lastStageFxId = 0;
+  let hasInitStageFx = false;
+  let activeStageFx = null;
 
   $effect(() => {
     stateRef = orbState || "idle";
@@ -123,6 +127,26 @@
     } else {
       pendingAction = { action: act.action || "", emotion: act.emotion || "" };
     }
+  });
+
+  $effect(() => {
+    const fx = stageFx;
+    if (!hasInitStageFx) {
+      hasInitStageFx = true;
+      lastStageFxId = fx?.id || 0;
+      return;
+    }
+    if (!fx || !fx.id || fx.id === lastStageFxId) return;
+    lastStageFxId = fx.id;
+    const rawHex = String(fx.color || "").trim();
+    const colorHex = /^#[0-9a-f]{6}$/i.test(rawHex) ? parseInt(rawHex.slice(1), 16) : accentHex;
+    activeStageFx = {
+      kind: String(fx.kind || ""),
+      colorHex,
+      intensity: Math.max(0.5, Math.min(4.5, Number(fx.intensity) || 2.4)),
+      startMs: performance.now(),
+      durMs: Math.max(200, Math.min(6000, Number(fx.dur_ms) || 900)),
+    };
   });
 
   $effect(() => {
@@ -334,7 +358,12 @@
         const rimLight = new THREE.DirectionalLight(accentHex, 1.35);
         rimLight.position.set(-1.6, 1.6, -2.0);
         scene.add(rimLight);
-        applyRimFn = (hex) => { rimLight.color.setHex(hex); };
+        const rimBaseColor = new THREE.Color(accentHex);
+        const rimFxColor = new THREE.Color(accentHex);
+        applyRimFn = (hex) => {
+          rimBaseColor.setHex(hex);
+          if (!activeStageFx) rimLight.color.setHex(hex);
+        };
 
         lookTarget = new THREE.Object3D();
         lookTarget.position.set(0, 1.4, 2.0);
@@ -985,6 +1014,25 @@
             }
 
             const reflex = reflexCtrl.update(st, dt, reduceMotion);
+
+            // Real-time 3D Director rim-light aura pulse (lightning flicker on thunder, smooth decay on SFX/LED)
+            if (activeStageFx) {
+              const fxAge = now - activeStageFx.startMs;
+              if (fxAge >= activeStageFx.durMs) {
+                activeStageFx = null;
+                rimLight.color.copy(rimBaseColor);
+                rimLight.intensity = 1.35;
+              } else {
+                const p = fxAge / activeStageFx.durMs;
+                let env = p < 0.12 ? p / 0.12 : Math.pow(1 - (p - 0.12) / 0.88, 1.8);
+                if (activeStageFx.kind === "thunder") {
+                  env *= (p > 0.18 && p < 0.28) ? 0.25 : 1.0;
+                }
+                rimFxColor.setHex(activeStageFx.colorHex);
+                rimLight.color.copy(rimBaseColor).lerp(rimFxColor, Math.min(1, env * 1.15));
+                rimLight.intensity = 1.35 + (activeStageFx.intensity - 1.35) * env;
+              }
+            }
 
             // Active LLM gesture progress
             let actNow = "";

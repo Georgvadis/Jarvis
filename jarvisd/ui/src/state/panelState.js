@@ -54,6 +54,7 @@ export function applyJournal(data) {
   if (data.volume >= 0) S.speaker.volume = data.volume;
   S.sys = data.sys || {};
   if ("avatar_action" in data) S.avatar_action = data.avatar_action || null;
+  if ("stage_fx" in data) S.stage_fx = data.stage_fx || null;
   speaker.set(S);
   return true;
 }
@@ -65,6 +66,7 @@ export function applyVoicePulse(data) {
   S.speaker.mouth = Number(data.mouth) || 0;
   S.speaker.face_emotion = data.face_emotion || "";
   if ("avatar_action" in data) S.avatar_action = data.avatar_action || null;
+  if ("stage_fx" in data) S.stage_fx = data.stage_fx || null;
   speaker.set(S);
   return true;
 }

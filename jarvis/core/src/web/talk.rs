@@ -245,8 +245,10 @@ pub async fn events(State(app): State<App>) -> impl axum::response::IntoResponse
             let face_emotion = if talking { e.leds.emotion_name() } else { "" };
             let avatar_action = crate::tools::latest_avatar_action();
             let avatar_act_id = avatar_action["id"].as_u64().unwrap_or(0);
+            let stage_fx = crate::avatar::latest_stage_fx();
+            let stage_fx_id = stage_fx["id"].as_u64().unwrap_or(0);
             let mouth_bucket = (mouth * 16.0).round() as u8;
-            let v_sig = format!("{talking}|{phase}|{face_emotion}|{avatar_act_id}|{mouth_bucket}");
+            let v_sig = format!("{talking}|{phase}|{face_emotion}|{avatar_act_id}|{stage_fx_id}|{mouth_bucket}");
             if v_sig != last_voice_sig {
                 last_voice_sig = v_sig;
                 let v_payload = json!({
@@ -255,6 +257,7 @@ pub async fn events(State(app): State<App>) -> impl axum::response::IntoResponse
                     "mouth": mouth,
                     "face_emotion": face_emotion,
                     "avatar_action": avatar_action,
+                    "stage_fx": stage_fx,
                 });
                 if tx.send(Event::default().event("voice").data(v_payload.to_string())).await.is_err() {
                     break;

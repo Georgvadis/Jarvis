@@ -7,11 +7,56 @@ use std::f32::consts::TAU;
 pub enum Segment {
     Sfx(String),
     Scene(String),
+    AvatarAction(String),
+    LedColor(String),
     Speech {
         text: String,
         emotion: Option<String>,
         speaker: Option<String>,
     },
+}
+
+pub fn normalize_led_color(raw: &str) -> Option<String> {
+    let low = raw.trim().to_lowercase();
+    if low.len() == 7 && low.starts_with('#') && low[1..].chars().all(|c| c.is_ascii_hexdigit()) {
+        return Some(low);
+    }
+    let hex = match low.as_str() {
+        "red" | "красный" => "#ef4444",
+        "blue" | "синий" => "#3b82f6",
+        "cyan" | "голубой" => "#38bdf8",
+        "green" | "зелёный" | "зеленый" => "#22c55e",
+        "gold" | "amber" | "золотой" | "желтый" | "жёлтый" => "#f59e0b",
+        "violet" | "purple" | "фиолетовый" => "#a855f7",
+        "pink" | "розовый" => "#f472b6",
+        "white" | "белый" => "#f8fafc",
+        "orange" | "оранжевый" => "#f97316",
+        _ => return None,
+    };
+    Some(hex.to_string())
+}
+
+pub fn sfx_stage_color(sfx_name: &str) -> Option<&'static str> {
+    match sfx_name.trim().to_lowercase().as_str() {
+        "thunder" | "гром" | "молния" => Some("#e0f2fe"),
+        "magic" | "магия" | "искра" => Some("#a855f7"),
+        "whoosh" | "взмах" | "рывок" => Some("#38bdf8"),
+        "punch" | "удар" | "бам" => Some("#ef4444"),
+        "fanfare" | "фанфары" | "победа" | "win" => Some("#f59e0b"),
+        "coin" | "монета" => Some("#fbbf24"),
+        "clap" | "аплодисменты" | "хлопок" => Some("#22c55e"),
+        _ => None,
+    }
+}
+
+pub fn scene_stage_color(scene_name: &str) -> &'static str {
+    match scene_name.trim().to_lowercase().as_str() {
+        "tavern" | "fireplace" | "таверна" | "камин" => "#f97316",
+        "storm" | "rain" | "шторм" | "дождь" => "#38bdf8",
+        "forest" | "лес" => "#22c55e",
+        "ocean" | "океан" | "море" => "#06b6d4",
+        _ => "#a855f7",
+    }
 }
 
 pub fn normalize_emotion(raw: &str) -> Option<&'static str> {
@@ -181,13 +226,27 @@ pub fn parse_segments_with_default(input: &str, initial_emotion: Option<&str>) -
                     i += rel_end + 2;
                     continue;
                 }
+                if let Some(led_raw) = low.strip_prefix("led:").map(str::trim) {
+                    flush_speech(&mut buf, &mut out, &cur_emotion, &line_speaker);
+                    if let Some(hex) = normalize_led_color(led_raw) {
+                        out.push(Segment::LedColor(hex));
+                    }
+                    i += rel_end + 2;
+                    continue;
+                }
                 if let Some(norm) = normalize_emotion(inner) {
                     flush_speech(&mut buf, &mut out, &cur_emotion, &line_speaker);
                     cur_emotion = Some(norm.to_string());
                     i += rel_end + 2;
                     continue;
                 }
-                if crate::tools::normalize_avatar_action_tag(inner).is_some() || is_pseudo_tool_tag(inner) {
+                if let Some(act) = crate::tools::normalize_avatar_action_tag(inner) {
+                    flush_speech(&mut buf, &mut out, &cur_emotion, &line_speaker);
+                    out.push(Segment::AvatarAction(act.to_string()));
+                    i += rel_end + 2;
+                    continue;
+                }
+                if is_pseudo_tool_tag(inner) {
                     flush_speech(&mut buf, &mut out, &cur_emotion, &line_speaker);
                     i += rel_end + 2;
                     continue;
@@ -239,6 +298,7 @@ pub fn strip_tags(input: &str) -> String {
                 if low.starts_with("sfx:")
                     || low.starts_with("scene:")
                     || low.starts_with("сцена:")
+                    || low.starts_with("led:")
                     || normalize_emotion(inner).is_some()
                     || crate::tools::normalize_avatar_action_tag(inner).is_some()
                     || is_pseudo_tool_tag(inner)
@@ -277,10 +337,45 @@ pub fn generate_sfx(name: &str) -> Option<Vec<i16>> {
         "coin" | "монета" => "coin",
         "alert" | "сигнал" => "alert",
         "think" | "думаю" => "think",
+        "whoosh" | "взмах" | "рывок" => "whoosh",
+        "punch" | "удар" | "бам" => "punch",
         _ => return None,
     };
 
     Some(match key {
+        "whoosh" => {
+            let n = (rate * 0.24) as usize;
+            let mut seed = 0x1234_5678_u32;
+            let mut lp = 0.0_f32;
+            (0..n)
+                .map(|i| {
+                    let t = i as f32 / n as f32;
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    let noise = ((seed >> 16) as f32 / 32768.0) - 1.0;
+                    let cutoff = 0.06 + (t * std::f32::consts::PI).sin() * 0.34;
+                    lp += cutoff * (noise - lp);
+                    let env = (t * std::f32::consts::PI).sin().powf(1.4);
+                    (lp * env * 6800.0).clamp(-32767.0, 32767.0) as i16
+                })
+                .collect()
+        }
+        "punch" => {
+            let n = (rate * 0.16) as usize;
+            let mut seed = 0x9e37_79b9_u32;
+            let mut phase = 0.0_f32;
+            (0..n)
+                .map(|i| {
+                    let t = i as f32 / rate;
+                    let freq = 42.0 + 78.0 * (-28.0 * t).exp();
+                    phase += TAU * freq / rate;
+                    let body = phase.sin() * (-18.0 * t).exp();
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    let noise = ((seed >> 16) as f32 / 32768.0) - 1.0;
+                    let crack = noise * (-95.0 * t).exp() * 0.6;
+                    ((body + crack) * 7600.0).clamp(-32767.0, 32767.0) as i16
+                })
+                .collect()
+        }
         "chime" => tone_seq(rate, &[(523.25, 0.0, 0.14), (659.25, 0.06, 0.16), (783.99, 0.12, 0.20)], 3800.0),
         "coin" => tone_seq(rate, &[(987.77, 0.0, 0.07), (1318.51, 0.07, 0.18)], 3600.0),
         "alert" => tone_seq(rate, &[(784.0, 0.0, 0.09), (988.0, 0.11, 0.14)], 3400.0),
@@ -457,12 +552,25 @@ mod tests {
 
     #[test]
     fn synthesizes_all_sfx_non_empty() {
-        for name in ["chime", "bell", "fanfare", "buzz", "tick", "thunder", "door", "sigh", "clap", "magic", "coin", "alert", "think"] {
+        for name in ["chime", "bell", "fanfare", "buzz", "tick", "thunder", "door", "sigh", "clap", "magic", "coin", "alert", "think", "whoosh", "punch"] {
             let pcm = generate_sfx(name).unwrap_or_else(|| panic!("missing {name}"));
             assert!(pcm.len() >= 1000, "{name} too short");
             assert!(pcm.iter().any(|&v| v.abs() > 50), "{name} silent");
         }
         assert!(generate_sfx("nonexistent_sfx").is_none());
+    }
+
+    #[test]
+    fn parses_director_avatar_and_led_tags_in_order() {
+        let raw = "[led:#38bdf8][sfx:whoosh][avatar:fight] Смотри!";
+        let segs = parse_segments(raw);
+        assert!(matches!(segs[0], Segment::LedColor(ref c) if c == "#38bdf8"));
+        assert!(matches!(segs[1], Segment::Sfx(ref s) if s == "whoosh"));
+        assert!(matches!(segs[2], Segment::AvatarAction(ref a) if a == "fight"));
+        assert!(matches!(segs[3], Segment::Speech { ref text, .. } if text == "Смотри!"));
+        assert_eq!(strip_tags(raw), "Смотри!");
+        assert_eq!(normalize_led_color("cyan").as_deref(), Some("#38bdf8"));
+        assert_eq!(sfx_stage_color("thunder"), Some("#e0f2fe"));
     }
 
     #[test]
