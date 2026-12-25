@@ -851,6 +851,10 @@
             profile={activeProfile}
             orbState={orbState}
             switchDir={switchDir}
+            {avatarAction}
+            speechText={lastAnswer.text}
+            {mouthLevel}
+            {speakerEmotion}
             size={isMobile ? 176 : 248}
             title={isTalking ? "Остановить разговор" : "Нажмите, чтобы поговорить"}
             onclick={toggleTalk}

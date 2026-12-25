@@ -4,12 +4,16 @@
   import { icon } from "#helpers/core.js";
   import AvatarModel3D from "./AvatarModel3D.svelte";
 
-  /** @type {{ profile?: any, orbState?: string, size?: number, switchDir?: string, onclick?: (() => void) | null, title?: string }} */
+  /** @type {{ profile?: any, orbState?: string, size?: number, switchDir?: string, avatarAction?: any, speechText?: string, mouthLevel?: number, speakerEmotion?: string, onclick?: (() => void) | null, title?: string }} */
   let {
     profile = null,
     orbState = "idle",
     size = 272,
     switchDir = "",
+    avatarAction = null,
+    speechText = "",
+    mouthLevel = 0,
+    speakerEmotion = "",
     onclick = null,
     title = "",
   } = $props();
@@ -206,6 +210,10 @@
           {size}
           meta={meta3d}
           roam={meta3d?.roam !== false}
+          {avatarAction}
+          {speechText}
+          {mouthLevel}
+          {speakerEmotion}
           {onclick}
           {title}
           onerror={() => { failed3d = true; }}
