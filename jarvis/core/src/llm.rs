@@ -14,10 +14,11 @@ fn configured<'a>(s:&'a Settings,id:&str)->&'a str {
 
 pub const MEMORY_PROVIDERS: [&str; 4] = ["chatgpt", "grok", "gemini", "openai"];
 pub const GROK_TEXT_MODEL: &str = "grok-4.7";
-pub const GEMINI_TEXT_MODEL: &str = "gemini-3.1-flash-lite";
+pub const GEMINI_TEXT_MODEL: &str = "gemini-3-flash-preview";
 pub const GEMINI_FALLBACK_MODELS: &[&str] = &[
-    "gemini-3.1-flash-lite",
     "gemini-3-flash-preview",
+    "gemini-3.1-flash-lite",
+    "gemini-2.5-flash",
     "gemini-3.5-flash-lite",
     "gemini-3.6-flash",
 ];
@@ -419,8 +420,7 @@ pub async fn ask_gemini_stream(
         .map(|t| json!({"role": if t.role == "assistant" { "model" } else { "user" }, "parts": [{"text": t.content}]}))
         .collect();
     base_contents.push(json!({"role": "user", "parts": [{"text": text}]}));
-    let skip_tools = (is_fast_local_eligible(text) && !has_avatar_gesture_hint(text))
-        || crate::classic_voice::is_pure_avatar_gesture_turn(text);
+    let skip_tools = defs.is_empty() || crate::classic_voice::is_pure_avatar_gesture_turn(text);
     let declarations = if skip_tools { Vec::new() } else { crate::gemini::declarations(defs) };
     let compound_or_timer = crate::music::has_compound_or_timer_clause(&crate::fastcmd::norm_text(text));
     let max_tok = crate::classic_voice::is_pure_avatar_gesture_turn(text).then_some(96);
@@ -1069,14 +1069,16 @@ fn has_avatar_gesture_hint(text: &str) -> bool {
         "сядь", "садис", "присяд", "беги", "побеж", "отжим", "отожм",
         "кувыр", "сальто", "стреля", "прицел", "растяж", "выгни",
         "танц", "станц", "потанц", "боевой",
+        "дерис", "дереш", "драт", "подрат", "драк", "бокс", "спарринг",
+        "тайдзюцу", "удар", "выпад", "прием", "движен", "действ", "примен",
+        "покажи", "тренир", "смей", "плеч", "хлоп", "аплод", "флип",
+        "куна", "сюрикен", "лотос",
     ];
     HINTS.iter().any(|kw| low.contains(kw))
 }
 
 fn local_ollama_schemas_for_text(defs: &[Value], text: &str) -> Vec<Value> {
-    if (is_fast_local_eligible(text) && !has_avatar_gesture_hint(text))
-        || crate::classic_voice::is_pure_avatar_gesture_turn(text)
-    {
+    if is_fast_local_eligible(text) && !has_avatar_gesture_hint(text) {
         return Vec::new();
     }
     local_ollama_schemas(defs)
@@ -1106,6 +1108,10 @@ pub fn is_fast_local_eligible(text: &str) -> bool {
         "загугл", "вспомни", "забудь", "запомни", "включи", "поставь", "выключи",
         "музык", "трек", "песн", "плейлист", "радио", "камин", "таймер", "будильник",
         "свет", "ламп", "пылесос", "кондиц",
+        "громк", "тише", "убав", "прибав", "добав", "список", "покуп",
+        "телеграм", "скинь", "отправ", "брифинг", "сводк", "викторин",
+        "игр", "книг", "позови", "переключ", "пауз", "стоп", "дальше",
+        "следующ", "лайк", "движен", "действ", "дереш", "дерис", "драт",
     ];
     if CLOUD_ONLY.iter().any(|kw| low.contains(kw)) {
         return false;
@@ -1275,7 +1281,16 @@ pub async fn ask_local_ollama_stream(
     let mut buf = String::new();
     let mut full = String::new();
     let mut sent_any = false;
-    while let Some(chunk) = stream.next().await {
+    loop {
+        let next_item = if !sent_any {
+            match tokio::time::timeout(Duration::from_secs(10), stream.next()).await {
+                Ok(item) => item,
+                Err(_) => return Err("Basalt stream: таймаут первого ответа (10 с)".into()),
+            }
+        } else {
+            stream.next().await
+        };
+        let Some(chunk) = next_item else { break };
         let chunk = chunk.map_err(|e| format!("Basalt stream read: {e}"))?;
         buf.push_str(&String::from_utf8_lossy(&chunk));
         while let Some(pos) = buf.find('\n') {
@@ -2051,7 +2066,11 @@ fn decode(id:&str,response:&Value)->Result<(String,Vec<Call>),String>{
         ];
         assert!(local_ollama_schemas_for_text(&defs, "Как дела?").is_empty());
         assert!(local_ollama_schemas_for_text(&defs, "Да, второй.").is_empty());
-        assert!(local_ollama_schemas_for_text(&defs, "помаши рукой").is_empty());
+        assert!(local_ollama_schemas_for_text(&defs, "помаши рукой").iter().any(|s| s["function"]["name"] == "avatar_action"));
+        let fight_schemas = local_ollama_schemas_for_text(&defs, "Покажи, как ты дерёшься");
+        assert!(fight_schemas.iter().any(|s| s["function"]["name"] == "avatar_action"));
+        let action_schemas = local_ollama_schemas_for_text(&defs, "Примени какое-то действие");
+        assert!(action_schemas.iter().any(|s| s["function"]["name"] == "avatar_action"));
         let compound = local_ollama_schemas_for_text(&defs, "включи музыку и помаши рукой");
         assert!(compound.iter().any(|s| s["function"]["name"] == "avatar_action"));
         assert_eq!(local_ollama_schemas_for_text(&defs, "поставь таймер на 5 минут").len(), 3);
@@ -2063,7 +2082,7 @@ fn decode(id:&str,response:&Value)->Result<(String,Vec<Call>),String>{
         let preview_idx = GEMINI_FALLBACK_MODELS.iter().position(|m| *m == "gemini-3-flash-preview").unwrap();
         let lite35_idx = GEMINI_FALLBACK_MODELS.iter().position(|m| *m == "gemini-3.5-flash-lite").unwrap();
         let flash36_idx = GEMINI_FALLBACK_MODELS.iter().position(|m| *m == "gemini-3.6-flash").unwrap();
-        assert_eq!(preview_idx, 1);
+        assert_eq!(preview_idx, 0);
         assert!(lite35_idx < flash36_idx);
         assert!(gemini_should_retry_without_thinking("400 Request contains an invalid argument."));
         assert_eq!(gemini_generation_config_for("gemini-3.1-flash-lite", 0.7, Some(96))["maxOutputTokens"], 96);

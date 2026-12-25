@@ -667,6 +667,21 @@
             [/stretch/i],
           );
           if (stretchList.length) map.stretch = stretchList.slice(0, 3);
+          const fightList = pickMatches(
+            ["Combo_Punch.fbx", "Boxing.fbx", "Body_Jab_Cross.fbx", "Elbow_Uppercut_Combo.fbx", "Fist_Fight_A.fbx", "Capoeira.fbx", "Back_Flip_To_Uppercut.fbx"],
+            [/punch/i, /boxing/i, /fight/i, /kick/i, /capoeira/i],
+          );
+          if (fightList.length) map.fight = fightList.slice(0, 7);
+          const jumpList = pickMatches(
+            ["Joyful_Jump.fbx", "Big_Jump.fbx", "Jump.fbx", "Forward_Jump.fbx"],
+            [/^jump\.fbx$/i, /joyful_jump/i, /big_jump/i],
+          );
+          if (jumpList.length) map.jump = jumpList.slice(0, 4);
+          const waveList = pickMatches(
+            ["Waving.fbx", "Standing_Greeting.fbx", "Salute.fbx"],
+            [/^waving/i, /greeting/i],
+          );
+          if (waveList.length) map.wave = waveList.slice(0, 3);
           return map;
         }
 
@@ -735,6 +750,7 @@
         let activeMixamoFile = "";
         let activeMixamoMinDy = 0;
         let activeMixamoMaxDy = 0;
+        const lastClipByAction = {};
 
         function logAvatarEvent(event, extra = {}) {
           try {
@@ -762,13 +778,15 @@
             activeMixamoStart = tNow;
             activeMixamoDur = action === "dance"
               ? 8000
-              : action === "sit"
-                ? 5200
-                : action === "pushup"
-                  ? 4400
-                  : action === "run"
-                    ? 3600
-                    : Math.max(1200, entry.clip.duration * 1000);
+              : action === "fight"
+                ? Math.max(4200, entry.clip.duration * 1000)
+                : action === "sit"
+                  ? 5200
+                  : action === "pushup"
+                    ? 4400
+                    : action === "run"
+                      ? 3600
+                      : Math.max(1200, entry.clip.duration * 1000);
             activeMixamoUntil = tNow + activeMixamoDur;
             activeMixamoMinDy = 0;
             activeMixamoMaxDy = 0;
@@ -841,10 +859,23 @@
                 const preferredPool = action === "sit" || action === "run" || action === "pushup" || action === "flip" || action === "aim" || action === "stretch"
                   ? candidates.slice(0, 3)
                   : candidates;
-                const cachedPick = preferredPool.find((f) => serverClipCache.has(f));
-                const picked = cachedPick || preferredPool[Math.floor(Math.random() * preferredPool.length)];
+                const prevFile = lastClipByAction[action] || "";
+                const altCached = preferredPool.find((f) => f !== prevFile && serverClipCache.has(f));
+                const anyCached = preferredPool.find((f) => serverClipCache.has(f));
+                const uncachedPool = preferredPool.filter((f) => f !== prevFile && !serverClipCache.has(f));
+                const picked = altCached || anyCached || (uncachedPool.length
+                  ? uncachedPool[Math.floor(Math.random() * uncachedPool.length)]
+                  : preferredPool[Math.floor(Math.random() * preferredPool.length)]);
+                lastClipByAction[action] = picked;
                 if (serverClipCache.has(picked)) {
                   activateServerEntry(action, picked, serverClipCache.get(picked), queueWaitMs);
+                  // Preload a different variant in the background for next time
+                  if (preferredPool.length > 1) {
+                    const nextVariant = preferredPool.find((f) => f !== picked && !serverClipCache.has(f));
+                    if (nextVariant) {
+                      loadServerClip(nextVariant).catch(() => {});
+                    }
+                  }
                 } else {
                   // Subtle anticipation poise during brief network load so we never snap mid-air
                   activeAct = "anticipation";
@@ -968,6 +999,30 @@
               prevState = st;
             }
 
+            // === STAGED & SUSTAINED ACTION UPDATES (must run BEFORE mixamoPlaying snapshot) ===
+            if (stagedForSpeech) {
+              const waitMs = now - stagedForSpeech.stagedAt;
+              if (st === "speaking" || waitMs >= 2200) {
+                const s = stagedForSpeech;
+                stagedForSpeech = null;
+                startActionNow(s.action, s.emotion, waitMs);
+              }
+            }
+
+            if (activeAct && SUSTAINED_ACTIONS.has(activeAct) && st === "speaking") {
+              const nextUntil = computeActionWindow({
+                action: activeAct,
+                nowMs: now,
+                activeUntilMs: activeActUntil,
+                maxUntilMs: activeActMaxUntil || (activeActStart + 30000),
+                orbState: st,
+              });
+              activeActUntil = nextUntil;
+              if (activeMixamo && now < activeMixamoUntil + 120) {
+                activeMixamoUntil = nextUntil;
+              }
+            }
+
             // === ROAMING & WALKING ===
             const roamActive = Boolean(roam && meta?.roam !== false && !reduceMotion && !dragging);
             let minX = -0.52;
@@ -1030,29 +1085,6 @@
             }
 
             const reflex = reflexCtrl.update(st, dt, reduceMotion);
-
-            if (stagedForSpeech) {
-              const waitMs = now - stagedForSpeech.stagedAt;
-              if (st === "speaking" || waitMs >= 2200) {
-                const s = stagedForSpeech;
-                stagedForSpeech = null;
-                startActionNow(s.action, s.emotion, waitMs);
-              }
-            }
-
-            if (activeAct && SUSTAINED_ACTIONS.has(activeAct) && st === "speaking") {
-              const nextUntil = computeActionWindow({
-                action: activeAct,
-                nowMs: now,
-                activeUntilMs: activeActUntil,
-                maxUntilMs: activeActMaxUntil || (activeActStart + 30000),
-                orbState: st,
-              });
-              activeActUntil = nextUntil;
-              if (activeMixamo && now < activeMixamoUntil + 120) {
-                activeMixamoUntil = nextUntil;
-              }
-            }
 
             // Active LLM gesture progress
             let actNow = "";
@@ -1148,7 +1180,8 @@
             const mixamoWeight = mixamoPlaying
               ? Math.min(1, (now - activeMixamoStart) / 320, (activeMixamoUntil - now) / 380)
               : 0;
-            if (!mixamoPlaying && activeMixamo) {
+            const mixamoStillActive = Boolean(activeMixamo && now < activeMixamoUntil && !reduceMotion);
+            if (!mixamoStillActive && activeMixamo) {
               logAvatarEvent("clip_finished", {
                 action: activeAct || "",
                 clip_file: activeMixamoFile,

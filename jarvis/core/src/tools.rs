@@ -66,9 +66,12 @@ pub fn record_avatar_action(action: &str, emotion: &str) -> Value {
     let mut g = slot.lock().unwrap();
     if g.id > 0
         && g.action == action
-        && g.emotion == emotion
+        && (g.emotion == emotion || emotion.is_empty() || g.emotion.is_empty())
         && ts_ms.saturating_sub(g.ts_ms) < 3500
     {
+        if g.emotion.is_empty() && !emotion.is_empty() {
+            g.emotion = emotion.to_string();
+        }
         return json!({
             "id": g.id,
             "action": g.action,
@@ -162,7 +165,8 @@ pub fn detect_avatar_action_from_user(text: &str) -> Option<(&'static str, &'sta
     const NEGATIONS: &[&str] = &[
         "не прыг", "не подпрыг", "не маш", "не махай", "не кланя",
         "не крут", "не сжима", "не подход", "не отход",
-        "не танц", "не дерис", "не бей", "не смей", "не хлопай",
+        "не танц", "не танцуй", "не прыгай", "не дерис", "не дереш", "не драться",
+        "без драк", "не надо драться", "не бей", "не смей", "не хлопай",
         "не садис", "не сядь", "не приседа", "не беги", "не бегай",
         "не отжим", "не кувыр", "не стреля", "не целься", "не тянис",
         "don't ",
@@ -172,21 +176,21 @@ pub fn detect_avatar_action_from_user(text: &str) -> Option<(&'static str, &'sta
     }
     const RULES: &[(&[&str], &str, &str)] = &[
         (&["отжим", "отожм", "отжат", "упор лежа", "планк", "pushup", "push-up", "push up"], "pushup", ""),
-        (&["кувыр", "сальто", "кульбит", "переворот через", "колесо", "backflip", "frontflip", "flip"], "flip", "happy"),
-        (&["стреля", "выстрел", "прицел", "целься", "куна", "сюрикен", "чидори", "райкири", "пистолет", "shoot", "aim"], "aim", "angry"),
-        (&["сядь", "садис", "присяд", "посид", "сделай сит", "позу лотоса", "поза лотоса", "sit"], "sit", "relaxed"),
-        (&["беги", "побеж", "пробеж", "бегом", "можешь бежать", "бег на месте", "run", "sprint", "jog"], "run", "happy"),
-        (&["растяж", "потян", "выгни", "разминк", "разомн", "stretch"], "stretch", "relaxed"),
-        (&["танцуй", "станцуй", "потанцуй", "танец", "dance"], "dance", "happy"),
-        (&["дерис", "подерис", "боевой прием", "ударь", "вдарь", "карат", "кунг", "fight", "punch", "kick"], "fight", "angry"),
-        (&["посмей", "рассмей", "посмеемся", "laugh"], "laugh", "happy"),
+        (&["кувыр", "сальто", "кульбит", "переворот через", "колесо", "флип", "backflip", "frontflip", "flip"], "flip", "happy"),
+        (&["стреля", "стрельн", "выстрел", "прицел", "целься", "куна", "сюрикен", "чидори", "райкири", "пистолет", "shoot", "aim"], "aim", "angry"),
+        (&["сядь", "садис", "присяд", "приседа", "посид", "сделай сит", "позу лотоса", "поза лотоса", "sit"], "sit", "relaxed"),
+        (&["беги", "побеж", "пробеж", "пробеги", "бегом", "бежиш", "можешь бежать", "бег на месте", "run", "sprint", "jog"], "run", "happy"),
+        (&["растяж", "растяни", "потян", "выгни", "разминк", "разомн", "stretch"], "stretch", "relaxed"),
+        (&["танцу", "станцу", "потанцу", "танец", "танцы", "танцева", "пляш", "спляш", "брейк-данс", "dance"], "dance", "happy"),
+        (&["дерис", "подерис", "дереш", "драться", "подрат", "драк", "боевой прием", "прием боя", "тайдзюцу", "ударь", "вдарь", "выпад", "апперкот", "комбо", "как ты бьеш", "карат", "кунг", "бокс", "спарринг", "fight", "punch", "kick"], "fight", "angry"),
+        (&["посмей", "рассмей", "посмеемся", "смееш", "laugh"], "laugh", "happy"),
         (&["пожми плеч", "пожать плеч", "shrug"], "shrug", "relaxed"),
-        (&["поаплодируй", "похлопай", "браво", "cheer", "clap"], "cheer", "happy"),
-        (&["прыгн", "подпрыг", "попрыг", "прыгай", "прыжок", "jump"], "jump", "happy"),
-        (&["помаш", "махни", "помахай", "wave"], "wave", "happy"),
+        (&["поаплодируй", "похлопай", "хлопаеш", "браво", "ура", "cheer", "clap"], "cheer", "happy"),
+        (&["прыгн", "подпрыг", "попрыг", "прыгай", "прыгаеш", "прыжок", "прыжки", "jump"], "jump", "happy"),
+        (&["помаш", "махни", "помахай", "машеш", "поприветствуй жестом", "wave"], "wave", "happy"),
         (&["кулак", "боевую стойк", "сожми кулак", "fist"], "fist", "angry"),
         (&["поклон", "кланя", "bow"], "bow", ""),
-        (&["покрут", "крутн", "повернись вокруг", "360", "spin"], "spin", "happy"),
+        (&["покрут", "крутн", "крутиш", "повернись вокруг", "развернись на 360", "360", "spin"], "spin", "happy"),
         (&["кивн", "покивай", "nod"], "nod", ""),
         (&["покачай голов", "мотн", "shake head"], "shake", ""),
         (&["подойди", "поближе", "come closer"], "come_closer", ""),
@@ -1878,13 +1882,14 @@ impl Tools {
         defs.push(json!({
             "type": "function",
             "name": "avatar_action",
-            "description": "Выполнить физический жест или эмоцию 3D-персонажем на экране: помахать (wave), сжать кулак / боевая стойка (fist), подпрыгнуть (jump), поклониться (bow), покрутиться 360 (spin), станцевать (dance), боевые удары/приём (fight), посмеяться (laugh), пожать плечами (shrug), поаплодировать/порадоваться (cheer), сесть/отдохнуть (sit), пробежаться (run), отжиматься (pushup), кувырок/сальто (flip), прицелиться/бросить кунай (aim), потянуться/размяться (stretch), кивнуть (nod), покачать головой (shake), подойти ближе (come_closer), отойти (step_back). Вызывай, когда пользователь просит действие или когда жест естественно дополняет ответ.",
+            "description": "Выполнить физическое движение, жест или боевой приём 3D-персонажем на экране: помахать (wave), сжать кулак / боевая стойка (fist), подпрыгнуть (jump), поклониться (bow), покрутиться 360 (spin), станцевать (dance), боевые удары/драка/спарринг (fight), посмеяться (laugh), пожать плечами (shrug), поаплодировать/порадоваться (cheer), сесть/отдохнуть (sit), пробежаться (run), отжиматься (pushup), кувырок/сальто (flip), прицелиться/бросить кунай (aim), потянуться/размяться (stretch), кивнуть (nod), покачать головой (shake), подойти ближе (come_closer), отойти (step_back). ОБЯЗАТЕЛЬНО вызывай на любую просьбу показать бой, танец, движение, упражнение или «примени действие», а также когда жест естественно дополняет ответ.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "action": {"type": "string", "enum": ["wave", "fist", "jump", "bow", "spin", "dance", "fight", "laugh", "shrug", "cheer", "sit", "run", "pushup", "flip", "aim", "stretch", "nod", "shake", "come_closer", "step_back", "none"], "description": "физическое действие 3D-аватара"},
                     "emotion": {"type": "string", "enum": ["", "happy", "angry", "surprised", "sad", "relaxed", "neutral"], "description": "эмоция лица (необязательно)"}
-                }
+                },
+                "required": ["action"]
             }
         }));
         defs.push(json!({
@@ -5311,6 +5316,14 @@ mod tests {
         assert_eq!(detect_avatar_action_from_user("не беги"), None);
         assert_eq!(detect_avatar_action_from_user("не стреляй"), None);
         assert_eq!(detect_avatar_action_from_user("не отжимайся"), None);
+        assert_eq!(detect_avatar_action_from_user("Покажи, как ты дерёшься."), Some(("fight", "angry")));
+        assert_eq!(detect_avatar_action_from_user("А можешь подраться?"), Some(("fight", "angry")));
+        assert_eq!(detect_avatar_action_from_user("Покажи тайдзюцу"), Some(("fight", "angry")));
+        assert_eq!(detect_avatar_action_from_user("станция"), None);
+        let f1 = record_avatar_action("fight", "angry");
+        let f2 = record_avatar_action("fight", "");
+        assert_eq!(f1["id"], f2["id"]);
+        assert_eq!(f2["emotion"], "angry");
         assert_eq!(normalize_avatar_action_tag("avatar_action: \"sit\""), Some("sit"));
         assert_eq!(face_emotion_for_avatar("jump", ""), Some(crate::led::FaceEmotion::Happy));
         assert_eq!(face_emotion_for_avatar("aim", ""), Some(crate::led::FaceEmotion::Angry));

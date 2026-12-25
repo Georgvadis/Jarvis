@@ -124,7 +124,7 @@ impl Classic {
             for t in mem.recent_turns(6) {
                 let u = t.user.trim();
                 let a = t.bot.trim();
-                if !u.is_empty() && !a.is_empty() {
+                if !u.is_empty() && !a.is_empty() && !is_poisoned_history_answer(a) {
                     initial_history.push(crate::llm::Turn { role: "user", content: u.to_owned() });
                     initial_history.push(crate::llm::Turn { role: "assistant", content: a.to_owned() });
                 }
@@ -134,7 +134,7 @@ impl Classic {
             for t in journal.history().into_iter().rev().take(6).collect::<Vec<_>>().into_iter().rev() {
                 let u = t.text.trim();
                 let a = t.answer.trim();
-                if !u.is_empty() && !a.is_empty() && t.error.is_empty() {
+                if !u.is_empty() && !a.is_empty() && t.error.is_empty() && !is_poisoned_history_answer(a) {
                     initial_history.push(crate::llm::Turn { role: "user", content: u.to_owned() });
                     initial_history.push(crate::llm::Turn { role: "assistant", content: a.to_owned() });
                 }
@@ -756,7 +756,11 @@ impl Classic {
             } else if is_whisper {
                 "\n[Хозяин говорит шёпотом — ответь максимально коротко, тихо и спокойно.]"
             } else if context.settings.expressive_mode {
-                "\n[Помни про свои два сегментных LED-глаза на переднем табло и световое кольцо сверху (бровей, носа и рта на экране нет — эмоции передают только форма глаз и цвет кольца): ставь уместные теги [happy], [wink], [sarcastic], [curious], [excited], [surprised], [sad], [angry], [whisper], [calm] перед предложениями, а при показе эмоций ставь нужный тег перед каждой фразой.]"
+                if context.profile.has_3d_avatar() {
+                    "\n[Ставь уместные теги эмоций [happy], [wink], [sarcastic], [curious], [excited], [surprised], [sad], [angry], [whisper], [calm] в начале фраз, чтобы живая мимика и взгляд синхронно отыгрывали твоё настроение.]"
+                } else {
+                    "\n[Ставь уместные теги эмоций [happy], [wink], [sarcastic], [curious], [excited], [surprised], [sad], [angry], [whisper], [calm] перед предложениями, а при показе эмоций ставь нужный тег перед каждой фразой.]"
+                }
             } else {
                 ""
             }
@@ -3338,6 +3342,15 @@ fn resolve_face_emotion(emo_tag: Option<&str>, sentence: &str, whisper: bool) ->
         .unwrap_or_else(|| crate::led::FaceEmotion::infer(sentence, false))
 }
 
+fn is_poisoned_history_answer(a: &str) -> bool {
+    let low = a.to_lowercase();
+    low.contains("в колонке")
+        || low.contains("корпусе колонки")
+        || low.contains("застрял в колонке")
+        || low.contains("[play_music:")
+        || low.contains("[music_control:")
+}
+
 /// Возвращает true для коротких приветствий, благодарностей и прямых запросов мимики/эмоций,
 /// чтобы не перегружать облачный LLM списком из 22 JSON-инструментов и отвечать быстрее.
 fn is_pure_social_or_face_turn(command: &str) -> bool {
@@ -3732,6 +3745,10 @@ fn wav(pcm:&[i16])->Vec<u8>{
         assert!(is_pure_avatar_gesture_turn("А можешь сесть? Сядь."));
         assert!(is_pure_avatar_gesture_turn("Сделай кувырок"));
         assert!(is_pure_avatar_gesture_turn("Покажи отжимания"));
+        assert!(is_pure_avatar_gesture_turn("Покажи, как ты дерёшься."));
+        // Open-ended move request goes to LLM with full tools
+        assert!(!is_pure_social_or_face_turn("Покажи какие-нибудь классные движения"));
+        assert!(!is_pure_avatar_gesture_turn("Покажи какие-нибудь классные движения"));
         // Compound commands & non-gesture requests MUST keep full tools
         assert!(!is_pure_avatar_gesture_turn("включи музыку и прыгни"));
         assert!(!is_pure_avatar_gesture_turn("станцуй и поставь таймер на 5 минут"));
@@ -3739,6 +3756,9 @@ fn wav(pcm:&[i16])->Vec<u8>{
         assert!(!is_pure_avatar_gesture_turn("включи музыку"));
         assert!(!is_pure_avatar_gesture_turn("какая погода сегодня"));
         assert!(!is_pure_avatar_gesture_turn("не прыгай"));
+        assert!(is_poisoned_history_answer("Я застрял в колонке, но могу помахать."));
+        assert!(is_poisoned_history_answer("Давай [play_music: \"волна энергия\"]"));
+        assert!(!is_poisoned_history_answer("Смотри, вот так я уклоняюсь от удара."));
         let mut early = String::from("Смотри внимательно, как я это делаю прямо сейчас.");
         assert_eq!(pop_ready_sentence(&mut early, true).as_deref(), Some("Смотри внимательно,"));
     }
