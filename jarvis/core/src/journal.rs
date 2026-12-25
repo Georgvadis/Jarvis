@@ -96,11 +96,13 @@ pub struct Journal {
 
 impl Journal {
     pub fn new_turn(&self, route: &str, model: &str) -> i64 {
-        let mut st = self.st.lock().unwrap();
+        let mut st = crate::sync_util::lock_or_recover(&self.st);
         st.next += 1;
         let id = st.next;
         st.items.push_front(Turn { id, ts: now_s(), route: route.into(), model: model.into(), ..Default::default() });
         st.items.truncate(100);
+        drop(st);
+        crate::event_bus::wake();
         id
     }
 
@@ -108,10 +110,12 @@ impl Journal {
         if id == 0 {
             return;
         }
-        let mut st = self.st.lock().unwrap();
+        let mut st = crate::sync_util::lock_or_recover(&self.st);
         if let Some(t) = st.items.iter_mut().find(|t| t.id == id) {
             f(t);
         }
+        drop(st);
+        crate::event_bus::wake();
     }
 
     pub fn get(&self, id: i64) -> Option<Turn> {
@@ -146,6 +150,7 @@ impl Journal {
         if let Some(h) = crate::sync_util::lock_or_recover(&self.on_remember).as_ref() {
             h(done);
         }
+        crate::event_bus::wake();
     }
 
     /// Реплики за последние 30 минут.
@@ -177,7 +182,8 @@ impl Journal {
 
     /// Очистить ленту чата в веб-панели (постоянная память не затрагивается).
     pub fn clear(&self) {
-        self.st.lock().unwrap().items.clear();
+        crate::sync_util::lock_or_recover(&self.st).items.clear();
+        crate::event_bus::wake();
     }
 }
 

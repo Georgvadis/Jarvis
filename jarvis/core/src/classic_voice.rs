@@ -143,6 +143,7 @@ impl Classic {
             }
         }
         let me=Arc::new(Self{dialog:Dialog::new(journal,"классический",&model),frames,say,out:Mutex::new(Some(out)),audio:Mutex::new(Some(audio)),closed:AtomicBool::new(false),generation:AtomicU64::new(0),interrupted:AtomicBool::new(false),stop:tokio::sync::Notify::new(),last_failure:Mutex::new(None)});
+        me.dialog.set_profile(&profile.name);
         let actor=me.clone();let context=Arc::new(Context{host,tools,settings,profile,instructions,phrase,history:Arc::new(Mutex::new(initial_history)),gemini_pool,proxy,pending_user_text:Arc::new(Mutex::default()),active_turn_pcm:Arc::new(Mutex::default()),has_spoken_turn:Arc::new(AtomicBool::new(false)),play_cursor:Arc::new(Mutex::default())});
         rt.spawn(async move {
             let mut vad=Capture::new(context.settings.vad_threshold, context.settings.vad_silence_ms);let mut tasks=tokio::task::JoinSet::new();
@@ -470,6 +471,7 @@ impl Classic {
             command_owned = Some(tail);
         }
         let context = owned_ctx.as_ref().unwrap_or(context);
+        self.dialog.set_profile(&context.profile.name);
         let command = command_owned.as_deref().unwrap_or(command);
         // Если мы сейчас на уроке (SpecialMode::Tutor) и пользователь просит закончить урок —
         // сохраняем конспект, новые карточки, слабые места и заметку в CyberNotes до сброса истории.

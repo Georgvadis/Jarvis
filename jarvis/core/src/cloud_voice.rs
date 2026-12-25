@@ -110,6 +110,7 @@ impl Voice {
             interrupted: AtomicBool::new(false),
             last_failure: Mutex::new(None),
         });
+        me.dialog.set_profile(&profile.name);
         let run = me.clone();
         rt.spawn(async move {
             let result = tokio::select! {

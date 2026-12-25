@@ -981,6 +981,8 @@ impl Leds {
             if st.mode != Mode::Off {
                 self.inner.wake.notify_one();
             }
+            drop(st);
+            crate::event_bus::wake();
         }
     }
 
@@ -1077,7 +1079,8 @@ impl Leds {
     }
 
     pub fn set(&self, mode: Mode) {
-        self.inner.set_inner(mode, false)
+        self.inner.set_inner(mode, false);
+        crate::event_bus::wake();
     }
 
     /// Отобразить 4 цифры MM:SS на переднем 7-сегментном дисплее (например, для таймера Фокус/Помодоро).

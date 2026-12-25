@@ -525,13 +525,23 @@ fn parse_grok_models(val: &Value) -> Vec<Value> {
 
 fn collect_live_gemini_models(results: &mut [(usize, Option<Value>)]) -> Vec<Value> {
     results.sort_by_key(|(idx, _)| *idx);
-    results.iter_mut().filter_map(|(_, val)| val.take()).collect()
+    let mut out: Vec<Value> = results.iter_mut().filter_map(|(_, val)| val.take()).collect();
+    let has_latency = out.iter().any(|v| v.get("latency_ms").and_then(Value::as_u64).is_some());
+    if has_latency {
+        // Stable speed-tier promotion: fast verified models (<= 1800ms) sort ahead of sluggish (> 2500ms)
+        out.sort_by_key(|v| {
+            let ms = v.get("latency_ms").and_then(Value::as_u64).unwrap_or(2000);
+            let band = if ms <= 1800 { 0u8 } else if ms <= 2500 { 1u8 } else { 2u8 };
+            (band, ms)
+        });
+    }
+    out
 }
 
 async fn probe_live_gemini_models(prov: &crate::plugins::Runtime, key: &str, models: Vec<Value>) -> Vec<Value> {
     use futures_util::stream::{self, StreamExt};
     let mut results: Vec<(usize, Option<Value>)> = stream::iter(models.into_iter().enumerate())
-        .map(|(idx, item)| {
+        .map(|(idx, mut item)| {
             let p = prov.clone();
             let k = key.to_string();
             async move {
@@ -545,6 +555,7 @@ async fn probe_live_gemini_models(prov: &crate::plugins::Runtime, key: &str, mod
                     "contents": [{"role": "user", "parts": [{"text": "1"}]}],
                     "generationConfig": gen_cfg,
                 });
+                let t0 = std::time::Instant::now();
                 let res = p
                     .request("gemini", json!({"op": "text", "key": &k, "model": &id, "body": &body}), Duration::from_secs(6))
                     .await;
@@ -558,7 +569,17 @@ async fn probe_live_gemini_models(prov: &crate::plugins::Runtime, key: &str, mod
                     }
                     Err(_) => false,
                 };
-                (idx, if ok { Some(item) } else { None })
+                if ok {
+                    let ms = t0.elapsed().as_millis() as u64;
+                    if let Some(obj) = item.as_object_mut() {
+                        obj.insert("latency_ms".into(), json!(ms));
+                        let base_name = obj.get("name").and_then(Value::as_str).unwrap_or(&id).to_string();
+                        obj.insert("name".into(), json!(format!("{base_name} · {ms} мс")));
+                    }
+                    (idx, Some(item))
+                } else {
+                    (idx, None)
+                }
             }
         })
         .buffer_unordered(6)

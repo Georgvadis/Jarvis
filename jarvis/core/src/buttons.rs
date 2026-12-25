@@ -34,6 +34,7 @@ pub struct Seq {
 
 impl Seq {
     /// Нажатие в момент now; true — набрана последовательность сброса пароля.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn press(&mut self, k: u16, now: Instant) -> bool {
         self.press_gesture(k, now) == Some(Gesture::ResetPassword)
     }

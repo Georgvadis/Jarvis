@@ -364,10 +364,10 @@ pub async fn events(State(app): State<App>) -> impl axum::response::IntoResponse
             let step = if talking || was_talking {
                 Duration::from_millis(85)
             } else {
-                Duration::from_millis(600)
+                Duration::from_millis(2400)
             };
             was_talking = talking;
-            tokio::time::sleep(step).await;
+            crate::event_bus::wait_or_timeout(step).await;
         }
     });
 

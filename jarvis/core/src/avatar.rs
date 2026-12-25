@@ -29,6 +29,7 @@ pub fn record_stage_fx(kind: &str, color: &str, intensity: f32, dur_ms: u64) -> 
     g.intensity = intensity.clamp(0.5, 4.5);
     g.dur_ms = dur_ms.clamp(150, 8000);
     g.ts_ms = ts_ms;
+    crate::event_bus::wake();
     json!({
         "id": g.id,
         "kind": g.kind,
@@ -100,6 +101,7 @@ pub fn record_avatar_action(action: &str, emotion: &str) -> Value {
     g.action = action.to_string();
     g.emotion = emotion.to_string();
     g.ts_ms = ts_ms;
+    crate::event_bus::wake();
     json!({
         "id": g.id,
         "action": g.action,

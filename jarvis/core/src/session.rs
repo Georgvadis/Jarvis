@@ -56,6 +56,7 @@ struct DState {
     muted_at: Option<Instant>,
     user_turns: usize,
     model: String,
+    profile: String,
 }
 
 /// Учёт хода разговора; есть в сессии каждого движка.
@@ -130,16 +131,33 @@ impl Dialog {
     }
 
     pub fn set_model(&self, model: &str) {
-        let mut st = self.st.lock().unwrap();
+        let mut st = crate::sync_util::lock_or_recover(&self.st);
         if st.model == model { return; }
         st.model = model.into();
         self.journal.update(st.turn, |t| t.model = model.into());
     }
 
+    pub fn set_profile(&self, profile: &str) {
+        let name = profile.trim();
+        let mut st = crate::sync_util::lock_or_recover(&self.st);
+        if st.profile == name { return; }
+        st.profile = name.into();
+        if st.turn != 0 && !name.is_empty() {
+            let owned = name.to_string();
+            self.journal.update(st.turn, |t| t.profile = owned);
+        }
+    }
+
     fn next_turn(&self, st: &mut DState) {
         self.finish_turn_locked(st);
         st.turn = self.journal.new_turn(&self.route, &st.model);
-        self.journal.update(st.turn, |t| t.live = true);
+        let prof = st.profile.clone();
+        self.journal.update(st.turn, |t| {
+            t.live = true;
+            if !prof.is_empty() {
+                t.profile = prof;
+            }
+        });
         st.turn_user.clear();
         st.turn_bot.clear();
         st.turn_bot_t0 = None;
@@ -517,5 +535,22 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert!(items[0].answer.contains("Ща врублю."));
         assert!(items[0].answer.contains("Включил с YouTube: Сало."));
+    }
+
+    #[test]
+    fn dialog_preserves_profile_across_followup_turns() {
+        let journal = Arc::new(Journal::default());
+        let dialog = Dialog::new(journal.clone(), "классический", "gemini-3-flash-preview");
+        dialog.set_profile("Какаши");
+        dialog.on_user("Привет");
+        dialog.on_bot("Йо.");
+        dialog.finish_turn("");
+        dialog.on_user("Покажи, как дерёшься");
+        dialog.on_bot("Смотри.");
+        dialog.finish_turn("");
+        let items = journal.items(10);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].profile, "Какаши");
+        assert_eq!(items[1].profile, "Какаши");
     }
 }

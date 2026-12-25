@@ -35,6 +35,7 @@
     return { update: apply };
   }
 
+  const synced3dProfiles = new Set();
   let AvatarModel3DCmp = $state.raw(null);
   $effect(() => {
     if (isFullStage && !AvatarModel3DCmp) {
@@ -42,6 +43,21 @@
         .then((m) => { AvatarModel3DCmp = m.default; })
         .catch(() => { avatar3dFailed = true; });
     }
+  });
+  $effect(() => {
+    const pid = activeProfile?.id;
+    const meta = avatar3dMeta;
+    if (!pid || !meta?.enabled) return;
+    if (activeProfile.avatar_3d_frame || activeProfile.avatar_3d_url || synced3dProfiles.has(pid)) return;
+    synced3dProfiles.add(pid);
+    api("PUT", "/api/profile", {
+      ...activeProfile,
+      avatar_3d_frame: meta.frame || "waist",
+      avatar_3d_toon: meta.toon !== false,
+      avatar_3d_roam: meta.roam !== false,
+    })
+      .then(() => reload())
+      .catch(() => {});
   });
 
   function portalToBody(node) {

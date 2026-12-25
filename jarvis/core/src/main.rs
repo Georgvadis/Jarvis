@@ -30,6 +30,7 @@ mod memory;
 mod msgpack;
 mod music;
 mod engine;
+mod event_bus;
 mod fastcmd;
 mod hardware;
 mod humanize;
