@@ -960,7 +960,7 @@ main,
   border: 1px solid var(--track-border);
   flex: none;
 }
-.dock-vol .ib { border-color: transparent; background: transparent; width: 24px; height: 24px; }
+.dock-vol .ib { border-color: transparent; background: transparent; width: 28px; height: 28px; min-width: 28px; min-height: 28px; }
 .dock-slider { width: 100px; display: flex; align-items: center; }
 .dock-vol-num { min-width: 32px; text-align: right; font: 600 11.5px/1 var(--mono); color: var(--fg-secondary); }
 

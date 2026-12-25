@@ -97,6 +97,7 @@ impl Dialog {
         self.close_requested.load(Ordering::SeqCst)
     }
 
+    #[allow(dead_code)]
     pub fn request_close_after_reply(&self) {
         self.close_after_reply.store(true, Ordering::SeqCst);
     }
@@ -409,6 +410,7 @@ pub fn quiet_threshold(mic_boost_db: i64) -> u16 {
 
 /// Catch up only across sustained background silence, keeping at least 300 ms.
 /// Quiet speech on the station can peak at 90..700; never discard those frames.
+#[allow(dead_code)]
 pub fn take_mic_caught_up(pending: &mut Vec<i16>, limit: usize) -> Vec<i16> {
     take_mic_caught_up_with(pending, limit, quiet_threshold(0))
 }

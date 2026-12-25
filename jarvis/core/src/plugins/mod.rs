@@ -252,6 +252,7 @@ pub struct Hooks {
     /// Событие плагина; "exit" — процесс завершился.
     pub event: Box<dyn Fn(&Manifest, &str, Value) + Send + Sync>,
     pub say: Box<dyn Fn(String) + Send + Sync>,
+    #[allow(dead_code)]
     pub alice: Box<dyn Fn(String, bool) -> BoxFut<bool> + Send + Sync>,
     pub info: Box<dyn Fn() -> Value + Send + Sync>,
 }
@@ -511,6 +512,7 @@ impl Host {
         self.wake_training_cached.store(on, Ordering::Release);
     }
 
+    #[allow(dead_code)]
     pub(crate) fn refresh_wake_training(&self) {
         let g = self.inner.lock().unwrap();
         self.sync_wake_training(&g);
@@ -1238,6 +1240,7 @@ pub fn clip(s: &str, n: usize) -> String {
     if s.chars().count() <= n { s.to_string() } else { s.chars().take(n).collect::<String>() + "…" }
 }
 
+#[allow(dead_code)]
 pub const SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
 
 #[cfg(test)]

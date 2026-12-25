@@ -178,3 +178,42 @@ test("computeActionWindow extends sustained actions while speaking and respects 
   const jump = computeActionWindow({ action: "jump", nowMs: 5000, activeUntilMs: 5200, maxUntilMs, orbState: "speaking" });
   assert.equal(jump, 5200);
 });
+
+import { buildCuratedAnimMap, pickNextClip } from "./clipCatalog.js";
+
+test("buildCuratedAnimMap curates fight, jump (no Backflip), and wave (no dance)", () => {
+  const map = buildCuratedAnimMap({
+    by_tag: {
+      jump: ["Backflip.fbx", "Joyful_Jump.fbx"],
+      wave: ["Wave_Hip_Hop_Dance.fbx", "Waving.fbx"],
+      fight: ["Combo_Punch.fbx", "Boxing.fbx"],
+    },
+    items: [
+      { name: "Backflip.fbx" },
+      { name: "Joyful_Jump.fbx" },
+      { name: "Big_Jump.fbx" },
+      { name: "Wave_Hip_Hop_Dance.fbx" },
+      { name: "Waving.fbx" },
+      { name: "Standing_Greeting.fbx" },
+      { name: "Combo_Punch.fbx" },
+      { name: "Boxing.fbx" },
+    ],
+  });
+  assert.deepEqual(map.jump, ["Joyful_Jump.fbx", "Big_Jump.fbx"]);
+  assert.ok(!map.jump.includes("Backflip.fbx"));
+  assert.deepEqual(map.wave, ["Waving.fbx", "Standing_Greeting.fbx"]);
+  assert.ok(!map.wave.includes("Wave_Hip_Hop_Dance.fbx"));
+  assert.equal(map.fight[0], "Combo_Punch.fbx");
+});
+
+test("pickNextClip rotates away from last clip and suggests uncached preload", () => {
+  const cache = new Map([["Combo_Punch.fbx", {}], ["Boxing.fbx", {}]]);
+  const res = pickNextClip(
+    "fight",
+    ["Combo_Punch.fbx", "Boxing.fbx", "Capoeira.fbx"],
+    cache,
+    { fight: "Combo_Punch.fbx" },
+  );
+  assert.equal(res.picked, "Boxing.fbx");
+  assert.equal(res.nextPreload, "Capoeira.fbx");
+});

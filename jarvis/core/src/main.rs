@@ -5,6 +5,7 @@
 mod alice;
 mod alice_music;
 mod ambient;
+mod avatar;
 mod briefing;
 mod debate;
 mod dj;
@@ -46,7 +47,9 @@ mod plugins;
 mod rules;
 mod session;
 mod settings;
+mod sync_util;
 mod tools;
+mod turn_router;
 mod updates;
 mod telemetry;
 mod vpn;

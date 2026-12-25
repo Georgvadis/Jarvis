@@ -1523,6 +1523,7 @@ impl MusicTurnTracker {
     }
 }
 
+#[allow(dead_code)]
 #[derive(Clone, Debug)]
 struct YtMusicTrack {
     id: String,

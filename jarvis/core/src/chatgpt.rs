@@ -575,10 +575,12 @@ pub fn effort(model: &str, effort: &str) -> String {
 
 /// Текстовый запрос к модели подписки через плагин (Codex) с инструментами колонки.
 /// defs — инструменты (список готовит вызывающий: заодно с контекстом, параллельно).
+#[allow(dead_code)]
 pub async fn ask_codex(host: &Host, auth: Value, p: &Profile, instructions: &str, text: &str, tools: Option<&Tools>, defs: Vec<Value>) -> Result<String, String> {
     ask_codex_with_history(host, auth, p, instructions, &[], text, tools, defs).await
 }
 
+#[allow(dead_code)]
 pub async fn ask_codex_with_history(host: &Host, auth: Value, p: &Profile, instructions: &str, history: &[crate::llm::Turn], text: &str, tools: Option<&Tools>, defs: Vec<Value>) -> Result<String, String> {
     ask_codex_with_history_detail(host, auth, p, instructions, history, text, tools, defs)
         .await

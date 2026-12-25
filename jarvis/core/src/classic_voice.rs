@@ -78,7 +78,7 @@ impl Context {
     fn schedule_emotion(&self, emotion: crate::led::FaceEmotion, led_color: Option<&'static str>, samples_24k: usize) {
         let now = std::time::Instant::now();
         let start_at = {
-            let mut cur = self.play_cursor.lock().unwrap();
+            let mut cur = crate::sync_util::lock_or_recover(&self.play_cursor);
             let at = match *cur {
                 Some(t) if t > now => t,
                 _ => now,
@@ -93,7 +93,7 @@ impl Context {
 
     fn advance_silence(&self, samples_24k: usize) {
         let now = std::time::Instant::now();
-        let mut cur = self.play_cursor.lock().unwrap();
+        let mut cur = crate::sync_util::lock_or_recover(&self.play_cursor);
         let base = match *cur {
             Some(t) if t > now => t,
             _ => now,
@@ -102,13 +102,14 @@ impl Context {
     }
 
     fn reset_play_cursor(&self) {
-        *self.play_cursor.lock().unwrap() = None;
+        *crate::sync_util::lock_or_recover(&self.play_cursor) = None;
         if let Some(leds) = &self.tools.leds {
             leds.clear_cues();
         }
     }
 }
 impl Classic {
+    #[allow(dead_code)]
     pub fn open(rt:&tokio::runtime::Handle,host:Arc<Host>,tools:Arc<Tools>,journal:Arc<Journal>,settings:Settings,profile:Profile,instructions:String,phrase:String)->Arc<Self>{
         Self::open_with(rt,host,tools,journal,settings,profile,instructions,phrase,None,None)
     }
@@ -182,8 +183,8 @@ impl Classic {
                             tasks.abort_all();
                             if context.has_spoken_turn.swap(false, Ordering::SeqCst) {
                                 actor.interrupted.store(true, Ordering::SeqCst);
-                                context.pending_user_text.lock().unwrap().clear();
-                                *context.active_turn_pcm.lock().unwrap() = None;
+                                crate::sync_util::lock_or_recover(&context.pending_user_text).clear();
+                                *crate::sync_util::lock_or_recover(&context.active_turn_pcm) = None;
                                 context.reset_play_cursor();
                             }
                         }
@@ -216,20 +217,20 @@ impl Classic {
                             actor.generation.fetch_add(1, Ordering::SeqCst);
                             actor.interrupted.store(true, Ordering::SeqCst);
                             context.has_spoken_turn.store(false, Ordering::SeqCst);
-                            context.pending_user_text.lock().unwrap().clear();
-                            *context.active_turn_pcm.lock().unwrap() = None;
+                            crate::sync_util::lock_or_recover(&context.pending_user_text).clear();
+                            *crate::sync_util::lock_or_recover(&context.active_turn_pcm) = None;
                             context.reset_play_cursor();
                         }
                     }
                 },
             }}
             drop(ws_stt);
-            tasks.shutdown().await;actor.out.lock().unwrap().take();
+            tasks.shutdown().await;crate::sync_util::lock_or_recover(&actor.out).take();
         });me
     }
     fn record_failure(&self, context: &Context, provider: &str, stage: crate::voice_error::Stage, err: &str) {
         let vpn_blocked = context.proxy.as_ref().is_some_and(|p| matches!(p.route(provider), crate::vpn::Route::Blocked(_)));
-        *self.last_failure.lock().unwrap() = Some(crate::voice_error::classify(provider, stage, err, None, vpn_blocked));
+        *crate::sync_util::lock_or_recover(&self.last_failure) = Some(crate::voice_error::classify(provider, stage, err, None, vpn_blocked));
     }
     async fn turn(
         self: &Arc<Self>,
@@ -240,7 +241,7 @@ impl Classic {
     ) -> Result<(), String> {
         context.reset_play_cursor();
         let (pcm, had_prev_pcm) = {
-            let mut slot = context.active_turn_pcm.lock().unwrap();
+            let mut slot = crate::sync_util::lock_or_recover(&context.active_turn_pcm);
             let had_prev = slot.is_some();
             let merged = if let Some(prev) = slot.take() {
                 if prev.len() + pcm.len() <= 16000 * 45 {
@@ -272,7 +273,7 @@ impl Classic {
                 match context.host.provider(stt)?.request(stt,json!({"op":"stt","key":key,"model":model,"language":context.settings.language,"audio":wav_b64}),Duration::from_secs(45)).await {
                     Ok(v) => v,
                     Err(e) => {
-                        *context.active_turn_pcm.lock().unwrap() = None;
+                        *crate::sync_util::lock_or_recover(&context.active_turn_pcm) = None;
                         self.record_failure(context, stt, crate::voice_error::Stage::Connect, &e);
                         return Err(e);
                     }
@@ -314,7 +315,7 @@ impl Classic {
                             match context.host.plugin_stt("local-rvc-voice", json!({"audio_b64":wav_b64,"format":"wav","rate":16000,"model":stt_mdl,"language":stt_lang})).await {
                                 Ok(v) => v,
                                 Err(e) => {
-                                    *context.active_turn_pcm.lock().unwrap() = None;
+                                    *crate::sync_util::lock_or_recover(&context.active_turn_pcm) = None;
                                     self.record_failure(context, "local-rvc-voice", crate::voice_error::Stage::Connect, &e);
                                     return Err(e);
                                 }
@@ -329,7 +330,7 @@ impl Classic {
                 match context.host.plugin_stt(id,json!({"audio_b64":wav_b64,"format":"wav","rate":16000,"model":context.profile.stt_model,"language":context.settings.language})).await {
                     Ok(v) => v,
                     Err(e) => {
-                        *context.active_turn_pcm.lock().unwrap() = None;
+                        *crate::sync_util::lock_or_recover(&context.active_turn_pcm) = None;
                         self.record_failure(context, id, crate::voice_error::Stage::Connect, &e);
                         return Err(e);
                     }
@@ -337,10 +338,10 @@ impl Classic {
             },
         };
         if self.generation.load(Ordering::SeqCst) != generation {
-            *context.active_turn_pcm.lock().unwrap() = None;
+            *crate::sync_util::lock_or_recover(&context.active_turn_pcm) = None;
             return Ok(());
         }
-        *context.active_turn_pcm.lock().unwrap() = None;
+        *crate::sync_util::lock_or_recover(&context.active_turn_pcm) = None;
         let stt_ms = t_stt0.elapsed().as_millis() as u64;
         let raw_text=response.as_str().or_else(||response["text"].as_str()).unwrap_or("").trim();
         if raw_text.is_empty(){return Ok(());}
@@ -352,7 +353,7 @@ impl Classic {
         let raw_cmd = crate::fastcmd::strip_active_wake_prefix(&raw_cmd, &context.phrase, &context.profile.name);
         if crate::fastcmd::is_stop(&raw_cmd) {
             log::info!("Джарвис: «{raw_text}» — разговор закрыт, музыка не тронута (STT)");
-            context.pending_user_text.lock().unwrap().clear();
+            crate::sync_util::lock_or_recover(&context.pending_user_text).clear();
             context.tools.stop_all_activities(context.tools.engine().as_deref(), true);
             self.dialog.mute();
             self.dialog.annotate("стоп", "");
@@ -361,7 +362,7 @@ impl Classic {
             self.close();
             return Ok(());
         }
-        let has_pending_prefix = !context.pending_user_text.lock().unwrap().trim().is_empty();
+        let has_pending_prefix = !crate::sync_util::lock_or_recover(&context.pending_user_text).trim().is_empty();
         if !has_pending_prefix && is_bare_wake_phrase(raw_text, &context.phrase, &context.profile.name) {
             log::info!("классика: голое слово активации «{raw_text}» — отвечаю без вызова модели");
             self.dialog.touch();
@@ -370,12 +371,12 @@ impl Classic {
             self.dialog.on_bot("Слушаю.");
             self.speak(context, "Слушаю.", generation, is_whisper).await?;
             context.has_spoken_turn.store(false, Ordering::SeqCst);
-            context.pending_user_text.lock().unwrap().clear();
+            crate::sync_util::lock_or_recover(&context.pending_user_text).clear();
             self.dialog.finish_turn("");
             return Ok(());
         }
         let full_text = {
-            let mut pending = context.pending_user_text.lock().unwrap();
+            let mut pending = crate::sync_util::lock_or_recover(&context.pending_user_text);
             if pending.trim().is_empty() {
                 *pending = raw_text.to_owned();
             } else {
@@ -392,21 +393,12 @@ impl Classic {
             return Ok(());
         }
         let text = full_text.as_str();
-        let command = if context.phrase == crate::wake_profiles::DEFAULT_PHRASE { text.to_owned() }
-            else { crate::fastcmd::command_for_phrase(text, &context.phrase) };
-        let command = crate::fastcmd::strip_active_wake_prefix(&command, &context.phrase, &context.profile.name);
+        let command = crate::turn_router::normalize_user_command(text, &context.phrase, &context.profile.name);
         let command = command.as_str();
         context.tools.begin_user_turn();
-        if let Some((act, emo)) = crate::tools::detect_avatar_action_from_user(command) {
-            crate::tools::record_avatar_action(act, emo);
-            if let Some(leds) = &context.tools.leds
-                && let Some(fe) = crate::tools::face_emotion_for_avatar(act, emo)
-            {
-                leds.set_emotion(fe);
-            }
-        }
+        crate::turn_router::pretrigger_avatar_gesture(command, context.tools.leds.as_deref());
         if crate::fastcmd::is_stop(command){
-            context.pending_user_text.lock().unwrap().clear();
+            crate::sync_util::lock_or_recover(&context.pending_user_text).clear();
             context.tools.stop_all_activities(context.tools.engine().as_deref(), true);
             self.dialog.mute();
             self.dialog.annotate("стоп","");self.dialog.finish_turn("");self.dialog.request_close();self.close();return Ok(());
@@ -415,14 +407,14 @@ impl Classic {
             leds.set(crate::led::Mode::Thinking);
         }
         if context.settings.thinking_sound {
-            if let Some(tx) = self.out.lock().unwrap().clone() {
+            if let Some(tx) = crate::sync_util::lock_or_recover(&self.out).clone() {
                 let _ = tx.try_send(thinking_chime_for(&context.settings.sound_theme));
             }
         }
         if context.tools.store.with(|s| s.profiles.len() > 1)
             && let Some(target) = crate::fastcmd::profile_switch_target(command)
         {
-            context.pending_user_text.lock().unwrap().clear();
+            crate::sync_util::lock_or_recover(&context.pending_user_text).clear();
             let answer = match context.tools.switch_profile(&target) {
                 Ok(answer) | Err(answer) => answer,
             };
@@ -466,7 +458,7 @@ impl Classic {
             }
             if tail.is_empty() {
                 let ctx_ref = owned_ctx.as_ref().unwrap_or(context);
-                context.pending_user_text.lock().unwrap().clear();
+                crate::sync_util::lock_or_recover(&context.pending_user_text).clear();
                 let greet = "Слушаю";
                 self.dialog.on_bot(greet);
                 self.speak(ctx_ref, greet, generation, is_whisper).await?;
@@ -482,43 +474,28 @@ impl Classic {
         // сохраняем конспект, новые карточки, слабые места и заметку в CyberNotes до сброса истории.
         if let Some(modes) = &context.tools.modes
             && let crate::modes::SpecialMode::Tutor { course_id, lesson_idx, .. } = modes.current()
+            && let Some(send_tg) = crate::turn_router::tutor_exit_request(command)
         {
-            let low = command.trim().to_lowercase();
-            let wants_off = low.contains("выключи")
-                || low.contains("закончи")
-                || low.contains("заверш")
-                || low.contains("выйди")
-                || low.contains("хватит")
-                || low.contains("останови");
-            let mentions_lesson = low.contains("урок")
-                || low.contains("курс")
-                || low.contains("блиц")
-                || low.contains("обучен")
-                || low.contains("репетитор")
-                || low.contains("занят");
-            if wants_off && mentions_lesson {
-                let history = modes.history();
-                let send_tg = low.contains("телеграм") || low.contains("telegram");
-                modes.reset(context.tools.ambient.as_deref());
-                if let (Some(courses), Some(eng)) = (context.tools.courses.clone(), context.tools.engine()) {
-                    crate::tools::spawn_finish_tutor_lesson(eng, courses, course_id, lesson_idx, history, send_tg);
-                }
-                let done_msg = if send_tg {
-                    "Отлично поработали! Сохраняю итоги урока и отправляю конспект в Telegram."
-                } else {
-                    "Отлично поработали! Сохраняю конспект урока и новые карточки."
-                };
-                context.pending_user_text.lock().unwrap().clear();
-                self.dialog.on_bot(done_msg);
-                self.speak(context, done_msg, generation, is_whisper).await?;
-                self.dialog.finish_turn("");
-                return Ok(());
+            let history = modes.history();
+            modes.reset(context.tools.ambient.as_deref());
+            if let (Some(courses), Some(eng)) = (context.tools.courses.clone(), context.tools.engine()) {
+                crate::tools::spawn_finish_tutor_lesson(eng, courses, course_id, lesson_idx, history, send_tg);
             }
+            let done_msg = if send_tg {
+                "Отлично поработали! Сохраняю итоги урока и отправляю конспект в Telegram."
+            } else {
+                "Отлично поработали! Сохраняю конспект урока и новые карточки."
+            };
+            crate::sync_util::lock_or_recover(&context.pending_user_text).clear();
+            self.dialog.on_bot(done_msg);
+            self.speak(context, done_msg, generation, is_whisper).await?;
+            self.dialog.finish_turn("");
+            return Ok(());
         }
         if let Some(modes) = &context.tools.modes
             && let Some(mode_reply) = modes.try_command(command, context.tools.ambient.as_deref())
         {
-            context.pending_user_text.lock().unwrap().clear();
+            crate::sync_util::lock_or_recover(&context.pending_user_text).clear();
             self.dialog.set_trace_meta(&context.profile.name, "mode");
             self.dialog.on_bot(&crate::sfx::strip_tags(&mode_reply));
             self.speak(context, &mode_reply, generation, is_whisper).await?;
@@ -526,7 +503,7 @@ impl Classic {
             return Ok(());
         }
         if let Some(question)=crate::fastcmd::clarification(command) {
-            context.pending_user_text.lock().unwrap().clear();
+            crate::sync_util::lock_or_recover(&context.pending_user_text).clear();
             self.dialog.annotate("уточнение",question);self.speak(context,question,generation,is_whisper).await?;self.dialog.finish_turn("");return Ok(());
         }
         let is_bedtime = ModeManager::is_bedtime_command(command);
@@ -537,7 +514,7 @@ impl Classic {
             && let Some(eng) = context.tools.engine()
             && let Some(game_reply) = games.handle_turn(&eng, command).await
         {
-            context.pending_user_text.lock().unwrap().clear();
+            crate::sync_util::lock_or_recover(&context.pending_user_text).clear();
             self.dialog.set_trace_meta(&context.profile.name, "game");
             self.dialog.on_bot(&crate::sfx::strip_tags(&game_reply));
             self.speak(context, &game_reply, generation, is_whisper).await?;
@@ -546,7 +523,7 @@ impl Classic {
         }
         if !is_bedtime && active_mode == SpecialMode::Normal {
             if let Some(answer) = context.tools.fast_local(command).await {
-                context.pending_user_text.lock().unwrap().clear();
+                crate::sync_util::lock_or_recover(&context.pending_user_text).clear();
                 self.dialog.set_trace_meta(&context.profile.name, "fast_local");
                 self.dialog.on_bot(&answer);
                 let music_vol_cmd = crate::tools::is_volume_command(command)
@@ -563,7 +540,7 @@ impl Classic {
                 let answer=control(command.to_string()).await;
                 if let Some(answer)=answer{
                     let answer = crate::humanize::music_start_reply(&answer, &context.profile.name, &context.instructions, is_night);
-                    context.pending_user_text.lock().unwrap().clear();
+                    crate::sync_util::lock_or_recover(&context.pending_user_text).clear();
                     self.dialog.set_trace_meta(&context.profile.name, "music_fast");
                     self.dialog.on_bot(&answer);
                     let is_error = answer.starts_with("Не получилось:");
@@ -661,7 +638,7 @@ impl Classic {
                         return Ok(());
                     }
                     let answer = crate::humanize::music_start_reply(&answer, &context.profile.name, &context.instructions, is_night);
-                    context.pending_user_text.lock().unwrap().clear();
+                    crate::sync_util::lock_or_recover(&context.pending_user_text).clear();
                     self.dialog.set_trace_meta(&context.profile.name, "direct_music");
                     self.dialog.on_bot(&answer);
                     let is_error = answer.starts_with("Не получилось:");
@@ -682,7 +659,7 @@ impl Classic {
                 let city_arg = if city_q.is_empty() { context.settings.city.as_str() } else { city_q.as_str() };
                 if let Ok(raw_weather) = crate::briefing::fetch_weather_fast(city_arg, &context.settings.timezone).await {
                     let spoken_weather = clean_weather_for_tts(&raw_weather);
-                    context.pending_user_text.lock().unwrap().clear();
+                    crate::sync_util::lock_or_recover(&context.pending_user_text).clear();
                     self.dialog.set_trace_meta(&context.profile.name, "weather");
                     self.dialog.on_bot(&spoken_weather);
                     self.speak(context, &spoken_weather, generation, is_whisper).await?;
@@ -694,7 +671,7 @@ impl Classic {
             if context.settings.use_home("alice")
                 && let Some(command)=crate::fastcmd::alice_skill_for_ex(command,context.settings.use_home("yandexmusic"),has_youtube)
             {
-                context.pending_user_text.lock().unwrap().clear();
+                crate::sync_util::lock_or_recover(&context.pending_user_text).clear();
                 tokio::task::spawn_blocking(move||crate::alice::text(&command,false)).await.map_err(|e|e.to_string())??;
                 self.dialog.set_trace_meta(&context.profile.name, "alice");
                 self.dialog.on_bot("Передал Алисе");self.dialog.finish_turn("");return Ok(());
@@ -702,7 +679,7 @@ impl Classic {
         }
         if is_bedtime && let Some(amb) = &context.tools.ambient {
             let _ = amb.start_async("ocean").await;
-            amb.set_sleep(15);
+            amb.set_sleep(crate::turn_router::BEDTIME_SLEEP_MIN);
         }
         let is_whisper = is_whisper || is_bedtime;
         let mut close_after = false;
@@ -716,7 +693,7 @@ impl Classic {
         let fast_home = answer.is_some();
         let answer = if let Some(a) = answer { a } else {
             let history = if active_mode == SpecialMode::Normal {
-                context.history.lock().unwrap().clone()
+                crate::sync_util::lock_or_recover(&context.history).clone()
             } else {
                 context.tools.modes.as_ref().map(|m| m.history()).unwrap_or_default()
             };
@@ -750,31 +727,13 @@ impl Classic {
                     }
                 }
             );
-            let night_hint = "\n[Сейчас глубокая ночь — отвечай спокойнее, мягче и короче, без лишней суеты.]";
-            let whisper_hint: String = if is_bedtime {
-                "\n[Режим «История на ночь»: расскажи тёплую, уютную, атмосферную и законченную историю перед сном. Если хозяин просит большую или длинную сказку — не торопись, раскрой сюжет подробно и образно (15–25 плавных предложений), без Markdown и без вопросов в конце.]"
-            } else if is_whisper {
-                "\n[Хозяин говорит шёпотом — ответь максимально коротко, тихо и спокойно.]"
-            } else if context.settings.expressive_mode {
-                if context.profile.has_3d_avatar() {
-                    "\n[Ставь уместные теги эмоций [happy], [wink], [sarcastic], [curious], [excited], [surprised], [sad], [angry], [whisper], [calm] в начале фраз, чтобы живая мимика и взгляд синхронно отыгрывали твоё настроение.]"
-                } else {
-                    "\n[Ставь уместные теги эмоций [happy], [wink], [sarcastic], [curious], [excited], [surprised], [sad], [angry], [whisper], [calm] перед предложениями, а при показе эмоций ставь нужный тег перед каждой фразой.]"
-                }
-            } else {
-                ""
-            }
-            .to_string();
-            let whisper_hint = if context.profile.has_3d_avatar() {
-                format!("{whisper_hint}{}", crate::rules::AVATAR_3D_RULES)
-            } else {
-                whisper_hint
-            };
-            let whisper_hint = if is_night && !is_bedtime && !is_whisper {
-                format!("{whisper_hint}{night_hint}")
-            } else {
-                whisper_hint
-            };
+            let whisper_hint = crate::turn_router::build_turn_hints(
+                is_bedtime,
+                is_whisper,
+                context.settings.expressive_mode,
+                context.profile.has_3d_avatar(),
+                is_night,
+            );
             let sys_prompt = ModeManager::build_prompt(
                 &active_mode,
                 &context.instructions,
@@ -964,7 +923,7 @@ impl Classic {
             let display_reply = strip_web_citations(&crate::sfx::strip_tags(&reply.text));
             if self.generation.load(Ordering::SeqCst)==generation{
                 if active_mode == SpecialMode::Normal {
-                    let mut h=context.history.lock().unwrap();
+                    let mut h=crate::sync_util::lock_or_recover(&context.history);
                     h.push(crate::llm::Turn{role:"user",content:text.to_owned()});
                     h.push(crate::llm::Turn{role:"assistant",content:display_reply.clone()});
                     if h.len()>20{let drop_n=h.len()-20;h.drain(..drop_n);}
@@ -975,7 +934,7 @@ impl Classic {
             reply.text
         };
         if self.generation.load(Ordering::SeqCst)!=generation{return Ok(());}
-        context.pending_user_text.lock().unwrap().clear();
+        crate::sync_util::lock_or_recover(&context.pending_user_text).clear();
         self.dialog.set_trace_meta(&context.profile.name, if fast_home { "fast_home" } else { "llm" });
         self.dialog.set_bot(&strip_web_citations(&crate::sfx::strip_tags(&answer)));
         if close_after {
@@ -1089,7 +1048,7 @@ impl Classic {
                 if self.closed.load(Ordering::SeqCst) || self.generation.load(Ordering::SeqCst) != generation {
                     return Ok(());
                 }
-                let tx = self.out.lock().unwrap().clone().ok_or("Разговор закрыт")?;
+                let tx = crate::sync_util::lock_or_recover(&self.out).clone().ok_or("Разговор закрыт")?;
                 match tx.try_send(pcm) {
                     Ok(()) => break,
                     Err(std::sync::mpsc::TrySendError::Full(data)) => pcm = data,
@@ -1206,7 +1165,7 @@ impl Classic {
                 }
                 let start_at = {
                     let now = std::time::Instant::now();
-                    let cur = context.play_cursor.lock().unwrap();
+                    let cur = crate::sync_util::lock_or_recover(&context.play_cursor);
                     match *cur {
                         Some(t) if t > now => t,
                         _ => now,
@@ -1234,7 +1193,7 @@ impl Classic {
                 }
                 let start_at = {
                     let now = std::time::Instant::now();
-                    let cur = context.play_cursor.lock().unwrap();
+                    let cur = crate::sync_util::lock_or_recover(&context.play_cursor);
                     match *cur {
                         Some(t) if t > now => t,
                         _ => now,
@@ -1249,7 +1208,7 @@ impl Classic {
             self.send_pcm_samples_ctx(Some(context), &buf, generation).await?;
         }
         if let Some(start_at) = stream_start && streamed_samples > 0 {
-            let mut cur = context.play_cursor.lock().unwrap();
+            let mut cur = crate::sync_util::lock_or_recover(&context.play_cursor);
             *cur = Some(start_at + Duration::from_secs_f64(streamed_samples as f64 / 24000.0));
         }
         if started_stream && let Some(key) = cache_key && !all_samples.is_empty() && all_samples.len() <= 24000 * 6 {
@@ -1347,7 +1306,7 @@ impl Classic {
                     }
                     let start_at = {
                         let now = std::time::Instant::now();
-                        let cur = context.play_cursor.lock().unwrap();
+                        let cur = crate::sync_util::lock_or_recover(&context.play_cursor);
                         match *cur {
                             Some(t) if t > now => t,
                             _ => now,
@@ -1377,7 +1336,7 @@ impl Classic {
                 }
                 let start_at = {
                     let now = std::time::Instant::now();
-                    let cur = context.play_cursor.lock().unwrap();
+                    let cur = crate::sync_util::lock_or_recover(&context.play_cursor);
                     match *cur {
                         Some(t) if t > now => t,
                         _ => now,
@@ -1398,7 +1357,7 @@ impl Classic {
             self.send_pcm_samples_ctx(Some(context), &out, generation).await?;
         }
         if let Some(start_at) = stream_start && streamed_samples > 0 {
-            let mut cur = context.play_cursor.lock().unwrap();
+            let mut cur = crate::sync_util::lock_or_recover(&context.play_cursor);
             *cur = Some(start_at + Duration::from_secs_f64(streamed_samples as f64 / 24000.0));
         }
         Ok(started_stream)
@@ -1693,7 +1652,7 @@ impl Classic {
                 let joined = spoken_parts.join(" ");
                 if !joined.is_empty() {
                     if let Some(c) = cue {
-                        emotion_cues_w.lock().unwrap().push_back(c);
+                        crate::sync_util::lock_or_recover(&emotion_cues_w).push_back(c);
                     }
                     let msg = if *sent_first { format!(" {joined}") } else { joined };
                     *sent_first = true;
@@ -1789,7 +1748,7 @@ impl Classic {
                         }
                         let need = if started_audio { 1200 } else { PREBUFFER_SAMPLES };
                         if pcm_buf.len() >= need {
-                            let next_cue = emotion_cues.lock().unwrap().pop_front();
+                            let next_cue = crate::sync_util::lock_or_recover(&emotion_cues).pop_front();
                             if let Some((emo, color)) = next_cue {
                                 context.schedule_emotion(emo, color, pcm_buf.len());
                             } else if !started_audio {
@@ -1823,7 +1782,7 @@ impl Classic {
         }
         writer.abort();
         if !pcm_buf.is_empty() && !self.closed.load(Ordering::SeqCst) && self.generation.load(Ordering::SeqCst) == generation {
-            let next_cue = emotion_cues.lock().unwrap().pop_front();
+            let next_cue = crate::sync_util::lock_or_recover(&emotion_cues).pop_front();
             if let Some((emo, color)) = next_cue {
                 context.schedule_emotion(emo, color, pcm_buf.len());
             } else if !started_audio {
@@ -2253,7 +2212,7 @@ impl Session for Classic {
         self.generation.fetch_add(1,Ordering::SeqCst);
         self.interrupted.store(true,Ordering::SeqCst);
     }
-    fn last_failure(&self)->Option<crate::voice_error::VoiceFailure>{self.last_failure.lock().unwrap().clone()}
+    fn last_failure(&self)->Option<crate::voice_error::VoiceFailure>{crate::sync_util::lock_or_recover(&self.last_failure).clone()}
 }
 const CAPTURE_PREROLL: usize = 9600; // 600 мс при 16 кГц
 

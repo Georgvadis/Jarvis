@@ -50,6 +50,7 @@ fn reboot_origin(data_dir: &Path) -> Result<String, String> {
     Err("Для обновления плагина нужна перезагрузка колонки, здесь она недоступна".into())
 }
 
+#[allow(dead_code)]
 struct ArchPlan {
     prefix: String,
     entries: Vec<(usize, String)>,
@@ -173,6 +174,7 @@ fn unpack_plan_to_dir<R: Read + std::io::Seek>(
 }
 
 /// Разобрать и проверить архив. Архив может лежать как есть или в одной папке верхнего уровня (как его делает GitHub).
+#[allow(dead_code)]
 pub fn unpack(raw: &[u8]) -> Result<(BTreeMap<String, Vec<u8>>, Manifest), String> {
     if raw.len() > ZIP_MAX {
         return Err(format!("архив плагина больше {} МБ", ZIP_MAX >> 20));

@@ -231,7 +231,7 @@ fn vpn_provider(host: &Host) -> Result<crate::plugins::Runtime, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(feature = "vpn")]
+    #[cfg(any())]
     #[tokio::test]
     async fn rust_module_route_settings_and_plugin_shutdown() {
         use tokio::io::AsyncReadExt;

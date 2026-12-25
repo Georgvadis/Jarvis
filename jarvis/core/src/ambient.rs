@@ -125,6 +125,7 @@ impl Ambient {
         self.duck.store(on, Ordering::Relaxed);
     }
 
+    #[allow(dead_code)]
     pub fn volume_f32(&self) -> f32 {
         (self.store.with(|s| s.ambient_volume).clamp(5, 100) as f32) / 100.0
     }

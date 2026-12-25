@@ -678,6 +678,7 @@ impl Settings {
     }
 
     /// Громкость голоса активного ассистента.
+    #[allow(dead_code)]
     pub fn voice_volume(&self) -> i64 {
         let tz = jiff::tz::TimeZone::get(&self.timezone).unwrap_or(jiff::tz::TimeZone::UTC);
         self.voice_volume_in(&tz)
@@ -837,6 +838,7 @@ impl Store {
         let tz = self.timezone();
         self.with(|s| s.is_night_in(&tz))
     }
+    #[allow(dead_code)]
     pub fn voice_volume(&self) -> i64 {
         let tz = self.timezone();
         self.with(|s| s.voice_volume_in(&tz))

@@ -13,20 +13,10 @@ impl Engine {
         }
         let phrase = self.listener.phrase();
         let active_name = self.store.with(|s| s.active_profile().name.clone());
-        let command = if phrase == crate::wake_profiles::DEFAULT_PHRASE {
-            text.to_owned()
-        } else {
-            fastcmd::command_for_phrase(text, &phrase)
-        };
-        let command = fastcmd::strip_active_wake_prefix(&command, &phrase, &active_name);
+        let command = crate::turn_router::normalize_user_command(text, &phrase, &active_name);
         let command = command.as_str();
         self.tools.begin_user_turn();
-        if let Some((act, emo)) = crate::tools::detect_avatar_action_from_user(command) {
-            crate::tools::record_avatar_action(act, emo);
-            if let Some(fe) = crate::tools::face_emotion_for_avatar(act, emo) {
-                self.leds.set_emotion(fe);
-            }
-        }
+        crate::turn_router::pretrigger_avatar_gesture(command, Some(&self.leds));
         if fastcmd::is_stop(command) {
             self.tools.stop_all_activities(Some(&self), true);
             let e = self.clone();
@@ -80,40 +70,25 @@ impl Engine {
             }
             if let Some(modes) = &self.tools.modes
                 && let SpecialMode::Tutor { course_id, lesson_idx, .. } = modes.current()
+                && let Some(send_tg) = crate::turn_router::tutor_exit_request(command)
             {
-                let low = command.trim().to_lowercase();
-                let wants_off = low.contains("выключи")
-                    || low.contains("закончи")
-                    || low.contains("заверш")
-                    || low.contains("выйди")
-                    || low.contains("хватит")
-                    || low.contains("останови");
-                let mentions_lesson = low.contains("урок")
-                    || low.contains("курс")
-                    || low.contains("блиц")
-                    || low.contains("обучен")
-                    || low.contains("репетитор")
-                    || low.contains("занят");
-                if wants_off && mentions_lesson {
-                    let history = modes.history();
-                    let send_tg = low.contains("телеграм") || low.contains("telegram");
-                    modes.reset(self.tools.ambient.as_deref());
-                    if let Some(courses) = self.tools.courses.clone() {
-                        crate::tools::spawn_finish_tutor_lesson(
-                            Arc::clone(&self),
-                            courses,
-                            course_id,
-                            lesson_idx,
-                            history,
-                            send_tg,
-                        );
-                    }
-                    return Ok(if send_tg {
-                        "Отлично поработали! Сохраняю итоги урока и отправляю конспект в Telegram.".into()
-                    } else {
-                        "Отлично поработали! Сохраняю конспект урока и новые карточки.".into()
-                    });
+                let history = modes.history();
+                modes.reset(self.tools.ambient.as_deref());
+                if let Some(courses) = self.tools.courses.clone() {
+                    crate::tools::spawn_finish_tutor_lesson(
+                        Arc::clone(&self),
+                        courses,
+                        course_id,
+                        lesson_idx,
+                        history,
+                        send_tg,
+                    );
                 }
+                return Ok(if send_tg {
+                    "Отлично поработали! Сохраняю итоги урока и отправляю конспект в Telegram.".into()
+                } else {
+                    "Отлично поработали! Сохраняю конспект урока и новые карточки.".into()
+                });
             }
             if let Some(modes) = &self.tools.modes
                 && let Some(ans) = modes.try_command(command, self.tools.ambient.as_deref())
@@ -247,25 +222,20 @@ impl Engine {
             }
             if is_bedtime && let Some(amb) = &self.tools.ambient {
                 let _ = amb.start_async("ocean").await;
-                amb.set_sleep(20);
+                amb.set_sleep(crate::turn_router::BEDTIME_SLEEP_MIN);
             }
             let (context, defs) = if matches!(active_mode, SpecialMode::Normal | SpecialMode::Chat) {
                 self.tools.prepare_for(command).await
             } else {
                 (String::new(), Vec::new())
             };
-            let whisper_hint = if is_bedtime {
-                "\n[Режим «История на ночь»: расскажи тёплую, уютную, атмосферную и законченную историю перед сном. Если хозяин просит большую или длинную сказку — не торопись, раскрой сюжет подробно и образно (15–25 плавных предложений), без Markdown и без вопросов в конце.]"
-            } else if s.expressive_mode {
-                "\n[При уместности можешь начинать фразу тегом эмоции [happy], [sarcastic], [whisper], [excited], [sad] или вставить короткий эффект [sfx:chime], [sfx:bell], [sfx:sigh], но не злоупотребляй.]"
-            } else {
-                ""
-            };
-            let whisper_hint = if p.has_3d_avatar() {
-                format!("{whisper_hint}{}", rules::AVATAR_3D_RULES)
-            } else {
-                whisper_hint.to_string()
-            };
+            let whisper_hint = crate::turn_router::build_turn_hints(
+                is_bedtime,
+                false,
+                s.expressive_mode,
+                p.has_3d_avatar(),
+                s.is_night(),
+            );
             let base_rules = format!("{}{}", rules::TEXT_RULES, rules::BACKEND_RULES);
             let instructions = ModeManager::build_prompt(
                 &active_mode,

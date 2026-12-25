@@ -14,7 +14,7 @@ use std::{
 };
 use tokio::{sync::mpsc, task::AbortHandle};
 
-struct Cloud {
+pub(crate) struct Cloud {
     provider: Provider,
     services: Callback,
     current: Mutex<Option<Arc<Live>>>,

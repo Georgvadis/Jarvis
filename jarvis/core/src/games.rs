@@ -191,6 +191,7 @@ impl GameManager {
         m.active && !m.awaiting_answer
     }
 
+    #[allow(dead_code)]
     pub async fn start_melody(self: &Arc<Self>, engine: Arc<Engine>, theme: String) -> Result<Value, String> {
         self.start_melody_opts(engine, theme, 5, 8, 30.0, true).await
     }

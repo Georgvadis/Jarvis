@@ -312,6 +312,7 @@ fn vocalize_on(
 pub const MAIND_LOG: &str = "/data/quasar/daemons_logs/maind.log";
 
 /// Читать новые строки журнала (переживает ротацию): каждая строка — в on_line. Общий поток.
+#[allow(dead_code)]
 pub fn follow_log(path: &'static str, on_line: impl Fn(&str) + Send + 'static) {
     follow_logs(vec![(path, Box::new(on_line))]);
 }

@@ -40,6 +40,7 @@ impl Default for VoiceOptions {
 pub struct Voice {
     id: String,
     dialog: Dialog,
+    #[allow(dead_code)]
     rt: tokio::runtime::Handle,
     pending: Mutex<Vec<i16>>,
     output: Mutex<Option<SyncSender<Vec<i16>>>>,
@@ -53,6 +54,7 @@ pub struct Voice {
 }
 
 impl Voice {
+    #[allow(dead_code)]
     pub fn open(
         rt: &tokio::runtime::Handle,
         host: Arc<Host>,

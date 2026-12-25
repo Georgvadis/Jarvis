@@ -88,6 +88,7 @@ impl Seq {
 }
 
 /// Следить за кнопками устройств ввода в одном потоке; on_reset — набрана последовательность сброса.
+#[allow(dead_code)]
 pub fn watch(on_reset: impl Fn() + Send + 'static) {
     watch_gestures(move |g| {
         if g == Gesture::ResetPassword {

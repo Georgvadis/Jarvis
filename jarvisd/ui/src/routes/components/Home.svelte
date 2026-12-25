@@ -1,6 +1,5 @@
 <script>
   import { onMount, tick } from "svelte";
-  import AvatarModel3D from "#components/AvatarOrb3D/AvatarModel3D.svelte";
   import AvatarOrb3D from "#components/AvatarOrb3D/AvatarOrb3D.svelte";
   import { onAvatar3DChange, resolveAvatar3DMeta } from "#helpers/avatar3d.js";
   import { api, icon, toast } from "#helpers/core.js";
@@ -25,6 +24,25 @@
 
   const dateFmt = new Intl.DateTimeFormat("ru-RU", { weekday: "long", day: "numeric", month: "long" });
   const timeFmt = new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" });
+
+  function posRadial(node, pos) {
+    const apply = (p) => {
+      if (!p) return;
+      node.style.left = `${p.x}px`;
+      node.style.top = `${p.y}px`;
+    };
+    apply(pos);
+    return { update: apply };
+  }
+
+  let AvatarModel3DCmp = $state.raw(null);
+  $effect(() => {
+    if (isFullStage && !AvatarModel3DCmp) {
+      import("#components/AvatarOrb3D/AvatarModel3D.svelte")
+        .then((m) => { AvatarModel3DCmp = m.default; })
+        .catch(() => { avatar3dFailed = true; });
+    }
+  });
 
   function portalToBody(node) {
     if (typeof document !== "undefined") {
@@ -645,34 +663,36 @@
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="living-stage-wrap" bind:this={stageWrapEl} use:portalToBody onkeydown={(e) => { if (e.key === "Escape") closeRadial(); }}>
         {#key `${activeProfile?.id || "default"}:${avatar3dMeta?.url || ""}:${avatar3dMeta?.updatedAt || 0}`}
-          <AvatarModel3D
-            profile={activeProfile}
-            {orbState}
-            size={320}
-            meta={avatar3dMeta}
-            roam={avatar3dMeta?.roam !== false}
-            fullStage={true}
-            {roamBounds}
-            {avatarAction}
-            speechText={lastAnswer.text}
-            {mouthLevel}
-            {speakerEmotion}
-            musicPlaying={Boolean(ambActive || liveItems.some((i) => i.id === "music"))}
-            promptFocused={isPromptExpanded}
-            isNight={Boolean(S.settings?.night_now)}
-            glanceDir={lastGlanceDir}
-            title=""
-            oncontextmenu={openRadialAt}
-            onheadpos={updateHeadPos}
-            onclick={(e) => {
-              if (radialOpen) {
-                closeRadial();
-                return;
-              }
-              if (isMobile) openRadialAt(e);
-            }}
-            onerror={() => { avatar3dFailed = true; }}
-          />
+          {#if AvatarModel3DCmp}
+            <AvatarModel3DCmp
+              profile={activeProfile}
+              {orbState}
+              size={320}
+              meta={avatar3dMeta}
+              roam={avatar3dMeta?.roam !== false}
+              fullStage={true}
+              {roamBounds}
+              {avatarAction}
+              speechText={lastAnswer.text}
+              {mouthLevel}
+              {speakerEmotion}
+              musicPlaying={Boolean(ambActive || liveItems.some((i) => i.id === "music"))}
+              promptFocused={isPromptExpanded}
+              isNight={Boolean(S.settings?.night_now)}
+              glanceDir={lastGlanceDir}
+              title=""
+              oncontextmenu={openRadialAt}
+              onheadpos={updateHeadPos}
+              onclick={(e) => {
+                if (radialOpen) {
+                  closeRadial();
+                  return;
+                }
+                if (isMobile) openRadialAt(e);
+              }}
+              onerror={() => { avatar3dFailed = true; }}
+            />
+          {/if}
         {/key}
 
         {#if radialOpen}
@@ -680,23 +700,23 @@
           <div
             class="radial-menu open"
             use:portalToBody
-            style={`left: ${radialPos.x}px; top: ${radialPos.y}px;`}
+            use:posRadial={radialPos}
             role="menu"
             aria-label="Радиальный компас"
           >
-            <button type="button" class="radial-petal glass-over-media" style="left: 50%; top: 10%;" onclick={() => { closeRadial(); toggleLeft("ambient"); }}>
+            <button type="button" class="radial-petal radial-petal-1 glass-over-media" onclick={() => { closeRadial(); toggleLeft("ambient"); }}>
               {@html icon("flame")}<span>Уют</span>
             </button>
-            <button type="button" class="radial-petal glass-over-media" style="left: 89%; top: 39%;" onclick={() => { closeRadial(); toggleRight("chat"); }}>
+            <button type="button" class="radial-petal radial-petal-2 glass-over-media" onclick={() => { closeRadial(); toggleRight("chat"); }}>
               {@html icon("send")}<span>Диалог</span>
             </button>
-            <button type="button" class="radial-petal glass-over-media" style="left: 75%; top: 84%;" onclick={() => { closeRadial(); toggleRight("scenes"); }}>
+            <button type="button" class="radial-petal radial-petal-3 glass-over-media" onclick={() => { closeRadial(); toggleRight("scenes"); }}>
               {@html icon("sparkles")}<span>Сцены</span>
             </button>
-            <button type="button" class="radial-petal glass-over-media" style="left: 25%; top: 84%;" onclick={nextProfile}>
+            <button type="button" class="radial-petal radial-petal-4 glass-over-media" onclick={nextProfile}>
               {@html icon("users")}<span>Герои</span>
             </button>
-            <button type="button" class="radial-petal glass-over-media" style="left: 11%; top: 39%;" onclick={() => { closeRadial(); toggleLeft("tools"); }}>
+            <button type="button" class="radial-petal radial-petal-5 glass-over-media" onclick={() => { closeRadial(); toggleLeft("tools"); }}>
               {@html icon("clock")}<span>Таймер</span>
             </button>
             <button
@@ -1370,6 +1390,11 @@
     cursor: pointer;
     transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.15s ease, background 0.15s ease;
   }
+  .radial-petal-1 { left: 50%; top: 10%; }
+  .radial-petal-2 { left: 89%; top: 39%; }
+  .radial-petal-3 { left: 75%; top: 84%; }
+  .radial-petal-4 { left: 25%; top: 84%; }
+  .radial-petal-5 { left: 11%; top: 39%; }
   .radial-petal:hover {
     transform: translate(-50%, -50%) scale(1.08);
     border-color: rgba(var(--tint-rgb, 217 155 112) / 0.55);

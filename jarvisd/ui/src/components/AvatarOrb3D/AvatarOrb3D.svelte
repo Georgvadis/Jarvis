@@ -2,7 +2,6 @@
   import { onMount } from "svelte";
   import { onAvatar3DChange, resolveAvatar3DMeta } from "#helpers/avatar3d.js";
   import { icon } from "#helpers/core.js";
-  import AvatarModel3D from "./AvatarModel3D.svelte";
 
   /** @type {{ profile?: any, orbState?: string, size?: number, switchDir?: string, avatarAction?: any, speechText?: string, mouthLevel?: number, speakerEmotion?: string, onclick?: (() => void) | null, title?: string }} */
   let {
@@ -35,8 +34,15 @@
   let hovering = $state(false);
   let meta3d = $state(null);
   let failed3d = $state(false);
+  let AvatarModel3DCmp = $state.raw(null);
 
   let show3D = $derived(Boolean(meta3d?.enabled && !failed3d && profile?.id));
+
+  $effect(() => {
+    if (show3D && !AvatarModel3DCmp) {
+      import("./AvatarModel3D.svelte").then((m) => { AvatarModel3DCmp = m.default; }).catch(() => { failed3d = true; });
+    }
+  });
 
   $effect(() => {
     meta3d = resolveAvatar3DMeta(profile);
@@ -204,20 +210,22 @@
     </div>
     <div class="orb3d-stage-3d">
       {#key `${profile?.id}:${meta3d?.updatedAt || 0}`}
-        <AvatarModel3D
-          {profile}
-          {orbState}
-          {size}
-          meta={meta3d}
-          roam={meta3d?.roam !== false}
-          {avatarAction}
-          {speechText}
-          {mouthLevel}
-          {speakerEmotion}
-          {onclick}
-          {title}
-          onerror={() => { failed3d = true; }}
-        />
+        {#if AvatarModel3DCmp}
+          <AvatarModel3DCmp
+            {profile}
+            {orbState}
+            {size}
+            meta={meta3d}
+            roam={meta3d?.roam !== false}
+            {avatarAction}
+            {speechText}
+            {mouthLevel}
+            {speakerEmotion}
+            {onclick}
+            {title}
+            onerror={() => { failed3d = true; }}
+          />
+        {/if}
       {/key}
     </div>
     <button
