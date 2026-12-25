@@ -1,0 +1,785 @@
+/* ============================================================================
+   /training — «Акустический Ореол» (Centered Orb + 13-Segment Ring + Shelf)
+   ============================================================================ */
+.stage-surface.view > .halo-stage,
+.halo-stage {
+  max-width: 980px !important;
+  width: 100%;
+  margin: 18px auto 0;
+  padding: 28px 24px 22px;
+  border-radius: 28px;
+  background:
+    radial-gradient(460px 340px at 50% 42%, rgba(var(--tint-rgb, 217 155 112) / 0.16), transparent 72%),
+    rgba(22, 18, 15, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.36);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  backdrop-filter: blur(24px) saturate(165%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  text-align: center;
+}
+
+.stage-surface.view > .halo-stage.recording,
+.halo-stage.recording {
+  background:
+    radial-gradient(480px 360px at 50% 42%, rgba(235, 109, 94, 0.22), transparent 70%),
+    rgba(22, 18, 15, 0.76);
+  border-color: rgba(235, 109, 94, 0.3);
+}
+
+.stage-surface.view > .halo-stage.complete,
+.halo-stage.complete {
+  background:
+    radial-gradient(480px 360px at 50% 42%, rgba(108, 224, 154, 0.18), transparent 70%),
+    rgba(22, 18, 15, 0.74);
+  border-color: rgba(108, 224, 154, 0.26);
+}
+
+[data-theme="light"] .stage-surface.view > .halo-stage,
+[data-theme="light"] .halo-stage {
+  background:
+    radial-gradient(460px 340px at 50% 42%, rgba(179, 107, 50, 0.14), transparent 72%),
+    rgba(255, 252, 247, 0.78);
+  border-color: rgba(15, 23, 42, 0.11);
+  box-shadow: 0 20px 56px rgba(15, 23, 42, 0.1);
+}
+
+[data-theme="light"] .stage-surface.view > .halo-stage.recording,
+[data-theme="light"] .halo-stage.recording {
+  background:
+    radial-gradient(480px 360px at 50% 42%, rgba(196, 60, 44, 0.16), transparent 70%),
+    rgba(255, 252, 247, 0.82);
+  border-color: rgba(196, 60, 44, 0.28);
+}
+
+[data-theme="light"] .stage-surface.view > .halo-stage.complete,
+[data-theme="light"] .halo-stage.complete {
+  background:
+    radial-gradient(480px 360px at 50% 42%, rgba(22, 128, 69, 0.14), transparent 70%),
+    rgba(255, 252, 247, 0.8);
+  border-color: rgba(22, 128, 69, 0.26);
+}
+
+.halo-assts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.halo-asst-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 12px 0 5px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.halo-asst-pill:hover {
+  color: var(--fg);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.halo-asst-pill.on {
+  color: var(--fg);
+  background: rgba(var(--tint-rgb, 217 155 112) / 0.18);
+  border-color: rgba(var(--tint-rgb, 217 155 112) / 0.45);
+}
+
+[data-theme="light"] .halo-asst-pill {
+  border-color: rgba(15, 23, 42, 0.09);
+  background: rgba(15, 23, 42, 0.035);
+}
+
+[data-theme="light"] .halo-asst-pill.on {
+  background: rgba(179, 107, 50, 0.14);
+  border-color: rgba(179, 107, 50, 0.42);
+}
+
+.halo-phrase-wrap {
+  width: min(100%, 380px);
+}
+
+.halo-stage .halo-phrase-input,
+.halo-phrase-input {
+  width: 100%;
+  text-align: center;
+  font-size: 28px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+  padding: 6px 14px;
+  border-radius: 14px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg);
+  outline: none;
+  box-shadow: none;
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+
+.halo-stage .halo-phrase-input:hover,
+.halo-stage .halo-phrase-input:focus,
+.halo-phrase-input:hover,
+.halo-phrase-input:focus {
+  background: rgba(255, 255, 255, 0.045);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+[data-theme="light"] .halo-stage .halo-phrase-input:hover,
+[data-theme="light"] .halo-stage .halo-phrase-input:focus,
+[data-theme="light"] .halo-phrase-input:hover,
+[data-theme="light"] .halo-phrase-input:focus {
+  background: rgba(15, 23, 42, 0.04);
+  border-color: rgba(15, 23, 42, 0.12);
+}
+
+.halo-hint {
+  margin: -8px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+  max-width: 520px;
+}
+
+.halo-orb-wrap {
+  position: relative;
+  width: 228px;
+  height: 228px;
+  display: grid;
+  place-items: center;
+  margin: 4px 0;
+}
+
+.halo-glow {
+  position: absolute;
+  inset: 14px;
+  border-radius: 999px;
+  background: radial-gradient(circle, rgba(var(--tint-rgb, 217 155 112) / 0.28), transparent 70%);
+  filter: blur(14px);
+  animation: halo-breathe 2.6s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.halo-stage.recording .halo-glow {
+  background: radial-gradient(circle, rgba(235, 109, 94, 0.4), transparent 68%);
+  animation-duration: 0.85s;
+}
+
+.halo-stage.complete .halo-glow {
+  background: radial-gradient(circle, rgba(108, 224, 154, 0.32), transparent 68%);
+}
+
+@keyframes halo-breathe {
+  0%, 100% { transform: scale(0.92); opacity: 0.65; }
+  50% { transform: scale(1.1); opacity: 1; }
+}
+
+.halo-ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.halo-seg {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.12);
+  stroke-width: 5;
+  stroke-linecap: round;
+  transition: stroke 0.22s ease, stroke-width 0.22s ease, opacity 0.22s ease;
+  cursor: default;
+}
+
+[data-theme="light"] .halo-seg {
+  stroke: rgba(15, 23, 42, 0.12);
+}
+
+.halo-seg.rec {
+  stroke: var(--accent, #d89b65);
+  stroke-width: 7;
+  cursor: pointer;
+}
+
+.halo-seg.rec.neg {
+  stroke: #7ea8e8;
+}
+
+[data-theme="light"] .halo-seg.rec.neg {
+  stroke: #2d5fa8;
+}
+
+.halo-seg.sel {
+  stroke-width: 9;
+  filter: drop-shadow(0 0 6px rgba(var(--tint-rgb, 217 155 112) / 0.55));
+}
+
+.halo-orb-btn {
+  position: relative;
+  z-index: 2;
+  width: 132px;
+  height: 132px;
+  border-radius: 999px;
+  border: 1px solid rgba(var(--tint-rgb, 217 155 112) / 0.48);
+  background: radial-gradient(circle at 32% 26%, rgba(var(--tint-rgb, 217 155 112) / 0.34), rgba(20, 16, 13, 0.88));
+  color: var(--fg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.34), 0 0 36px rgba(var(--tint-rgb, 217 155 112) / 0.22);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.halo-orb-btn:hover:not(:disabled) {
+  transform: scale(1.045);
+}
+
+.halo-orb-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.halo-orb-btn:disabled {
+  cursor: wait;
+  opacity: 0.88;
+}
+
+.halo-orb-btn svg {
+  width: 28px;
+  height: 28px;
+  color: var(--accent, #d89b65);
+}
+
+.halo-stage.recording .halo-orb-btn {
+  border-color: rgba(235, 109, 94, 0.72);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.36), 0 0 46px rgba(235, 109, 94, 0.42);
+}
+
+.halo-stage.recording .halo-orb-btn svg {
+  color: #eb6d5e;
+}
+
+.halo-stage.complete .halo-orb-btn {
+  border-color: rgba(108, 224, 154, 0.62);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.34), 0 0 40px rgba(108, 224, 154, 0.28);
+}
+
+.halo-stage.complete .halo-orb-btn svg {
+  color: #6ce09a;
+}
+
+[data-theme="light"] .halo-orb-btn {
+  background: radial-gradient(circle at 32% 26%, rgba(179, 107, 50, 0.22), rgba(255, 252, 247, 0.96));
+  box-shadow: 0 14px 36px rgba(28, 25, 21, 0.14), 0 0 28px rgba(179, 107, 50, 0.16);
+}
+
+[data-theme="light"] .halo-stage.complete .halo-orb-btn svg {
+  color: #168045;
+}
+
+.halo-orb-count {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.halo-orb-lbl {
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.halo-capsule {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.26);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  width: min(100%, 560px);
+  min-height: 48px;
+}
+
+[data-theme="light"] .halo-capsule {
+  background: rgba(15, 23, 42, 0.045);
+  border-color: rgba(15, 23, 42, 0.09);
+}
+
+.halo-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.28);
+  flex: none;
+}
+
+[data-theme="light"] .halo-dot {
+  background: rgba(15, 23, 42, 0.24);
+}
+
+.halo-dot.on {
+  background: #6ce09a;
+  box-shadow: 0 0 8px rgba(108, 224, 154, 0.85);
+}
+
+.halo-dot.rec {
+  background: #eb6d5e;
+  box-shadow: 0 0 10px rgba(235, 109, 94, 0.9);
+}
+
+.halo-dot.off {
+  background: #eb6d5e;
+  opacity: 0.55;
+}
+
+.halo-wave {
+  flex: 1 1 200px;
+  min-width: 140px;
+  height: 28px;
+  display: block;
+}
+
+.halo-thresh {
+  stroke: rgba(var(--tint-rgb, 217 155 112) / 0.45);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.halo-bar {
+  fill: rgba(var(--tint-rgb, 217 155 112) / 0.52);
+  transition: height 0.1s ease, y 0.1s ease;
+}
+
+.halo-bar.hot {
+  fill: var(--accent, #d89b65);
+}
+
+.halo-stage.recording .halo-bar.hot {
+  fill: #eb6d5e;
+}
+
+.halo-peak {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  min-width: 30px;
+  text-align: right;
+}
+
+.halo-preview {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  max-width: 100%;
+}
+
+[data-theme="light"] .halo-preview {
+  background: rgba(15, 23, 42, 0.04);
+  border-color: rgba(15, 23, 42, 0.09);
+}
+
+.halo-preview audio {
+  height: 30px;
+  max-width: 240px;
+}
+
+.halo-shelf-wrap {
+  width: 100%;
+  margin-top: 6px;
+  padding-top: 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  text-align: left;
+}
+
+[data-theme="light"] .halo-shelf-wrap {
+  border-top-color: rgba(15, 23, 42, 0.09);
+}
+
+.halo-shelf-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.halo-shelf-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--fg);
+}
+
+.halo-shelf-title svg {
+  width: 15px;
+  height: 15px;
+  opacity: 0.8;
+}
+
+.halo-shelf-tools {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.halo-stage .halo-select,
+.halo-select {
+  width: auto;
+  height: 34px;
+  min-width: 150px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(0, 0, 0, 0.28);
+  color: var(--fg);
+  font-size: 12.5px;
+}
+
+.halo-rec-limit .halo-select {
+  width: auto;
+  min-width: 96px;
+  height: 32px;
+}
+
+[data-theme="light"] .halo-select {
+  border-color: rgba(15, 23, 42, 0.12);
+  background: rgba(255, 255, 255, 0.8);
+}
+
+.halo-shelf {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 10px;
+}
+
+.halo-word-card {
+  padding: 12px 13px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.032);
+  border: 1px solid rgba(255, 255, 255, 0.085);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+[data-theme="light"] .halo-word-card {
+  background: rgba(255, 255, 255, 0.72);
+  border-color: rgba(15, 23, 42, 0.09);
+}
+
+.halo-word-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.halo-word-meta b {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.halo-word-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.halo-word-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.halo-upload.disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+@media (max-width: 720px) {
+  .stage-surface.view > .halo-stage,
+  .halo-stage {
+    padding: 20px 14px 16px;
+    border-radius: 20px;
+    margin-top: 12px;
+  }
+  .halo-phrase-input {
+    font-size: 22px;
+  }
+  .halo-capsule {
+    border-radius: 18px;
+    padding: 10px 12px;
+  }
+  .halo-shelf {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .halo-stage .btn,
+  .halo-stage .btn.sm,
+  .halo-stage .ib,
+  .halo-stage select,
+  .halo-asst-pill {
+    min-height: 36px;
+  }
+  .halo-shelf-tools {
+    width: 100%;
+  }
+  .halo-select {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+/* ============================================================================
+   /training bottom dock — «Акустический Ореол · Архив и дообучение»
+   ============================================================================ */
+.stage-surface.view > .halo-archive,
+.halo-archive {
+  max-width: 980px !important;
+  width: 100%;
+  margin: 16px auto 0;
+  padding: 20px 22px 22px;
+  border-radius: 28px;
+  background: rgba(22, 18, 15, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.34);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  backdrop-filter: blur(24px) saturate(165%);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+[data-theme="light"] .stage-surface.view > .halo-archive,
+[data-theme="light"] .halo-archive {
+  background: rgba(255, 252, 247, 0.78);
+  border-color: rgba(15, 23, 42, 0.11);
+  box-shadow: 0 20px 56px rgba(15, 23, 42, 0.1);
+}
+
+.halo-archive-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.halo-archive-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.halo-archive-title h2 {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--fg);
+}
+
+.halo-archive-title svg {
+  width: 16px;
+  height: 16px;
+  opacity: 0.8;
+}
+
+.halo-cloud-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #6ce09a;
+  box-shadow: 0 0 8px rgba(108, 224, 154, 0.85);
+  margin-right: 5px;
+  vertical-align: middle;
+}
+
+.halo-tab-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.halo-tab-pane[hidden] {
+  display: none;
+}
+
+.halo-rec-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.032);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+[data-theme="light"] .halo-rec-bar {
+  background: rgba(15, 23, 42, 0.035);
+  border-color: rgba(15, 23, 42, 0.08);
+}
+
+.halo-rec-sw {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.halo-rec-limit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.halo-rec-limit .halo-select {
+  min-width: 96px;
+  height: 32px;
+}
+
+.halo-rec-used {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.halo-rec-cloud-btn {
+  border-radius: 10px;
+}
+
+.halo-review-box {
+  padding: 14px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+[data-theme="light"] .halo-review-box {
+  background: rgba(255, 255, 255, 0.68);
+  border-color: rgba(15, 23, 42, 0.08);
+}
+
+.halo-done-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(108, 224, 154, 0.08);
+  border: 1px solid rgba(108, 224, 154, 0.2);
+  color: var(--fg);
+  font-size: 13px;
+  align-self: flex-start;
+}
+
+[data-theme="light"] .halo-done-row {
+  background: rgba(22, 128, 69, 0.08);
+  border-color: rgba(22, 128, 69, 0.2);
+}
+
+.halo-done-row svg {
+  width: 15px;
+  height: 15px;
+  color: #6ce09a;
+}
+
+[data-theme="light"] .halo-done-row svg {
+  color: #168045;
+}
+
+.halo-sep {
+  height: 1px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+[data-theme="light"] .halo-sep {
+  background: rgba(15, 23, 42, 0.09);
+}
+
+.halo-filter-row {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.halo-cloud-panel {
+  padding: 4px 2px 0;
+}
+
+@media (max-width: 720px) {
+  .stage-surface.view > .halo-archive,
+  .halo-archive {
+    padding: 16px 14px 18px;
+    border-radius: 20px;
+    margin-top: 12px;
+  }
+}
+
+@media (max-width: 640px) {
+  .halo-archive .btn,
+  .halo-archive .btn.sm,
+  .halo-archive .seg button,
+  .halo-archive select {
+    min-height: 36px;
+  }
+  .halo-rec-bar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .halo-rec-limit {
+    width: 100%;
+  }
+  .halo-rec-cloud-btn {
+    width: 100%;
+    justify-content: center;
+  }
+}

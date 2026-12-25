@@ -51,6 +51,32 @@ pub fn tutor_exit_request(command: &str) -> Option<bool> {
     }
 }
 
+/// Detects compound multi-intent user commands that should bypass single-intent
+/// fast-paths and fall through to the LLM (e.g., "включи музыку и поставь таймер").
+pub fn is_compound_command(command: &str) -> bool {
+    let low = command.trim().to_lowercase().replace('ё', "е");
+    if low.len() < 12 {
+        return false;
+    }
+    const CONJUNCTIONS: &[&str] = &[" и ", " а потом ", " затем ", " после этого ", " и еще ", " и ещё ", " and ", " then "];
+    const VERB_STEMS: &[&str] = &[
+        "включ", "выключ", "постав", "завед", "добав", "созда", "удал", "отмен",
+        "откро", "закро", "расскаж", "скаж", "напомн", "провер", "найд", "покаж",
+        "переключ", "увелич", "уменьш", "останов", "сдела", "отправ", "запиш",
+        "turn ", "set ", "play ", "stop ", "add ", "open ", "close ", "tell ", "remind ",
+    ];
+    for conj in CONJUNCTIONS {
+        if let Some((left, right)) = low.split_once(conj) {
+            let l_hit = VERB_STEMS.iter().any(|v| left.contains(v));
+            let r_hit = VERB_STEMS.iter().any(|v| right.contains(v));
+            if l_hit && r_hit {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Builds the per-turn dynamic system prompt hints shared by voice and web chat.
 pub fn build_turn_hints(
     is_bedtime: bool,
@@ -117,5 +143,18 @@ mod tests {
         let whisper = build_turn_hints(false, true, true, false, true);
         assert!(whisper.contains("шёпотом"));
         assert!(!whisper.contains("глубокая ночь"));
+    }
+
+    #[test]
+    fn is_compound_command_guards_multi_intent_without_false_positives() {
+        assert!(is_compound_command("включи музыку и поставь таймер на 10 минут"));
+        assert!(is_compound_command("выключи свет а потом расскажи сказку"));
+        assert!(is_compound_command("добавь воду в покупки и скажи сколько времени"));
+        assert!(is_compound_command("turn on the light and set a timer"));
+        // Single-intent titles / phrases must NOT be misclassified as compound commands.
+        assert!(!is_compound_command("включи Мастер и Маргарита"));
+        assert!(!is_compound_command("поставь рок и джаз"));
+        assert!(!is_compound_command("включи свет в спальне"));
+        assert!(!is_compound_command("привет как дела"));
     }
 }

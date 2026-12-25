@@ -64,17 +64,7 @@
   ]);
 </script>
 
-<header class="studio-masthead">
-  <div class="studio-masthead-title">
-    <h1>Студия</h1>
-    {#if anyActive}
-      <span class="studio-onair" aria-live="polite">
-        <span class="studio-eq live" aria-hidden="true"><i></i><i></i><i></i></span>
-        <span>В эфире</span>
-      </span>
-    {/if}
-  </div>
-
+<header class="studio-masthead centered">
   <div class="hub-tabs studio-nav-tabs" role="tablist" aria-label="Разделы студии">
     {#each tabs as t (t.id)}
       <button
@@ -94,8 +84,12 @@
 
   {#if anyActive}
     <div class="studio-masthead-acts">
+      <span class="studio-onair" aria-live="polite">
+        <span class="studio-eq live" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span>В эфире</span>
+      </span>
       <button type="button" class="btn sm danger" disabled={busy} onclick={stopAll}>
-        {@html icon("stop", "solid")} Остановить всё
+        {@html icon("stop", "solid")} Стоп
       </button>
     </div>
   {/if}

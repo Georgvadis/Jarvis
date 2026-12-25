@@ -16,6 +16,19 @@
 
   let openCount = $derived((checks || []).filter((c) => c.open).length);
   let closedCount = $derived((checks || []).length - openCount);
+  let shieldState = $derived(!lanOnly ? "danger" : openCount > 0 ? "warn" : "ok");
+  let shieldTitle = $derived(
+    shieldState === "danger"
+      ? "Доступ извне LAN"
+      : shieldState === "warn"
+        ? "Открыты служебные входы"
+        : "Периметр защищён",
+  );
+  let shieldMeta = $derived(
+    shieldState === "warn"
+      ? `${openCount} открыто (ADB/SSH в LAN) · v${S.version || S.speaker?.version || "1.0.0"}`
+      : `${openCount} открыто · ${closedCount} закрыто · v${S.version || S.speaker?.version || "1.0.0"}`,
+  );
 
   async function changePassword(event) {
     event.preventDefault();
@@ -57,12 +70,12 @@
 
 <SystemNav current="security" />
 
-<section class={["vault-room", { open: !lanOnly }]} aria-label="Бэкап и доступ">
+<section class={["vault-room", { open: !lanOnly, warn: lanOnly && openCount > 0 }]} aria-label="Бэкап и доступ">
   <aside class="vault-rail">
-    <div class="vault-shield-orb" aria-hidden="true">
+    <div class={["vault-shield-orb", shieldState]} aria-hidden="true">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
         <path d="M12 3l7 3v5c0 4.8-3 8.8-7 10-4-1.2-7-5.2-7-10V6l7-3z" />
-        {#if lanOnly}
+        {#if shieldState === "ok"}
           <path d="M9 12.2l2 2 4-4.2" />
         {:else}
           <path d="M12 8.5v4" />
@@ -71,8 +84,8 @@
       </svg>
     </div>
 
-    <h1 class="vault-title">{lanOnly ? "Периметр защищён" : "Открытый доступ"}</h1>
-    <p class="vault-meta">{openCount} открыто · {closedCount} закрыто · v{S.speaker?.version || "1.0.0"}</p>
+    <h1 class="vault-title">{shieldTitle}</h1>
+    <p class="vault-meta">{shieldMeta}</p>
 
     <div class="vault-lan-box">
       <label class="sw vault-sw">

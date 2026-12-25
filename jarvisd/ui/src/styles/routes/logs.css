@@ -1,0 +1,280 @@
+/* =========================================================================
+   «Поток · Консоль» — /logs (Hirael Log Viewer)
+   Glass stream console with pulsing LIVE pill, severity micro-badges,
+   live filter counts, safe <mark> search highlight, and click-to-copy rows.
+   ========================================================================= */
+
+@keyframes logcPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.42; }
+}
+
+.stage-surface.view > .logc-shell,
+.logc-shell {
+  max-width: 1020px !important;
+  width: 100%;
+  margin: 18px auto 28px;
+  border-radius: 22px;
+  border: 1px solid var(--glass-border);
+  background: rgba(20, 17, 14, 0.80);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  backdrop-filter: blur(24px) saturate(165%);
+  box-shadow: 0 24px 64px -32px rgba(0, 0, 0, 0.80);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+:root[data-theme="light"] .logc-shell {
+  background: rgba(252, 249, 244, 0.88);
+  border-color: rgba(15, 23, 42, 0.105);
+  box-shadow: 0 18px 46px -26px rgba(42, 30, 18, 0.22);
+}
+
+.logc-head {
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--glass-sep);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+.logc-head-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.logc-title {
+  margin: 0 4px 0 0;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--fg-primary);
+}
+.logc-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.logc-live {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 9999px;
+  border: 1px solid var(--glass-sep);
+  background: rgba(0, 0, 0, 0.24);
+  color: var(--fg-muted);
+  font-family: var(--mono, ui-monospace, SFMono-Regular, monospace);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: border-color 150ms ease, background 150ms ease, color 150ms ease;
+}
+.logc-live.on {
+  border-color: rgba(110, 200, 138, 0.42);
+  background: rgba(110, 200, 138, 0.14);
+  color: var(--ok, #6ec88a);
+}
+.logc-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: currentColor;
+}
+.logc-live.on .logc-live-dot {
+  box-shadow: 0 0 8px rgba(110, 200, 138, 0.65);
+  animation: logcPulse 1.6s ease infinite;
+}
+
+.logc-tools {
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--glass-sep);
+  background: rgba(0, 0, 0, 0.22);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+:root[data-theme="light"] .logc-tools {
+  background: rgba(28, 25, 21, 0.035);
+}
+.logc-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 190px;
+  max-width: 300px;
+}
+.logc-search svg {
+  position: absolute;
+  left: 10px;
+  width: 14px;
+  height: 14px;
+  color: var(--fg-muted);
+  pointer-events: none;
+}
+.logc-search input {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px 0 32px;
+  border-radius: 8px;
+}
+.logc-tools-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.logc-cnt {
+  font-family: var(--mono, ui-monospace, SFMono-Regular, monospace);
+  font-size: 10.5px;
+  opacity: 0.62;
+  margin-left: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.logc-stream {
+  background: #110e0c;
+  height: min(64vh, 560px);
+  overflow-y: auto;
+  padding: 14px 0 12px;
+  scroll-padding-top: 14px;
+  font-family: var(--mono, ui-monospace, SFMono-Regular, monospace);
+}
+:root[data-theme="light"] .logc-stream {
+  background: #faf6f0;
+}
+
+.logc-row {
+  width: 100%;
+  border: none;
+  border-left: 2px solid transparent;
+  background: transparent;
+  color: var(--fg-primary);
+  text-align: left;
+  padding: 6px 18px;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+.logc-row:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+:root[data-theme="light"] .logc-row:hover {
+  background: rgba(28, 25, 21, 0.038);
+}
+.logc-row.sev-warn {
+  border-left-color: #e8b058;
+}
+.logc-row.sev-bad {
+  border-left-color: #eb6159;
+  background: rgba(235, 97, 89, 0.08);
+}
+.logc-row.nowrap .logc-msg {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.logc-time {
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+.logc-sev {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 46px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 5px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  flex-shrink: 0;
+  border: 1px solid var(--glass-sep);
+  background: rgba(128, 128, 128, 0.08);
+  color: var(--fg-muted);
+}
+.logc-sev.sev-voice {
+  background: rgba(216, 155, 101, 0.14);
+  border-color: rgba(216, 155, 101, 0.30);
+  color: #d89b65;
+}
+:root[data-theme="light"] .logc-sev.sev-voice { color: #b36b32; }
+.logc-sev.sev-warn {
+  background: rgba(232, 176, 88, 0.14);
+  border-color: rgba(232, 176, 88, 0.32);
+  color: #e8b058;
+}
+.logc-sev.sev-bad {
+  background: rgba(235, 97, 89, 0.15);
+  border-color: rgba(235, 97, 89, 0.34);
+  color: #eb6159;
+}
+
+.logc-msg {
+  min-width: 0;
+  color: var(--fg-primary);
+  word-break: break-word;
+}
+.logc-msg mark {
+  background: rgba(216, 155, 101, 0.30);
+  color: var(--fg-primary);
+  border-radius: 3px;
+  padding: 0 2px;
+}
+
+.logc-empty {
+  margin: 0;
+  padding: 40px 18px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--fg-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .logc-live.on .logc-live-dot {
+    animation: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .logc-shell {
+    border-radius: 18px;
+    margin-top: 12px;
+  }
+  .logc-head,
+  .logc-tools {
+    padding: 12px 14px;
+  }
+  .logc-search {
+    max-width: none;
+    width: 100%;
+  }
+  .logc-row {
+    padding: 7px 14px;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+  }
+  .logc-live,
+  .logc-shell .seg button,
+  .logc-shell .btn {
+    min-height: 36px;
+  }
+}
+

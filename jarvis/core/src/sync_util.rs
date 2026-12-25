@@ -1,12 +1,28 @@
 //! Panic-safe synchronization helpers for embedded `panic = "abort"` runtime.
 
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 /// Acquires a mutex lock, recovering the inner state if a previous holder panicked
 /// instead of aborting the entire `jarvisd` daemon.
 pub fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poisoned| {
         log::warn!("mutex poisoned — recovering inner state");
+        poisoned.into_inner()
+    })
+}
+
+/// Acquires a read lock, recovering the inner state if a previous writer panicked.
+pub fn read_or_recover<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    lock.read().unwrap_or_else(|poisoned| {
+        log::warn!("rwlock poisoned (read) — recovering inner state");
+        poisoned.into_inner()
+    })
+}
+
+/// Acquires a write lock, recovering the inner state if a previous holder panicked.
+pub fn write_or_recover<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    lock.write().unwrap_or_else(|poisoned| {
+        log::warn!("rwlock poisoned (write) — recovering inner state");
         poisoned.into_inner()
     })
 }

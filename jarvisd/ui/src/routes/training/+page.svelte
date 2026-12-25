@@ -1,4 +1,5 @@
 <script>
+  import "../../styles/routes/training.css";
   import TrainingPage from "./components/TrainingPage.svelte";
   import { S } from "#state/panelState.js";
 </script>

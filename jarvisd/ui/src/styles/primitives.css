@@ -1,0 +1,98 @@
+/* ==========================================================================
+   Design Compass v3 Primitives
+   ========================================================================== */
+.glass-island {
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  backdrop-filter: blur(24px) saturate(165%);
+  box-shadow: var(--island-shadow);
+}
+
+.glass-over-media {
+  background: var(--pop-bg);
+  border: 1px solid var(--pop-border);
+  -webkit-backdrop-filter: var(--pop-filter);
+  backdrop-filter: var(--pop-filter);
+  color: var(--pop-fg);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.34);
+}
+[data-theme="light"] .glass-over-media {
+  box-shadow: 0 12px 32px rgba(28, 25, 23, 0.14);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .glass-island,
+  .glass-over-media,
+  .side-island,
+  .dock,
+  .mbar,
+  .btab,
+  .top-pop,
+  .cmdk,
+  .modal-card,
+  .note-modal {
+    background: var(--glass-bg-dense) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
+
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  box-shadow: 0 0 8px currentColor;
+  flex-shrink: 0;
+  display: inline-block;
+}
+
+.data-row {
+  border-radius: var(--control-r);
+  transition: background var(--duration-hover) ease;
+}
+.data-row:hover {
+  background: rgba(128, 128, 128, 0.08);
+}
+
+.settings-group {
+  border-radius: var(--card-r);
+  background: rgba(128, 128, 128, 0.045);
+  border: 1px solid var(--glass-sep);
+  overflow: hidden;
+}
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 14px;
+}
+.settings-row + .settings-row {
+  border-top: 1px solid var(--glass-sep);
+}
+
+.accordion-grid {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 260ms var(--ease-spring);
+}
+.accordion-grid[data-open="true"],
+.accordion-grid.open {
+  grid-template-rows: 1fr;
+}
+.accordion-grid > .accordion-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+@keyframes compass-shimmer {
+  0% { background-position: -220% 0; }
+  100% { background-position: 220% 0; }
+}
+.shimmer-skeleton {
+  background: linear-gradient(90deg, rgba(128, 128, 128, 0.08) 25%, rgba(128, 128, 128, 0.16) 50%, rgba(128, 128, 128, 0.08) 75%);
+  background-size: 220% 100%;
+  animation: compass-shimmer 1.4s infinite linear;
+}
+

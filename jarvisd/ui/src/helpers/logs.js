@@ -1,6 +1,12 @@
 function logLevel(line) {
-  if (/ошибк|error|fail|не получилось|panic|не удалось|не открылся/i.test(line)) return "bad";
-  if (/warn|предупрежд|повтор|ложное/i.test(line)) return "warn";
+  const s = String(line || "").trim();
+  if (/^(?:\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d(?:\.\d+)?\s+)?\[ERR\]/i.test(s)) return "bad";
+  if (/^(?:\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d(?:\.\d+)?\s+)?\[WARN\]/i.test(s)) return "warn";
+  if (/^(?:\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d(?:\.\d+)?\s+)?trace:\s*\[/i.test(s)) return "";
+  if (/^(?:\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d(?:\.\d+)?\s+)?wake-verify:/i.test(s)) return "";
+  if (/panic|fatal|не открылся/i.test(s)) return "bad";
+  if (/ошибк|error|fail|не получилось|не удалось/i.test(s)) return "bad";
+  if (/предупрежд|повтор/i.test(s)) return "warn";
   return "";
 }
 

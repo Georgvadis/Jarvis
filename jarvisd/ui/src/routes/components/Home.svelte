@@ -11,9 +11,7 @@
   import HomeChat from "./HomeChat/HomeChat.svelte";
   import FloatingWidget from "./FloatingWidget.svelte";
   import { readOverview } from "./HomeOverview/overview.js";
-  import HomePlayer from "./HomePlayer/HomePlayer.svelte";
   import HomeStrip from "./HomeStrip/HomeStrip.svelte";
-  import HomeVolume from "./HomeVolume/HomeVolume.svelte";
 
   const BASE_SCENES = [
     { id: "morning", label: "Утро", hint: "Джаз · бодрый старт", ic: "sun" },
@@ -988,7 +986,7 @@
     {#key activeProfile?.id || "default"}
       <div class="orbital-identity swap-fade">
       <h1>{activeProfile?.name || "Jarvis"}</h1>
-      {#if anyActive}
+      {#if liveItems.length > 0}
         <button type="button" class="btn sm hearth-pill-btn danger-soft" disabled={busy === "stopall"} onclick={stopAll}>
           {@html icon("stop", "solid")}
           <span>Стоп всё</span>
@@ -1255,13 +1253,6 @@
       </div>
     </FloatingWidget>
   {/if}
-
-  {#if isMobile && !leftPanel && !rightPanel}
-    <div class="mobile-only-cards">
-      <HomePlayer />
-      <HomeVolume />
-    </div>
-  {/if}
 </div>
 
 <style>
@@ -1289,8 +1280,8 @@
     width: max-content;
     min-width: 96px;
     max-width: min(320px, calc(100vw - 40px));
-    padding: 11px 32px 11px 15px;
-    border-radius: 16px;
+    padding: 11px 40px 11px 15px;
+    border-radius: 14px;
     border: 1px solid rgba(var(--tint-rgb, 217 155 112) / 0.34);
     background: rgba(20, 18, 16, 0.82);
     -webkit-backdrop-filter: blur(22px) saturate(165%);
@@ -1357,12 +1348,12 @@
   }
   :global(.speech-cloud-close) {
     position: absolute;
-    top: 8px;
-    right: 8px;
-    width: 22px;
-    height: 22px;
+    top: 6px;
+    right: 6px;
+    width: 28px;
+    height: 28px;
     border: 0;
-    border-radius: 6px;
+    border-radius: 8px;
     background: transparent;
     color: var(--fg-muted, #9e978c);
     display: grid;

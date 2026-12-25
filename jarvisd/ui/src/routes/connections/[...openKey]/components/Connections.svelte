@@ -23,7 +23,7 @@
       svg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 2.5c.8 5.2 4.3 8.7 9.5 9.5-5.2.8-8.7 4.3-9.5 9.5-.8-5.2-4.3-8.7-9.5-9.5 5.2-.8 8.7-4.3 9.5-9.5Z"/></svg>`,
     },
     grok: {
-      svg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M7.5 16.5 17 7"/></svg>`,
+      svg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="12" rx="9" ry="4.2" transform="rotate(-32 12 12)"/><path d="M6 18 18.5 5.5"/><circle cx="12" cy="12" r="1.8" fill="currentColor" stroke="none"/></svg>`,
     },
     elevenlabs: {
       svg: `<svg viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="4.5" width="3.4" height="15" rx="1.4"/><rect x="13.6" y="4.5" width="3.4" height="15" rx="1.4"/></svg>`,

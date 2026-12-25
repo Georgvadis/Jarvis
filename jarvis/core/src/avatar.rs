@@ -243,8 +243,11 @@ pub fn trigger_avatar_tags_in_text(text: &str) {
 mod tests {
     use super::*;
 
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn avatar_action_records_valid_gestures_and_rejects_unknown() {
+        let _guard = crate::sync_util::lock_or_recover(&TEST_LOCK);
         let v = record_avatar_action("fist", "angry");
         assert_eq!(v["action"], "fist");
         assert_eq!(v["emotion"], "angry");
@@ -275,6 +278,7 @@ mod tests {
 
     #[test]
     fn avatar_tag_extraction_stripping_and_dedup() {
+        let _guard = crate::sync_util::lock_or_recover(&TEST_LOCK);
         assert_eq!(normalize_avatar_action_tag("jump"), Some("jump"));
         assert_eq!(normalize_avatar_action_tag("avatar:WAVE"), Some("wave"));
         assert_eq!(normalize_avatar_action_tag("unknown"), None);

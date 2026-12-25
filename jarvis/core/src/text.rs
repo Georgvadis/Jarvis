@@ -29,7 +29,8 @@ impl Engine {
                 }
             })
             .await;
-            self.journal.note("стоп", text, "");
+            let stop_prof = self.store.with(|s| s.active_profile().name.clone());
+            self.journal.note_with_profile("стоп", &stop_prof, text, "");
             return Ok("Остановил.".into());
         }
         let profile_names: Vec<(String, String)> = self
@@ -105,7 +106,7 @@ impl Engine {
             if let Some(question) = fastcmd::clarification(command) {
                 return Ok(question.into());
             }
-            if !is_bedtime && active_mode == SpecialMode::Normal {
+            if !is_bedtime && active_mode == SpecialMode::Normal && !crate::turn_router::is_compound_command(command) {
                 if let Some(answer) = self.tools.fast_local(command).await {
                     return Ok(answer);
                 }

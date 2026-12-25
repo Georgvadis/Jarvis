@@ -45,7 +45,7 @@ fn tz() -> &'static RwLock<jiff::tz::TimeZone> {
 
 pub fn set_timezone(name: &str) {
     if let Ok(z) = jiff::tz::TimeZone::get(name) {
-        *tz().write().unwrap() = z;
+        *crate::sync_util::write_or_recover(tz()) = z;
     }
 }
 
@@ -60,8 +60,13 @@ impl log::Log for Logger {
         if !self.enabled(r.metadata()) {
             return;
         }
-        let now = jiff::Timestamp::now().to_zoned(tz().read().unwrap().clone());
-        let line = format!("{} {}\n", now.strftime("%Y/%m/%d %H:%M:%S"), r.args());
+        let now = jiff::Timestamp::now().to_zoned(crate::sync_util::read_or_recover(tz()).clone());
+        let level_tag = match r.level() {
+            log::Level::Error => "[ERR] ",
+            log::Level::Warn => "[WARN] ",
+            _ => "",
+        };
+        let line = format!("{} {}{}\n", now.strftime("%Y/%m/%d %H:%M:%S"), level_tag, r.args());
         let _ = std::io::stderr().lock().write_all(line.as_bytes());
         #[cfg(unix)]
         if LINE_COUNT.fetch_add(1, Ordering::Relaxed).is_multiple_of(512) {

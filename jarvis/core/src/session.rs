@@ -74,7 +74,10 @@ const PROMISES: &[&str] = &["поищу", "найду", "подберу", "вк�
 pub fn last_sentence(s: &str) -> &str {
     let s = s.trim_end_matches([' ', '.', '!', '…']);
     match s.rfind(['.', '!', '?', '…']) {
-        Some(i) => &s[i + s[i..].chars().next().unwrap().len_utf8()..],
+        Some(i) => {
+            let step = s[i..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+            &s[i + step..]
+        }
         None => s,
     }
 }
@@ -108,7 +111,7 @@ impl Dialog {
     }
 
     pub fn is_turn_complete(&self) -> bool {
-        self.st.lock().unwrap().turn_complete
+        crate::sync_util::lock_or_recover(&self.st).turn_complete
     }
 
     pub fn on_bot_note(&self, text: &str) {
@@ -116,7 +119,7 @@ impl Dialog {
         if note.is_empty() {
             return;
         }
-        let mut st = self.st.lock().unwrap();
+        let mut st = crate::sync_util::lock_or_recover(&self.st);
         if st.turn == 0 {
             self.next_turn(&mut st);
         }
@@ -174,7 +177,7 @@ impl Dialog {
 
     /// Очередной кусочек расшифровки речи человека.
     pub fn on_user(&self, d: &str) {
-        let mut st = self.st.lock().unwrap();
+        let mut st = crate::sync_util::lock_or_recover(&self.st);
         let now = Instant::now();
         st.last_activity = Some(now);
         st.user_end = Some(now);
@@ -195,7 +198,7 @@ impl Dialog {
 
     /// Полная замена текущего текста реплики человека (для склейки прерванных фрагментов без дублей).
     pub fn set_user(&self, full: &str) {
-        let mut st = self.st.lock().unwrap();
+        let mut st = crate::sync_util::lock_or_recover(&self.st);
         let now = Instant::now();
         st.last_activity = Some(now);
         st.user_end = Some(now);
@@ -215,12 +218,12 @@ impl Dialog {
 
     pub fn provider_turn_complete(&self) {
         // Keep the text visible to the command handler until the next input arrives.
-        self.st.lock().unwrap().turn_complete = true;
+        crate::sync_util::lock_or_recover(&self.st).turn_complete = true;
     }
 
     /// Очередной кусочек текста ответа модели.
     pub fn on_bot(&self, d: &str) {
-        let mut st = self.st.lock().unwrap();
+        let mut st = crate::sync_util::lock_or_recover(&self.st);
         st.last_activity = Some(Instant::now());
         if st.turn == 0 {
             self.next_turn(&mut st);
@@ -235,7 +238,7 @@ impl Dialog {
 
     /// Полная замена текущего текста ответа модели (для потокового вывода без дублей).
     pub fn set_bot(&self, full: &str) {
-        let mut st = self.st.lock().unwrap();
+        let mut st = crate::sync_util::lock_or_recover(&self.st);
         st.last_activity = Some(Instant::now());
         if st.turn == 0 {
             self.next_turn(&mut st);
@@ -249,7 +252,7 @@ impl Dialog {
     }
 
     pub fn set_timings(&self, stt_ms: Option<u64>, llm_ms: Option<u64>, tts_ms: Option<u64>) {
-        let turn = self.st.lock().unwrap().turn;
+        let turn = crate::sync_util::lock_or_recover(&self.st).turn;
         if turn == 0 {
             return;
         }
@@ -262,7 +265,7 @@ impl Dialog {
 
     /// Модель произнесла слышимый звук: разговор жив; первый звук после реплики — задержка ответа.
     pub fn heard_voice(&self) {
-        let mut st = self.st.lock().unwrap();
+        let mut st = crate::sync_util::lock_or_recover(&self.st);
         st.last_activity = Some(Instant::now());
         if st.turn != 0
             && !st.turn_user.is_empty()
@@ -279,12 +282,12 @@ impl Dialog {
 
     /// Длительность реально отправленного в колонку голоса (мс).
     pub fn add_spoken_ms(&self, ms: u64) {
-        let turn = self.st.lock().unwrap().turn;
+        let turn = crate::sync_util::lock_or_recover(&self.st).turn;
         self.journal.update(turn, |t| t.spoken_ms = t.spoken_ms.saturating_add(ms));
     }
 
     pub fn set_trace_meta(&self, profile: &str, path: &str) {
-        let turn = self.st.lock().unwrap().turn;
+        let turn = crate::sync_util::lock_or_recover(&self.st).turn;
         self.journal.update(turn, |t| {
             t.profile = profile.into();
             t.path = path.into();
@@ -292,24 +295,24 @@ impl Dialog {
     }
 
     pub fn set_filler(&self, filler: &str) {
-        let turn = self.st.lock().unwrap().turn;
+        let turn = crate::sync_util::lock_or_recover(&self.st).turn;
         self.journal.update(turn, |t| t.filler = filler.into());
     }
 
     /// Движок начал (+1) или закончил (−1) дело, во время которого молчание нормально.
     pub fn working(&self, delta: i32) {
-        let mut st = self.st.lock().unwrap();
+        let mut st = crate::sync_util::lock_or_recover(&self.st);
         st.delegations = (st.delegations + delta).max(0);
         st.last_activity = Some(Instant::now());
     }
 
     pub fn is_working(&self) -> bool {
-        self.st.lock().unwrap().delegations > 0
+        crate::sync_util::lock_or_recover(&self.st).delegations > 0
     }
 
     /// Текущая реплика человека: id, текст и сколько прошло с последнего кусочка расшифровки.
     pub fn utterance(&self) -> (i64, String, Duration) {
-        let st = self.st.lock().unwrap();
+        let st = crate::sync_util::lock_or_recover(&self.st);
         if st.turn == 0 || st.turn_user.is_empty() {
             return (0, String::new(), Duration::ZERO);
         }
@@ -317,13 +320,13 @@ impl Dialog {
     }
 
     pub fn turn_text(&self) -> String {
-        let st = self.st.lock().unwrap();
+        let st = crate::sync_util::lock_or_recover(&self.st);
         self.journal.get(st.turn).map(|t| t.text).unwrap_or_default()
     }
 
     /// Текст реплики из быстрой расшифровки (движок мог не успеть).
     pub fn set_text(&self, text: &str) {
-        let mut st = self.st.lock().unwrap();
+        let mut st = crate::sync_util::lock_or_recover(&self.st);
         if st.turn == 0 {
             self.next_turn(&mut st);
         }
@@ -332,19 +335,19 @@ impl Dialog {
 
     /// Не играть ответ модели (с этого момента и до новой реплики человека).
     pub fn mute(&self) {
-        let mut st = self.st.lock().unwrap();
+        let mut st = crate::sync_util::lock_or_recover(&self.st);
         st.muted = true;
         st.muted_at = Some(Instant::now());
     }
 
     pub fn muted(&self) -> bool {
-        self.st.lock().unwrap().muted
+        crate::sync_util::lock_or_recover(&self.st).muted
     }
-    pub fn unmute(&self){self.st.lock().unwrap().muted=false;}
+    pub fn unmute(&self){crate::sync_util::lock_or_recover(&self.st).muted=false;}
 
     /// Пометить текущую реплику в журнале (быстрая команда, стоп).
     pub fn annotate(&self, route: &str, answer: &str) {
-        let st = self.st.lock().unwrap();
+        let st = crate::sync_util::lock_or_recover(&self.st);
         self.journal.update(st.turn, |t| {
             t.route = route.into();
             if !answer.is_empty() {
@@ -355,7 +358,7 @@ impl Dialog {
 
     /// Закрыть текущую реплику; err — что пошло не так (покажется в переписке).
     pub fn finish_turn(&self, err: &str) {
-        let mut st = self.st.lock().unwrap();
+        let mut st = crate::sync_util::lock_or_recover(&self.st);
         if !err.is_empty() {
             if st.turn == 0 {
                 st.turn = self.journal.new_turn(&self.route, &st.model);
@@ -372,7 +375,7 @@ impl Dialog {
     }
 
     fn idle_at(&self, mut idle_s: f64, now: Instant) -> bool {
-        let st = self.st.lock().unwrap();
+        let st = crate::sync_util::lock_or_recover(&self.st);
         let bot = st.turn_bot.trim();
         if !bot.is_empty() && !bot.contains('?') {
             let last = last_sentence(bot).to_lowercase();
@@ -386,21 +389,21 @@ impl Dialog {
 
     /// Local microphone activity can arrive well before the provider's transcription.
     pub fn heard_input(&self, at: Instant) {
-        self.st.lock().unwrap().last_input = Some(at);
+        crate::sync_util::lock_or_recover(&self.st).last_input = Some(at);
     }
 
     pub fn heard_input_since(&self, since: Instant) -> bool {
-        self.st.lock().unwrap().last_input.is_some_and(|at| at >= since)
+        crate::sync_util::lock_or_recover(&self.st).last_input.is_some_and(|at| at >= since)
     }
 
     /// Сколько раз человек что-то сказал в этом разговоре.
     pub fn user_turns(&self) -> usize {
-        self.st.lock().unwrap().user_turns
+        crate::sync_util::lock_or_recover(&self.st).user_turns
     }
 
     /// Разговор только что открылся: тишину считаем отсюда.
     pub fn touch(&self) {
-        self.st.lock().unwrap().last_activity = Some(Instant::now());
+        crate::sync_util::lock_or_recover(&self.st).last_activity = Some(Instant::now());
     }
 }
 

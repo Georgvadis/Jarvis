@@ -1,4 +1,5 @@
 <script>
+  import "../../../styles/routes/assistants.css";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import Profile from "./components/Profile.svelte";

@@ -1,0 +1,635 @@
+/* =========================================================================
+   «Нейро-Линза» — /memory (Знания)
+   Open-air LLM stage with floating glass halo, single prompt capsule,
+   drifting memory echo chips, bottom access pill, and frosted L2 wing.
+   ========================================================================= */
+
+.lens-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: calc(100dvh - 150px);
+  padding: 28px 16px 24px;
+  gap: 24px;
+  overflow: hidden;
+}
+
+.lens-center {
+  flex: 1;
+  width: min(100%, 640px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  transition: justify-content 260ms ease;
+}
+.lens-center.has-result {
+  justify-content: flex-start;
+  padding-top: 12px;
+}
+
+/* Halo */
+.lens-halo {
+  position: relative;
+  width: 104px;
+  height: 104px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 4px;
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.lens-center.has-result .lens-halo {
+  transform: scale(0.76);
+  margin-bottom: -10px;
+}
+.lens-halo-glow {
+  position: absolute;
+  inset: -28px;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(var(--tint-rgb) / 0.24) 0%, rgba(var(--tint-rgb) / 0.09) 42%, transparent 72%);
+  animation: lensBreathe 5.6s ease-in-out infinite;
+  pointer-events: none;
+}
+.lens-halo-ring {
+  position: absolute;
+  inset: 6px;
+  border-radius: 9999px;
+  border: 1px solid rgba(var(--tint-rgb) / 0.24);
+  box-shadow: inset 0 0 26px rgba(var(--tint-rgb) / 0.12);
+}
+.lens-halo-core {
+  width: 56px;
+  height: 56px;
+  border-radius: 9999px;
+  background:
+    radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.20), transparent 56%),
+    radial-gradient(circle at 50% 62%, rgba(var(--tint-rgb) / 0.16), transparent 72%);
+  border: 1px solid var(--glass-border);
+  display: grid;
+  place-items: center;
+  color: rgb(var(--tint-rgb));
+  box-shadow: 0 12px 32px -12px rgba(var(--tint-rgb) / 0.34);
+}
+.lens-halo-core .ic {
+  width: 22px;
+  height: 22px;
+}
+.lens-halo.thinking .lens-halo-glow {
+  animation-duration: 1.35s;
+}
+.lens-halo.thinking .lens-halo-ring {
+  border-color: rgba(var(--tint-rgb) / 0.56);
+  animation: lensBreathe 1.35s ease-in-out infinite;
+}
+
+@keyframes lensBreathe {
+  0%, 100% { transform: scale(1); opacity: 0.85; }
+  50% { transform: scale(1.07); opacity: 1; }
+}
+@keyframes lensDriftA {
+  0%, 100% { transform: translate(0, 0); }
+  50% { transform: translate(5px, -5px); }
+}
+@keyframes lensDriftB {
+  0%, 100% { transform: translate(0, 0); }
+  50% { transform: translate(-6px, 4px); }
+}
+@keyframes lensDriftC {
+  0%, 100% { transform: translate(0, 0); }
+  50% { transform: translate(4px, 5px); }
+}
+
+.lens-title {
+  margin: 0 0 6px;
+  font-size: clamp(24px, 4vw, 31px);
+  font-weight: 560;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+  color: var(--fg-primary);
+  text-align: center;
+}
+
+/* Single Prompt Capsule */
+.lens-prompt {
+  width: min(100%, 580px);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 6px 6px 16px;
+  border-radius: 14px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--glass-border);
+  box-shadow: 0 18px 44px -22px rgba(0, 0, 0, 0.55);
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+.lens-prompt:focus-within {
+  border-color: rgba(var(--tint-rgb) / 0.55);
+  box-shadow: 0 18px 44px -22px rgba(0, 0, 0, 0.55), 0 0 0 3px rgba(var(--tint-rgb) / 0.14);
+}
+.lens-prompt-input {
+  flex: 1;
+  min-width: 0;
+  border: 0 !important;
+  outline: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  color: var(--fg-primary);
+  font-size: 15px;
+  line-height: 1.4;
+  padding: 6px 0;
+}
+.lens-prompt-input::placeholder {
+  color: var(--fg-muted);
+}
+.lens-prompt-act {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg-secondary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex: none;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.lens-prompt-act:hover:not(:disabled) {
+  background: var(--glass-inset);
+  color: var(--fg-primary);
+}
+.lens-prompt-act:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.lens-prompt-act .ic {
+  width: 15px;
+  height: 15px;
+}
+.lens-prompt-send {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid rgba(var(--tint-rgb) / 0.36);
+  background: rgba(var(--tint-rgb) / 0.16);
+  color: rgb(var(--tint-rgb));
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex: none;
+  transition: background 160ms ease, border-color 160ms ease, transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.lens-prompt-send:hover:not(:disabled) {
+  background: rgba(var(--tint-rgb) / 0.25);
+  border-color: rgba(var(--tint-rgb) / 0.60);
+}
+.lens-prompt-send:active:not(:disabled) {
+  transform: scale(0.96);
+}
+.lens-prompt-send:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+.lens-prompt-send .ic {
+  width: 16px;
+  height: 16px;
+}
+
+/* Echo chips */
+.lens-echoes {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  max-width: 620px;
+  margin-top: 2px;
+}
+.lens-echo {
+  height: 32px;
+  max-width: 100%;
+  padding: 0 13px;
+  border-radius: 9999px;
+  border: 1px solid var(--glass-sep);
+  background: var(--bg-elevated);
+  color: var(--fg-secondary);
+  font-size: 12.5px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  transition: border-color 160ms ease, color 160ms ease, background 160ms ease;
+}
+.lens-echo:hover:not(:disabled) {
+  color: var(--fg-primary);
+  border-color: rgba(var(--tint-rgb) / 0.38);
+  background: var(--glass-inset);
+}
+.lens-echo-a { animation: lensDriftA 7.2s ease-in-out infinite; }
+.lens-echo-b { animation: lensDriftB 8.4s ease-in-out infinite; }
+.lens-echo-c { animation: lensDriftC 7.8s ease-in-out infinite; }
+.lens-echo-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  background: rgb(var(--tint-rgb));
+  opacity: 0.78;
+  flex: none;
+}
+.lens-echo-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lens-status-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--fg-muted);
+}
+
+.lens-off-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 4px;
+  padding: 6px 12px;
+  border-radius: 9999px;
+  border: 1px solid var(--glass-sep);
+  background: var(--glass-inset);
+  color: var(--fg-secondary);
+  font-size: 12px;
+}
+.lens-off-pill .ic {
+  width: 13px;
+  height: 13px;
+  color: var(--fg-muted);
+}
+
+/* Answer & sources */
+.lens-answer {
+  width: min(100%, 600px);
+  display: grid;
+  gap: 16px;
+  margin-top: 6px;
+  padding: 4px 4px 0;
+  animation: fadeIn 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.lens-answer-body {
+  font-size: 15.5px;
+  line-height: 1.66;
+  color: var(--fg-primary);
+}
+.lens-answer-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--glass-sep);
+}
+.lens-answer-meta {
+  font-size: 12px;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+.lens-answer-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.lens-chip-btn {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--glass-border);
+  background: var(--bg-elevated);
+  color: var(--fg-primary);
+  font-size: 12px;
+  font-weight: 520;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+.lens-chip-btn.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--fg-secondary);
+}
+.lens-chip-btn:hover:not(:disabled) {
+  border-color: rgba(var(--tint-rgb) / 0.36);
+  background: var(--glass-inset);
+  color: var(--fg-primary);
+}
+.lens-chip-btn .ic {
+  width: 13px;
+  height: 13px;
+}
+
+.lens-empty-res {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 0;
+  color: var(--fg-muted);
+  font-size: 13.5px;
+}
+.lens-empty-res p { margin: 0; }
+
+.lens-hits {
+  display: grid;
+  gap: 4px;
+  margin-top: 2px;
+}
+.lens-hit {
+  width: 100%;
+  text-align: left;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+.lens-hit:hover {
+  background: var(--bg-elevated);
+  border-color: var(--glass-border);
+}
+.lens-hit-ic {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: var(--glass-inset);
+  border: 1px solid var(--glass-sep);
+  display: grid;
+  place-items: center;
+  color: var(--fg-secondary);
+  flex: none;
+}
+.lens-hit-ic .ic { width: 13px; height: 13px; }
+.lens-hit-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.lens-hit-copy b {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--fg-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lens-hit-copy small {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--fg-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.lens-hit-score {
+  font-size: 11.5px;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+  padding-top: 2px;
+}
+
+/* Bottom Pill Dock */
+.lens-dock {
+  margin-top: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 9999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--glass-border);
+  box-shadow: 0 12px 32px -16px rgba(0, 0, 0, 0.50);
+  max-width: 100%;
+}
+.lens-dock-btn {
+  height: 32px;
+  padding: 0 13px;
+  border-radius: 9999px;
+  border: 0;
+  background: transparent;
+  color: var(--fg-secondary);
+  font-size: 12.5px;
+  font-weight: 520;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+.lens-dock-btn:hover:not(:disabled),
+.lens-dock-btn.on {
+  background: rgba(var(--tint-rgb) / 0.14);
+  color: var(--fg-primary);
+}
+.lens-dock-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.lens-dock-num {
+  font-size: 11.5px;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+.lens-dock-ic {
+  width: 32px;
+  padding: 0;
+  justify-content: center;
+}
+.lens-dock-ic .ic {
+  width: 14px;
+  height: 14px;
+}
+.lens-dock-sep {
+  width: 1px;
+  height: 15px;
+  background: var(--glass-sep);
+  margin: 0 2px;
+  flex: none;
+}
+.lens-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--ok, #6ec88a);
+  box-shadow: 0 0 8px rgba(110, 200, 138, 0.55);
+  flex: none;
+}
+.lens-dot.off {
+  background: var(--fg-muted);
+  box-shadow: none;
+}
+
+/* Wing overrides */
+.lens-wing-head {
+  padding: 12px 14px 12px 14px;
+}
+.lens-wing-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--track-bg, var(--glass-inset));
+  border: 1px solid var(--glass-sep);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.lens-wing-tabs::-webkit-scrollbar { display: none; }
+.lens-wing-tab {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg-secondary);
+  font-size: 12px;
+  font-weight: 520;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.lens-wing-tab:hover { color: var(--fg-primary); }
+.lens-wing-tab.on {
+  background: var(--thumb-bg, var(--bg-elevated));
+  border-color: var(--glass-border);
+  color: var(--fg-primary);
+}
+.lens-wing-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px;
+}
+.lens-wing-stack {
+  display: grid;
+  gap: 14px;
+}
+.lens-wing-sec {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.lens-wing-sec-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.lens-wing-sec-head h3 {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--fg-primary);
+}
+.lens-wing-sec-head h3 .ic {
+  width: 15px;
+  height: 15px;
+  color: var(--acc-ink, rgb(var(--tint-rgb)));
+}
+.lens-wing-search {
+  width: 100%;
+}
+.lens-wing-sep {
+  height: 1px;
+  background: var(--glass-sep);
+  margin: 2px 0;
+}
+
+.lens-embedded-notes {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.lens-embedded-notes .notes-grid-wide {
+  grid-template-columns: minmax(0, 1fr);
+}
+.lens-embedded-archive {
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.note-modal-bg {
+  z-index: 80;
+}
+
+/* Light theme (Claude Paper) */
+:root[data-theme="light"] .lens-prompt {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.11);
+  box-shadow: 0 18px 40px -24px rgba(28, 25, 23, 0.22);
+}
+:root[data-theme="light"] .lens-echo,
+:root[data-theme="light"] .lens-dock,
+:root[data-theme="light"] .lens-chip-btn {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.10);
+}
+:root[data-theme="light"] .lens-dock {
+  box-shadow: 0 12px 28px -18px rgba(28, 25, 23, 0.20);
+}
+:root[data-theme="light"] .lens-hit:hover {
+  background: rgba(15, 23, 42, 0.04);
+  border-color: rgba(15, 23, 42, 0.08);
+}
+
+.lens-mem-short { display: none; }
+
+/* Mobile (< 640px) */
+@media (max-width: 640px) {
+  .lens-stage {
+    min-height: calc(100dvh - 168px);
+    padding: 18px 12px 18px;
+    gap: 18px;
+  }
+  .lens-echo {
+    height: 36px;
+  }
+  .lens-prompt-act,
+  .lens-prompt-send,
+  .lens-chip-btn,
+  .lens-dock-btn,
+  .lens-wing-tab {
+    min-height: 36px;
+  }
+  .lens-dock {
+    width: auto;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    justify-content: center;
+  }
+  .lens-dock::-webkit-scrollbar { display: none; }
+  .lens-dock-btn { padding: 0 9px; font-size: 12px; gap: 4px; }
+  .lens-dock-ic { min-width: 36px; width: 36px; padding: 0; }
+  .lens-mem-label { display: none; }
+  .lens-mem-short { display: inline; }
+}
+

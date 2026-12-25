@@ -10,9 +10,9 @@
 
   function sampleInstructions(count, word) {
     const label = word?.trim() || defaultPhrase;
-    if (count === totalSamples) return "Все записи готовы — нажмите на сферу, чтобы обучить модель.";
-    if (count >= positives) return `Фон ${count - positives + 1} из ${negatives}: скажите обычную фразу без «${label}».`;
-    return `Дубль ${count + 1} из ${positives}: нажмите на сферу и скажите «${label}».`;
+    if (count === totalSamples) return "Все 13 записей готовы — нажмите на сферу, чтобы обучить модель.";
+    if (count >= positives) return `Шаг ${count + 1} из ${totalSamples} (фон ${count - positives + 1}/${negatives}): скажите обычную фразу без «${label}».`;
+    return `Шаг ${count + 1} из ${totalSamples} (фраза ${count + 1}/${positives}): нажмите на сферу и скажите «${label}».`;
   }
 
   function ringArcPath(index, total) {
@@ -60,7 +60,7 @@
   let loadError = $state("");
   let busy = $state("");
   let confirmRemoveId = $state("");
-  let phrase = $state(defaultPhrase);
+  let phrase = $state($speaker?.settings?.wake_word || defaultPhrase);
   let assignProfileId = $state("");
   let phraseInput = $state();
   let samples = $state.raw([]);
@@ -138,6 +138,13 @@
 
   async function refresh() {
     data = await loadWakeProfiles(signal);
+    if (!assignProfileId && !samples.length) {
+      const selectedProf = (data?.profiles || []).find((p) => p.id === data?.selected);
+      if (selectedProf?.phrase) phrase = selectedProf.phrase;
+      const linked = assistants.find((a) => data?.selected && a.wake_profile === data.selected)
+        || assistants.find((a) => a.name.toLowerCase() === phrase.trim().toLowerCase());
+      if (linked) assignProfileId = linked.id;
+    }
   }
 
   async function run(operation, action) {

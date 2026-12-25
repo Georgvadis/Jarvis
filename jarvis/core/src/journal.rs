@@ -44,7 +44,7 @@ fn is_zero_u64(v: &u64) -> bool {
 const TRACE_FILE: &str = "/tmp/jarvisd/voice_trace.jsonl";
 const TRACE_MAX_BYTES: u64 = 200 * 1024;
 
-/// Дописывает реплику строкой JSON; при разрастании файла оставляет последние 100 строк.
+/// Дописывает реплику строкой JSON; при разрастании файла выполняет O(1) ротацию в `.jsonl.1` без чтения файла в RAM.
 fn append_trace_file(path: &std::path::Path, turn: &Turn) {
     use std::io::Write;
     let Some(dir) = path.parent() else { return };
@@ -52,12 +52,9 @@ fn append_trace_file(path: &std::path::Path, turn: &Turn) {
         return;
     }
     let Ok(line) = serde_json::to_string(turn) else { return };
-    if std::fs::metadata(path).map(|m| m.len() > TRACE_MAX_BYTES).unwrap_or(false)
-        && let Ok(text) = std::fs::read_to_string(path)
-    {
-        let lines: Vec<&str> = text.lines().collect();
-        let keep = lines[lines.len().saturating_sub(100)..].join("\n");
-        let _ = std::fs::write(path, format!("{keep}\n"));
+    if std::fs::metadata(path).map(|m| m.len() > TRACE_MAX_BYTES).unwrap_or(false) {
+        let backup = path.with_extension("jsonl.1");
+        let _ = std::fs::rename(path, backup);
     }
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(f, "{line}");
@@ -165,10 +162,18 @@ impl Journal {
 
     /// Реплика, выполненная без разговора с моделью (стоп, команда Алисе, умный дом).
     pub fn note(&self, route: &str, text: &str, answer: &str) {
+        self.note_with_profile(route, "", text, answer);
+    }
+
+    /// Реплика без разговора с моделью с явной атрибуцией активного профиля.
+    pub fn note_with_profile(&self, route: &str, profile: &str, text: &str, answer: &str) {
         let id = self.new_turn(route, "");
         self.update(id, |t| {
             t.text = text.into();
             t.answer = answer.into();
+            if !profile.trim().is_empty() {
+                t.profile = profile.trim().into();
+            }
         });
         self.remember(id);
     }
@@ -216,7 +221,8 @@ mod tests {
         for _ in 0..200 {
             append_trace_file(&path, &big);
         }
-        assert!(std::fs::read_to_string(&path).unwrap().lines().count() <= 101);
+        assert!(path.with_extension("jsonl.1").exists(), "expected O(1) rotated backup file");
+        assert!(std::fs::read_to_string(&path).unwrap().lines().count() <= 105);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

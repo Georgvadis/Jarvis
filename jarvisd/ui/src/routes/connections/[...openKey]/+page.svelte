@@ -1,4 +1,5 @@
 <script>
+  import "../../../styles/routes/connections.css";
   import { page } from "$app/state";
   import Connections from "./components/Connections.svelte";
 

@@ -4,7 +4,7 @@
   import { activity, refreshActivity, runActivityNext, stopActivityItem } from "#state/activity.js";
   import { artOf, musicAct, musicData, mountVolume, setArt, setVolume, subscribeMusic } from "#state/player.js";
 
-  let { orb, liveItems = [], autoHide = false } = $props();
+  let { orb, liveItems = [], autoHide = false, activeProfileName = "Jarvis" } = $props();
 
   let state = $state.raw(null);
   let cover = $state();
@@ -176,13 +176,13 @@
       </button>
     </div>
   {:else}
-    <a class="dock-track" href="/player">
+    <a class="dock-track" href="/">
       <div class="dock-art">
-        {@html icon("music")}
+        {@html icon(isTalking ? "mic" : "sparkles")}
       </div>
       <div class="dock-info">
-        <b>Тишина</b>
-        <small>{orb.text || "Колонка готова"}</small>
+        <b>{isTalking ? activeProfileName : `${activeProfileName} · Готов`}</b>
+        <small>{orb.text || "Нажмите «Слушать» или позовите по имени"}</small>
       </div>
     </a>
   {/if}

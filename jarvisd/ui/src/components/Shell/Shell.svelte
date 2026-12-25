@@ -25,10 +25,17 @@
   let topHovered = $state(false);
   let topFocused = $state(false);
   let topLeaveTimer = null;
-  let topAutoHide = true;
+  let zenMode = $state(false);
+  let topAutoHide = $derived(page === "home" && zenMode);
   let topRevealed = $derived(!topAutoHide || topHovered || topFocused || asstOpen || themeOpen || cmdOpen);
   let navEl = $state();
   let lens = $state({ x: 0, w: 0, show: false });
+
+  function toggleZenMode() {
+    zenMode = !zenMode;
+    try { localStorage.setItem("jarvis:zen", zenMode ? "1" : "0"); } catch {}
+    toast(zenMode ? "Дзен-режим включён (Alt+Z)" : "Навигация закреплена (Alt+Z)");
+  }
 
   function syncLens(target = null) {
     if (!navEl) return;
@@ -92,7 +99,16 @@
   let isSettingsPage = $derived(["speaker", "connections", "charts", "logs", "security", "training"].includes(page));
   let isAssistantsPage = $derived(page === "assistants" || page.startsWith("p:") || page === "characters");
 
-  onMount(() => subscribeMusic((state) => { playing = !!state?.playing && !state.paused; }));
+  onMount(() => {
+    try { zenMode = localStorage.getItem("jarvis:zen") === "1"; } catch {}
+    const onToggleZen = () => toggleZenMode();
+    window.addEventListener("jarvis:toggle-zen", onToggleZen);
+    const offMusic = subscribeMusic((state) => { playing = !!state?.playing && !state.paused; });
+    return () => {
+      window.removeEventListener("jarvis:toggle-zen", onToggleZen);
+      offMusic();
+    };
+  });
 
   $effect(() => {
     document.body.classList.toggle("hearth-lit", $activity.ambient?.active === "fireplace");
@@ -115,6 +131,11 @@
   }
 
   function handleWindowKey(event) {
+    if (active && event.altKey && (event.code === "KeyZ" || event.key.toLowerCase() === "z")) {
+      event.preventDefault();
+      toggleZenMode();
+      return;
+    }
     if (active && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
       event.preventDefault();
       closePopovers();
@@ -329,6 +350,13 @@
                   {/each}
                 </div>
               </div>
+              <div class="theme-pop-row">
+                <span class="theme-pop-lbl">Дзен на главной</span>
+                <button type="button" class="btn sm" class:on={zenMode} onclick={toggleZenMode}>
+                  {@html icon(zenMode ? "eye" : "layers")}
+                  <span>{zenMode ? "Вкл" : "Выкл"}</span>
+                </button>
+              </div>
               <div class="theme-pop-foot">
                 <small class="mono">v{sidebar?.version ?? "…"}</small>
                 <button class="btn sm ghost" id="logout" type="button" onclick={logout}>
@@ -413,7 +441,7 @@
     <main id="view" class="view stage-surface thin-scroll" use:observePills bind:this={view}>{@render children?.()}</main>
 
     {#if active && page !== "player"}
-      <SpeakerDock {orb} {liveItems} autoHide={true} />
+      <SpeakerDock {orb} {liveItems} autoHide={page === "home" ? zenMode : true} activeProfileName={activeProfile?.name || "Jarvis"} />
     {/if}
   </div>
 

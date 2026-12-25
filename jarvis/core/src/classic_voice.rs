@@ -524,7 +524,7 @@ impl Classic {
             self.dialog.finish_turn("");
             return Ok(());
         }
-        if !is_bedtime && active_mode == SpecialMode::Normal {
+        if !is_bedtime && active_mode == SpecialMode::Normal && !crate::turn_router::is_compound_command(command) {
             if let Some(answer) = context.tools.fast_local(command).await {
                 crate::sync_util::lock_or_recover(&context.pending_user_text).clear();
                 self.dialog.set_trace_meta(&context.profile.name, "fast_local");
@@ -687,7 +687,7 @@ impl Classic {
         let is_whisper = is_whisper || is_bedtime;
         let mut close_after = false;
         let mut already_spoken = false;
-        let answer=if !is_bedtime && active_mode == SpecialMode::Normal {
+        let answer=if !is_bedtime && active_mode == SpecialMode::Normal && !crate::turn_router::is_compound_command(command) {
             if let Some(answer)=context.host.command(command).await{Some(answer)}
             else if let Some(answer)=context.tools.ha_vacuum(command).await{Some(answer)}
             else if let Some(answer)=context.tools.smartlife_fast(command).await{Some(answer)}

@@ -661,7 +661,7 @@
     <div class="hov-card">
       <div class="hov-card-row">
         <div class="hov-card-title-grp">
-          <div class="hov-card-title">Голос «{word}»</div>
+          <div class="hov-card-title">Отклик на «{word}»</div>
           <div class="hov-inline-tools">
             {#if settings.wake_training}
               <select id="s-wake-profile" class="hov-select" aria-label="Слово активации" value={selected} disabled={!profiles || pending.has("wake_profile")} onchange={changeProfile}>

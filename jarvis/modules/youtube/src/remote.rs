@@ -956,7 +956,7 @@ impl Remote {
                     Err(e) if e.contains("войти заново") => return Err(e),
                     Err(e) => {
                         if page_idx == 0 {
-                            log::warn!("YouTube: ytm_liked_tracks WEB_REMIX/{bid} failed: {e}");
+                            log::debug!("YouTube: ytm_liked_tracks WEB_REMIX/{bid} failed: {e}");
                             last_err = Some(e);
                         }
                         break;
@@ -1054,7 +1054,7 @@ impl Remote {
                         Err(e) if e.contains("войти заново") => return Err(e),
                         Err(e) => {
                             if page_idx == 0 {
-                                log::warn!(
+                                log::debug!(
                                     "YouTube: ytm_liked_tracks ANDROID_MUSIC/{bid} failed: {e}"
                                 );
                                 last_err = last_err.or(Some(e));

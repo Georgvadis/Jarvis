@@ -1,0 +1,321 @@
+/* ==========================================================================
+   Jarvis — Design Compass v3 (Warm Obsidian / Claude Paper)
+   Two-zone frosted glass · 100% Smoked Acrylic & Frosted Quartz
+   Floating Sidebar-island (L0) + Dense Stage (L1) + Floating SpeakerDock (L0)
+   Rule: ALWAYS write -webkit-backdrop-filter BEFORE backdrop-filter.
+   Rule: Keep live backdrop-filter to <= 4 floating chrome layers.
+   Rule: Uniform 1px perimeter border — NEVER top-only white-eyebrow shadows.
+   ========================================================================== */
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Density: Desktop default 32px */
+  --control-h: 32px;
+  --control-r: 8px;
+  --card-r: 12px;
+  --panel-r: 14px;
+  --island-gap: 10px;
+  --side-w: 248px;
+  --dock-h: 72px;
+
+  /* Motion */
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-press: 80ms;
+  --duration-hover: 150ms;
+  --duration-enter: 220ms;
+
+  /* Warm Obsidian Surface Tokens */
+  --bg-window: #121110;
+  --bg-stage: #1a1816;
+  --bg-elevated: #221f1c;
+  --bg-elevated-2: #292521;
+  --glass-bg: rgba(34, 31, 28, 0.78);
+  --glass-bg-dense: rgba(28, 25, 22, 0.94);
+  --glass-border: rgba(255, 248, 240, 0.10);
+  --glass-sep: rgba(255, 248, 240, 0.07);
+
+  /* Crisp Legibility (>= 12.5:1 primary, >= 6:1 secondary) */
+  --fg-primary: #f4f1ea;
+  --fg-secondary: #cdc7bc;
+  --fg-muted: #9e978c;
+
+  /* High-luminance Smoked Quartz Tint (default) */
+  --tint-rgb: 217 155 112;
+  --acc-hex: #d99b70;
+  --key-primary-bg: radial-gradient(120% 100% at 50% 0%, rgba(var(--tint-rgb) / 0.24) 0%, rgba(var(--tint-rgb) / 0.10) 100%);
+  --key-primary-border: rgba(var(--tint-rgb) / 0.24);
+  --key-primary-fg: #fffcf7;
+  --key-secondary-bg: linear-gradient(180deg, rgba(255, 248, 240, 0.08) 0%, rgba(255, 248, 240, 0.035) 100%);
+  --key-secondary-border: rgba(255, 248, 240, 0.10);
+  --key-secondary-fg: #ebe6dd;
+  --key-shadow: 0 2px 8px rgba(0, 0, 0, 0.34);
+
+  --track-bg: rgba(0, 0, 0, 0.42);
+  --track-border: rgba(255, 248, 240, 0.07);
+  --thumb-bg: linear-gradient(180deg, rgba(255, 248, 240, 0.16) 0%, rgba(255, 248, 240, 0.09) 100%);
+  --thumb-border: rgba(255, 248, 240, 0.14);
+
+  --field-bg: rgba(0, 0, 0, 0.32);
+  --field-border: rgba(255, 248, 240, 0.09);
+  --field-focus-border: rgba(var(--tint-rgb) / 0.38);
+  --field-focus-halo: rgba(var(--tint-rgb) / 0.10);
+
+  --status-ok: #63b06a;
+  --status-warn: #d99b43;
+  --status-danger: #e25c54;
+  --status-info: #6f9ed6;
+
+  /* Over-media & dense-text popover surface */
+  --pop-bg: rgba(22, 20, 18, 0.80);
+  --pop-border: rgba(255, 248, 240, 0.13);
+  --pop-fg: #f4f1ea;
+  --pop-filter: blur(26px) saturate(145%) brightness(0.82);
+
+  /* Legacy app.css token bridge */
+  --bg0: var(--bg-window);
+  --bg: var(--bg-stage);
+  --card: var(--bg-elevated);
+  --raise: rgba(255, 248, 240, 0.055);
+  --raise2: rgba(255, 248, 240, 0.10);
+  --line: var(--glass-sep);
+  --line2: var(--glass-border);
+  --line3: rgba(255, 248, 240, 0.20);
+  --fg: var(--fg-primary);
+  --fg2: var(--fg-secondary);
+  --fg3: var(--fg-muted);
+  --ink2: #e3ddd2;
+  --acc: rgb(var(--tint-rgb));
+  --acc-ink: #f0d7c3;
+  --acc-soft: rgba(var(--tint-rgb) / 0.14);
+  --acc-glow: rgba(var(--tint-rgb) / 0.24);
+  --ember: #b9754d;
+  --on-acc: #fffcf7;
+  --ok: var(--status-ok);
+  --ok-soft: rgba(99, 176, 106, 0.15);
+  --warn: var(--status-warn);
+  --bad: var(--status-danger);
+  --bad-soft: rgba(226, 92, 84, 0.14);
+  --glass-inset: rgba(255, 248, 240, 0.045);
+  --glass-inset-hover: rgba(255, 248, 240, 0.085);
+  --input-bg: var(--field-bg);
+  --seg-on: rgba(255, 248, 240, 0.12);
+  --modal-bg: var(--pop-bg);
+  --tip-bg: #26231f;
+  --chat-bg: #161412;
+  --chat-dot: transparent;
+  --glass: var(--glass-bg);
+  --soft: var(--bg-elevated);
+  --soft-line: var(--glass-border);
+  --soft-hi: rgba(255, 248, 240, 0.07);
+  --r-sm: var(--control-r);
+  --r-md: var(--card-r);
+  --r-lg: var(--panel-r);
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.24), 0 8px 24px -18px rgba(0, 0, 0, 0.65);
+  --island-shadow: 0 12px 32px rgba(0, 0, 0, 0.34);
+
+  /* Restored legacy aliases referenced by app.css and *.module.css */
+  --o: var(--acc);
+  --brand: var(--acc);
+  --mut: var(--fg-muted);
+  --err: var(--status-danger);
+  --line-strong: var(--line3);
+  --glass-card: var(--bg-elevated);
+  --glass-card-strong: var(--pop-bg);
+  --glass-spec: rgba(255, 248, 240, 0.08);
+}
+
+/* High-luminance Smoked Tints (Dark) */
+:root[data-accent="smoked"] {
+  --tint-rgb: 255 248 240;
+  --acc-hex: #f4f1ea;
+  --acc-ink: #fffcf7;
+}
+:root[data-accent="emerald"] {
+  --tint-rgb: 148 214 176;
+  --acc-hex: #94d6b0;
+  --acc-ink: #cdeede;
+}
+:root[data-accent="blue"] {
+  --tint-rgb: 156 196 242;
+  --acc-hex: #9cc4f2;
+  --acc-ink: #d2e4fa;
+}
+:root[data-accent="violet"] {
+  --tint-rgb: 192 174 236;
+  --acc-hex: #c0aeec;
+  --acc-ink: #e0d6f8;
+}
+:root[data-accent="rose"] {
+  --tint-rgb: 235 158 150;
+  --acc-hex: #eb9e96;
+  --acc-ink: #f7d0cc;
+}
+
+/* ---------- Light Theme: Claude Paper (Frosted Quartz & Smoked Onyx) ---------- */
+[data-theme="light"] {
+  color-scheme: light;
+
+  --bg-window: #f1efe8;
+  --bg-stage: #faf9f5;
+  --bg-elevated: #ffffff;
+  --bg-elevated-2: #f4f2ec;
+  --glass-bg: rgba(250, 249, 245, 0.82);
+  --glass-bg-dense: rgba(255, 255, 255, 0.96);
+  --glass-border: rgba(28, 25, 23, 0.11);
+  --glass-sep: rgba(28, 25, 23, 0.08);
+
+  --fg-primary: #1e1d1a;
+  --fg-secondary: #47443e;
+  --fg-muted: #6e6a61;
+
+  --key-primary-bg: linear-gradient(180deg, #2b2926 0%, #1c1a17 100%);
+  --key-primary-border: rgba(28, 25, 23, 0.22);
+  --key-primary-fg: #faf9f5;
+  --key-secondary-bg: #ffffff;
+  --key-secondary-border: rgba(28, 25, 23, 0.11);
+  --key-secondary-fg: #1e1d1a;
+  --key-shadow: 0 1px 3px rgba(28, 25, 23, 0.07);
+
+  --track-bg: rgba(28, 25, 23, 0.06);
+  --track-border: rgba(28, 25, 23, 0.09);
+  --thumb-bg: #ffffff;
+  --thumb-border: rgba(28, 25, 23, 0.12);
+
+  --field-bg: #ffffff;
+  --field-border: rgba(28, 25, 23, 0.12);
+  --field-focus-border: rgba(28, 25, 23, 0.32);
+  --field-focus-halo: rgba(28, 25, 23, 0.06);
+
+  --status-ok: #15803d;
+  --status-warn: #b45309;
+  --status-danger: #be123c;
+  --status-info: #1d4ed8;
+
+  --pop-bg: rgba(255, 255, 255, 0.88);
+  --pop-border: rgba(28, 25, 23, 0.12);
+  --pop-fg: #1e1d1a;
+  --pop-filter: blur(26px) saturate(145%) brightness(0.96);
+
+  --bg0: var(--bg-window);
+  --bg: var(--bg-stage);
+  --card: var(--bg-elevated);
+  --raise: rgba(28, 25, 23, 0.045);
+  --raise2: rgba(28, 25, 23, 0.085);
+  --line: var(--glass-sep);
+  --line2: var(--glass-border);
+  --line3: rgba(28, 25, 23, 0.22);
+  --fg: var(--fg-primary);
+  --fg2: var(--fg-secondary);
+  --fg3: var(--fg-muted);
+  --ink2: #35322d;
+  --acc: #9a6037;
+  --acc-ink: #7d4a26;
+  --acc-soft: rgba(154, 96, 55, 0.11);
+  --acc-glow: rgba(154, 96, 55, 0.18);
+  --on-acc: #faf9f5;
+  --ok: var(--status-ok);
+  --ok-soft: rgba(21, 128, 61, 0.10);
+  --warn: var(--status-warn);
+  --bad: var(--status-danger);
+  --bad-soft: rgba(190, 18, 60, 0.09);
+  --glass-inset: rgba(28, 25, 23, 0.038);
+  --glass-inset-hover: rgba(28, 25, 23, 0.072);
+  --input-bg: #ffffff;
+  --seg-on: #ffffff;
+  --modal-bg: var(--pop-bg);
+  --tip-bg: #1e1d1a;
+  --chat-bg: #f5f3ee;
+  --glass: var(--glass-bg);
+  --soft: var(--bg-elevated);
+  --soft-line: var(--glass-border);
+  --soft-hi: rgba(28, 25, 23, 0.06);
+  --card-shadow: 0 1px 2px rgba(28, 25, 23, 0.04), 0 6px 20px -14px rgba(28, 25, 23, 0.10);
+  --island-shadow: 0 10px 28px rgba(28, 25, 23, 0.10);
+
+  /* Restored legacy aliases (Light) */
+  --o: var(--acc);
+  --brand: var(--acc);
+  --mut: var(--fg-muted);
+  --err: var(--status-danger);
+  --line-strong: var(--line3);
+  --glass-card: var(--bg-elevated);
+  --glass-card-strong: var(--pop-bg);
+  --glass-spec: rgba(255, 255, 255, 0.65);
+}
+
+[data-theme="light"][data-accent="smoked"]  { --acc: #2b2926; --acc-ink: #1e1d1a; --acc-soft: rgba(28, 25, 23, 0.08); }
+[data-theme="light"][data-accent="emerald"] { --acc: #1e6b43; --acc-ink: #145332; --acc-soft: rgba(30, 107, 67, 0.10); }
+[data-theme="light"][data-accent="blue"]    { --acc: #275894; --acc-ink: #1d4ed8; --acc-soft: rgba(39, 88, 148, 0.10); }
+[data-theme="light"][data-accent="violet"]  { --acc: #5b4394; --acc-ink: #463278; --acc-soft: rgba(91, 67, 148, 0.10); }
+[data-theme="light"][data-accent="rose"]    { --acc: #9f2c3c; --acc-ink: #881337; --acc-soft: rgba(159, 44, 60, 0.10); }
+
+@media (max-width: 639px) {
+  :root {
+    --control-h: 36px;
+  }
+}
+
+/* ==========================================================================
+   Base, Scrollbars & Accessibility
+   ========================================================================== */
+html, body {
+  background: var(--bg-window);
+  color: var(--fg-primary);
+  font-weight: 450;
+  min-height: 100dvh;
+  overflow-x: hidden;
+  scrollbar-color: rgba(128, 128, 128, 0.28) transparent;
+}
+
+body::before,
+body::after {
+  display: none !important;
+}
+
+.thin-scroll,
+main,
+.side-nav,
+.tg-body,
+.cmdk-list {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(128, 128, 128, 0.28) transparent;
+}
+*::-webkit-scrollbar { width: 6px; height: 6px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 128, 0.26);
+  border-radius: 99px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 128, 128, 0.42);
+}
+
+:is(a, button, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--field-focus-border);
+  outline-offset: 2px;
+}
+
+.tabular-nums,
+.hearth-clock,
+.dock-vol-num,
+.timer-clock,
+.timer-big-clock,
+.mono,
+.kpi-val,
+.kpi b,
+.kpi strong {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Remove legacy app.css gradient hover borders */
+.card::after,
+.sec::after,
+.np::after,
+.kpi::after {
+  display: none !important;
+}
+

@@ -7,9 +7,14 @@
   const preferences = { source: "jarvis", query: "", autoRefresh: true };
 
   function classifyEntry(parsed) {
-    if (parsed.level === "bad" || /ошибк|error|fail|panic|fatal/i.test(parsed.message)) return "bad";
-    if (parsed.level === "warn" || /warn|таймаут|timeout|отклонил/i.test(parsed.message)) return "warn";
-    if (/джарвис:|разговор|stt|tts|активац|ответ|wake/i.test(parsed.message)) return "voice";
+    const msg = String(parsed.message || "").trim();
+    if (/^\[ERR\]\s*/i.test(msg)) return "bad";
+    if (/^\[WARN\]\s*/i.test(msg)) return "warn";
+    if (/^trace:\s*\[/i.test(msg)) return "voice";
+    if (/^wake-verify:/i.test(msg)) return "voice";
+    if (parsed.level === "bad") return "bad";
+    if (parsed.level === "warn") return "warn";
+    if (/джарвис:|разговор|stt|tts|активац|ответ|wake|2-stage/i.test(msg)) return "voice";
     return "info";
   }
 
