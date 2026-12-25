@@ -17,8 +17,8 @@ pub const GROK_TEXT_MODEL: &str = "grok-4.7";
 pub const GEMINI_TEXT_MODEL: &str = "gemini-3.1-flash-lite";
 pub const GEMINI_FALLBACK_MODELS: &[&str] = &[
     "gemini-3.1-flash-lite",
-    "gemini-3.5-flash-lite",
     "gemini-3-flash-preview",
+    "gemini-3.5-flash-lite",
     "gemini-3.6-flash",
 ];
 
@@ -344,15 +344,23 @@ fn gemini_stream_client(proxy: Option<&crate::vpn::Proxy>) -> Result<reqwest::Cl
 }
 
 pub(crate) fn gemini_generation_config(model: &str, temp: f32) -> Value {
+    gemini_generation_config_for(model, temp, None)
+}
+
+pub(crate) fn gemini_generation_config_for(model: &str, temp: f32, max_tokens: Option<u32>) -> Value {
     let low = model.trim().to_ascii_lowercase();
-    if low.contains("flash") && !low.contains("pro") {
+    let mut cfg = if low.contains("flash") && !low.contains("pro") {
         json!({
             "temperature": temp,
             "thinkingConfig": {"thinkingBudget": 0}
         })
     } else {
         json!({"temperature": temp})
+    };
+    if let Some(n) = max_tokens {
+        cfg["maxOutputTokens"] = json!(n);
     }
+    cfg
 }
 
 pub(crate) fn gemini_without_thinking(body: &Value) -> Value {
@@ -365,7 +373,8 @@ pub(crate) fn gemini_without_thinking(body: &Value) -> Value {
 
 pub(crate) fn gemini_should_retry_without_thinking(err: &str) -> bool {
     let low = err.to_ascii_lowercase();
-    low.contains("thinking") && (low.contains("400") || low.contains("invalid") || low.contains("not supported") || low.contains("unknown"))
+    (low.contains("thinking") && (low.contains("400") || low.contains("invalid") || low.contains("not supported") || low.contains("unknown")))
+        || ((low.contains("400") || low.contains("invalid_argument")) && low.contains("invalid argument"))
 }
 
 pub async fn ask_gemini_stream(
@@ -414,27 +423,46 @@ pub async fn ask_gemini_stream(
         || crate::classic_voice::is_pure_avatar_gesture_turn(text);
     let declarations = if skip_tools { Vec::new() } else { crate::gemini::declarations(defs) };
     let compound_or_timer = crate::music::has_compound_or_timer_clause(&crate::fastcmd::norm_text(text));
+    let max_tok = crate::classic_voice::is_pure_avatar_gesture_turn(text).then_some(96);
 
     let mut last_err = String::from("Все ключи Gemini в лимите");
-    for (key, key_index, model) in cands {
+    let num_cands = cands.len();
+    for (cand_idx, (key, key_index, model)) in cands.into_iter().enumerate() {
         let mut round_contents = base_contents.clone();
         let mut music_turn = crate::music::MusicTurnTracker::default();
         let mut last_tool_result: Option<String> = None;
         let mut executed_any_tool = false;
         let mut sent_any = false;
         let mut round_failed_before_side_effect = false;
+        let can_hedge_slow_first_token = cand_idx + 1 < num_cands;
 
-        for _round in 0..3 {
+        for round in 0..3 {
             let mut body = json!({
                 "contents": round_contents,
                 "systemInstruction": {"parts": [{"text": instructions}]},
-                "generationConfig": gemini_generation_config(&model, temp)
+                "generationConfig": gemini_generation_config_for(&model, temp, max_tok)
             });
             if !declarations.is_empty() {
                 body["tools"] = json!([{"functionDeclarations": declarations}]);
             }
             let url = format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse&key={key}");
-            let mut resp = match client.post(&url).json(&body).send().await {
+            let t_req_start = std::time::Instant::now();
+            let first_token_deadline = t_req_start + Duration::from_millis(2200);
+            let send_fut = client.post(&url).json(&body).send();
+            let resp_res = if round == 0 && can_hedge_slow_first_token {
+                match tokio::time::timeout(Duration::from_millis(2000), send_fut).await {
+                    Ok(r) => r,
+                    Err(_) => {
+                        log::warn!("Gemini ({model}): долгий ответ (>2.0 с), переключаюсь на быстрый резерв");
+                        last_err = format!("Gemini stream ({model}): timeout before headers");
+                        round_failed_before_side_effect = true;
+                        break;
+                    }
+                }
+            } else {
+                send_fut.await
+            };
+            let mut resp = match resp_res {
                 Ok(r) => r,
                 Err(e) => {
                     last_err = format!("Gemini stream: {e}");
@@ -451,7 +479,8 @@ pub async fn ask_gemini_stream(
             };
             if resp.status().as_u16() == 400 && body["generationConfig"].get("thinkingConfig").is_some() {
                 let err_txt = resp.text().await.unwrap_or_default();
-                if gemini_should_retry_without_thinking(&err_txt) {
+                let synthetic = format!("400 {err_txt}");
+                if gemini_should_retry_without_thinking(&synthetic) {
                     body = gemini_without_thinking(&body);
                     resp = match client.post(&url).json(&body).send().await {
                         Ok(r) => r,
@@ -495,7 +524,25 @@ pub async fn ask_gemini_stream(
             let mut full = String::new();
             let mut model_parts: Vec<Value> = Vec::new();
             let mut round_calls: Vec<Call> = Vec::new();
-            while let Some(chunk) = stream.next().await {
+            let mut hedged_slow = false;
+            loop {
+                let next_item = if round == 0 && can_hedge_slow_first_token && !sent_any && round_calls.is_empty() {
+                    let rem = first_token_deadline
+                        .saturating_duration_since(std::time::Instant::now())
+                        .max(Duration::from_millis(150));
+                    match tokio::time::timeout(rem, stream.next()).await {
+                        Ok(item) => item,
+                        Err(_) => {
+                            log::warn!("Gemini ({model}): долгий первый токен (>2.2 с), переключаюсь на быстрый резерв");
+                            last_err = format!("Gemini stream ({model}): slow first token");
+                            hedged_slow = true;
+                            break;
+                        }
+                    }
+                } else {
+                    stream.next().await
+                };
+                let Some(chunk) = next_item else { break };
                 let chunk = match chunk {
                     Ok(c) => c,
                     Err(e) => {
@@ -545,6 +592,10 @@ pub async fn ask_gemini_stream(
                         }
                     }
                 }
+            }
+            if hedged_slow {
+                round_failed_before_side_effect = true;
+                break;
             }
             if round_calls.is_empty() {
                 if !full.trim().is_empty() {
@@ -2009,9 +2060,13 @@ fn decode(id:&str,response:&Value)->Result<(String,Vec<Call>),String>{
 
     #[test]
     fn gemini_fallback_order_prefers_lite_before_flash_36() {
-        let lite_idx = GEMINI_FALLBACK_MODELS.iter().position(|m| *m == "gemini-3.5-flash-lite").unwrap();
+        let preview_idx = GEMINI_FALLBACK_MODELS.iter().position(|m| *m == "gemini-3-flash-preview").unwrap();
+        let lite35_idx = GEMINI_FALLBACK_MODELS.iter().position(|m| *m == "gemini-3.5-flash-lite").unwrap();
         let flash36_idx = GEMINI_FALLBACK_MODELS.iter().position(|m| *m == "gemini-3.6-flash").unwrap();
-        assert!(lite_idx < flash36_idx);
+        assert_eq!(preview_idx, 1);
+        assert!(lite35_idx < flash36_idx);
+        assert!(gemini_should_retry_without_thinking("400 Request contains an invalid argument."));
+        assert_eq!(gemini_generation_config_for("gemini-3.1-flash-lite", 0.7, Some(96))["maxOutputTokens"], 96);
         let p = Profile { avatar_3d_frame: "full".into(), ..Default::default() };
         assert!(p.has_3d_avatar());
         assert!(!Profile::default().has_3d_avatar());

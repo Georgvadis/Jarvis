@@ -2134,15 +2134,17 @@ impl Engine {
                             }
                             last_voice = Some(Instant::now());
                         }
-                        self.leds.level(peak(&pcm) / 9000.0);
+                        let live_lvl = self.player.live_level() as f64;
+                        self.leds.level(if self.player.playing() { live_lvl } else { peak(&pcm) / 9000.0 });
                         if is_loud != speaking {
                             speaking = !speaking;
                             if !speaking {
                                 self.st.lock().unwrap().playback_started_at = None;
                             }
                         }
-                        // Удерживаем режим Speaking ~420 мс на паузах между словами и фразами,
+                        // Удерживаем режим Speaking, пока в очереди/буфере ALSA реально есть речь,
                         // и не мигаем экраном от 160-мс thinking_chime, пока модель ещё думает.
+                        let player_busy = self.player.has_queued() || self.player.speaking_now();
                         let is_thinking_chime = !led_speaking
                             && self.leds.phase() == Mode::Thinking
                             && pcm.len() == 3840
@@ -2154,7 +2156,8 @@ impl Engine {
                                 self.leds.set(Mode::Speaking);
                             }
                         } else if led_speaking
-                            && last_led_voice.is_none_or(|t| t.elapsed() >= Duration::from_millis(420))
+                            && !player_busy
+                            && last_led_voice.is_none_or(|t| t.elapsed() >= Duration::from_millis(320))
                         {
                             led_speaking = false;
                             self.leds.set(if x.dialog().is_working() { Mode::Thinking } else { Mode::Listening });
@@ -2213,7 +2216,11 @@ impl Engine {
                 continue;
             }
             tick = Instant::now();
-            if led_speaking && last_led_voice.is_none_or(|t| t.elapsed() >= Duration::from_millis(420)) {
+            let player_busy = self.player.has_queued() || self.player.speaking_now();
+            if led_speaking && player_busy {
+                self.leds.level(self.player.live_level() as f64);
+            }
+            if led_speaking && !player_busy && last_led_voice.is_none_or(|t| t.elapsed() >= Duration::from_millis(320)) {
                 led_speaking = false;
                 self.leds.set(if x.dialog().is_working() { Mode::Thinking } else { Mode::Listening });
             } else if !led_speaking {

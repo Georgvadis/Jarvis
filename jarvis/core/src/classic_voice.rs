@@ -12,6 +12,50 @@ pub struct Classic {
     last_failure:Mutex<Option<crate::voice_error::VoiceFailure>>,
 }
 
+type FishWsStream = tokio_tungstenite::WebSocketStream<
+    tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+>;
+type PrewarmedFishWsHandle = tokio::task::JoinHandle<Result<FishWsStream, String>>;
+
+/// Заранее открывает WebSocket Fish Audio Live и отправляет `start`-фрейм параллельно с STT и TTFT LLM,
+/// чтобы убрать ~680 мс TLS+WS рукопожатия с критического пути первого звука.
+fn spawn_prewarm_fish_ws(context: &Arc<Context>) -> Option<PrewarmedFishWsHandle> {
+    if (context.profile.tts_speed - 1.0).abs() > 0.02
+        || context.profile.effective_tts_engine() != "fish-audio-tts"
+    {
+        return None;
+    }
+    if context.proxy.as_ref().is_some_and(|p| !matches!(p.route("plugins"), crate::vpn::Route::Direct)) {
+        return None;
+    }
+    let voice = effective_tts_voice(&context.profile);
+    let (api_key, ref_id, fish_model) = fish_audio_params(context, voice, &context.profile.tts_model)?;
+    Some(tokio::spawn(async move {
+        use futures_util::SinkExt;
+        use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest, http::HeaderValue};
+        let mut req = "wss://api.fish.audio/v1/tts/live"
+            .into_client_request()
+            .map_err(|e| e.to_string())?;
+        let auth_val = HeaderValue::from_str(&format!("Bearer {api_key}"))
+            .map_err(|_| "bad auth header".to_string())?;
+        let mdl_val = HeaderValue::from_str(&fish_model)
+            .map_err(|_| "bad model header".to_string())?;
+        req.headers_mut().insert("Authorization", auth_val);
+        req.headers_mut().insert("model", mdl_val);
+        let (mut ws, _) = tokio::time::timeout(
+            Duration::from_secs(4),
+            tokio_tungstenite::connect_async(req),
+        )
+        .await
+        .map_err(|_| "Fish WS connect timeout".to_string())?
+        .map_err(|e| format!("Fish WS connect: {e}"))?;
+        ws.send(Message::Binary(crate::msgpack::encode_fish_start(&ref_id, 24000).into()))
+            .await
+            .map_err(|e| format!("Fish WS start: {e}"))?;
+        Ok(ws)
+    }))
+}
+
 struct Context {
     host: Arc<Host>,
     tools: Arc<Tools>,
@@ -216,6 +260,7 @@ impl Classic {
         let utt_peak = crate::engine::peak(&pcm);
         let whisper_ceiling = (context.settings.vad_threshold.clamp(100, 3000) as f64) * 2.3;
         let is_whisper = context.settings.whisper_mode && utt_peak > 0.0 && utt_peak < whisper_ceiling;
+        let prewarm_ws = (!is_whisper).then(|| spawn_prewarm_fish_ws(context)).flatten();
         let stt=context.profile.effective_stt_engine();
         let t_stt0 = std::time::Instant::now();
         let response=match stt {
@@ -773,14 +818,18 @@ impl Classic {
                 None
             };
             let t_llm0 = std::time::Instant::now();
+            let mut prewarm_slot = prewarm_ws;
+            let llm_ttft_recorded = Arc::new(AtomicBool::new(false));
             // Идём сразу в основной потоковый LLM без блокирующего ожидания локального Ollama;
             // при сбое облака ask_with_history_detail_pool сам переключится на локальный Ollama.
             let streamed_reply = if let Some(auth) = prefetched_auth {
                 let (delta_tx, delta_rx) = mpsc::unbounded_channel::<String>();
                 let me_s = self.clone();
                 let ctx_s = context.clone();
+                let pw = prewarm_slot.take();
+                let ttft_f = llm_ttft_recorded.clone();
                 let stream_task = tokio::spawn(async move {
-                    me_s.speak_stream_deltas(&ctx_s, delta_rx, generation, is_whisper).await
+                    me_s.speak_stream_deltas(&ctx_s, delta_rx, generation, is_whisper, pw, Some((t_llm0, ttft_f))).await
                 });
                 match crate::chatgpt::ask_codex_with_history_detail_stream(
                     &context.host,
@@ -812,8 +861,10 @@ impl Classic {
                 let (delta_tx, delta_rx) = mpsc::unbounded_channel::<String>();
                 let me_s = self.clone();
                 let ctx_s = context.clone();
+                let pw = prewarm_slot.take();
+                let ttft_f = llm_ttft_recorded.clone();
                 let stream_task = tokio::spawn(async move {
-                    me_s.speak_stream_deltas(&ctx_s, delta_rx, generation, is_whisper).await
+                    me_s.speak_stream_deltas(&ctx_s, delta_rx, generation, is_whisper, pw, Some((t_llm0, ttft_f))).await
                 });
                 match crate::llm::ask_gemini_stream(
                     &context.settings,
@@ -848,8 +899,10 @@ impl Classic {
                 let (delta_tx, delta_rx) = mpsc::unbounded_channel::<String>();
                 let me_s = self.clone();
                 let ctx_s = context.clone();
+                let pw = prewarm_slot.take();
+                let ttft_f = llm_ttft_recorded.clone();
                 let stream_task = tokio::spawn(async move {
-                    me_s.speak_stream_deltas(&ctx_s, delta_rx, generation, is_whisper).await
+                    me_s.speak_stream_deltas(&ctx_s, delta_rx, generation, is_whisper, pw, Some((t_llm0, ttft_f))).await
                 });
                 let model_override = if !context.profile.effective_llm_model().is_empty() {
                     context.profile.effective_llm_model()
@@ -884,6 +937,9 @@ impl Classic {
                     }
                 }
             } else {
+                if let Some(pw) = prewarm_slot.take() {
+                    pw.abort();
+                }
                 None
             };
             let reply = if let Some(r) = streamed_reply {
@@ -896,7 +952,9 @@ impl Classic {
             };
             speech_started.store(true, Ordering::SeqCst);
             if let Some(h) = filler_handle { h.abort(); }
-            self.dialog.set_timings(None, Some(t_llm0.elapsed().as_millis() as u64), None);
+            if !llm_ttft_recorded.swap(true, Ordering::SeqCst) {
+                self.dialog.set_timings(None, Some(t_llm0.elapsed().as_millis() as u64), None);
+            }
             close_after = active_mode == SpecialMode::Normal && reply.close_dialog && !crate::music::wants_keep_talking(text);
             crate::tools::trigger_avatar_tags_in_text(&reply.text);
             let display_reply = strip_web_citations(&crate::sfx::strip_tags(&reply.text));
@@ -1516,71 +1574,60 @@ impl Classic {
     }
 
     /// Один постоянный WebSocket Fish Audio Live (`wss://api.fish.audio/v1/tts/live`, MessagePack) на весь ответ LLM:
-    /// нулевой overhead на новые HTTP-запросы, сохранение единой интонации и минимальный TTFA.
-    /// Если подключение не удалось до отправки первого звука — возвращает `Err((rx, err))` для бесшовного отката на HTTP/2.
+    /// принимает уже прогретое в параллель с STT соединение (если оно готово) для нулевого overhead на TLS+WS.
     async fn try_fish_ws_stream(
         self: &Arc<Self>,
         context: &Arc<Context>,
         rx: mpsc::UnboundedReceiver<String>,
         generation: u64,
         whisper: bool,
+        prewarmed: Option<PrewarmedFishWsHandle>,
+        llm_ttft: Option<(std::time::Instant, Arc<AtomicBool>)>,
     ) -> Result<usize, (mpsc::UnboundedReceiver<String>, String)> {
         use futures_util::{SinkExt, StreamExt};
-        use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest, http::HeaderValue};
+        use tokio_tungstenite::tungstenite::Message;
 
         if whisper
             || (context.profile.tts_speed - 1.0).abs() > 0.02
             || context.profile.effective_tts_engine() != "fish-audio-tts"
         {
+            if let Some(h) = prewarmed { h.abort(); }
             return Err((rx, "ws disabled for mode".into()));
         }
         // Через SOCKS5 VPN используем HTTP/2 reqwest (tokio-tungstenite ходит напрямую по TLS)
         if context.proxy.as_ref().is_some_and(|p| !matches!(p.route("plugins"), crate::vpn::Route::Direct)) {
+            if let Some(h) = prewarmed { h.abort(); }
             return Err((rx, "proxy active".into()));
         }
-        let voice = effective_tts_voice(&context.profile);
-        let Some((api_key, ref_id, fish_model)) = fish_audio_params(context, voice, &context.profile.tts_model) else {
-            return Err((rx, "no fish params".into()));
-        };
 
-        let mut req = match "wss://api.fish.audio/v1/tts/live".into_client_request() {
-            Ok(r) => r,
-            Err(e) => return Err((rx, e.to_string())),
-        };
-        let Ok(auth_val) = HeaderValue::from_str(&format!("Bearer {api_key}")) else {
-            return Err((rx, "bad auth header".into()));
-        };
-        let Ok(mdl_val) = HeaderValue::from_str(&fish_model) else {
-            return Err((rx, "bad model header".into()));
-        };
-        req.headers_mut().insert("Authorization", auth_val);
-        req.headers_mut().insert("model", mdl_val);
-
-        let t_tts0 = std::time::Instant::now();
-        let ws = match tokio::time::timeout(
-            Duration::from_secs(4),
-            tokio_tungstenite::connect_async(req),
-        )
-        .await
-        {
-            Ok(Ok((ws, _))) => ws,
-            Ok(Err(e)) => return Err((rx, format!("Fish WS connect: {e}"))),
-            Err(_) => return Err((rx, "Fish WS connect timeout".into())),
+        let ws = if let Some(h) = prewarmed {
+            match tokio::time::timeout(Duration::from_secs(4), h).await {
+                Ok(Ok(Ok(ws))) => ws,
+                Ok(Ok(Err(e))) => return Err((rx, e)),
+                Ok(Err(_)) => return Err((rx, "Fish WS prewarm cancelled".into())),
+                Err(_) => return Err((rx, "Fish WS prewarm timeout".into())),
+            }
+        } else {
+            let Some(h) = spawn_prewarm_fish_ws(context) else {
+                return Err((rx, "no fish params".into()));
+            };
+            match tokio::time::timeout(Duration::from_secs(4), h).await {
+                Ok(Ok(Ok(ws))) => ws,
+                Ok(Ok(Err(e))) => return Err((rx, e)),
+                Ok(Err(_)) => return Err((rx, "Fish WS connect cancelled".into())),
+                Err(_) => return Err((rx, "Fish WS connect timeout".into())),
+            }
         };
 
         let (mut ws_tx, mut ws_rx) = ws.split();
-        if let Err(e) = ws_tx
-            .send(Message::Binary(crate::msgpack::encode_fish_start(&ref_id, 24000).into()))
-            .await
-        {
-            return Err((rx, format!("Fish WS start: {e}")));
-        }
 
         let me = self.clone();
         let ctx = context.clone();
         let mut rx = rx;
         let sent_any_text = Arc::new(AtomicBool::new(false));
         let sent_any_w = sent_any_text.clone();
+        let tts_start_slot: Arc<std::sync::Mutex<Option<std::time::Instant>>> = Arc::new(std::sync::Mutex::new(None));
+        let tts_start_w = tts_start_slot.clone();
         let emotion_cues: Arc<std::sync::Mutex<std::collections::VecDeque<(crate::led::FaceEmotion, Option<&'static str>)>>> =
             Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
         let emotion_cues_w = emotion_cues.clone();
@@ -1655,6 +1702,11 @@ impl Classic {
                 if me.closed.load(Ordering::SeqCst) || me.generation.load(Ordering::SeqCst) != generation {
                     break;
                 }
+                if let Some((t_l0, ref flag)) = llm_ttft
+                    && !flag.swap(true, Ordering::SeqCst)
+                {
+                    me.dialog.set_timings(None, Some(t_l0.elapsed().as_millis() as u64), None);
+                }
                 buf.push_str(&delta);
                 full.push_str(&delta);
                 while let Some(chunk) = pop_ready_sentence(&mut buf, !sent_first) {
@@ -1664,6 +1716,12 @@ impl Classic {
                     }
                     let text_msg = handle_chunk(&chunk, &mut sent_first, &mut carried_emotion);
                     if !text_msg.is_empty() {
+                        {
+                            let mut ts = tts_start_w.lock().unwrap();
+                            if ts.is_none() {
+                                *ts = Some(std::time::Instant::now());
+                            }
+                        }
                         if ws_tx.send(Message::Binary(crate::msgpack::encode_fish_text(&text_msg).into())).await.is_err() {
                             return;
                         }
@@ -1682,6 +1740,12 @@ impl Classic {
             if !rest_raw.is_empty() {
                 let text_msg = handle_chunk(&rest_raw, &mut sent_first, &mut carried_emotion);
                 if !text_msg.is_empty() {
+                    {
+                        let mut ts = tts_start_w.lock().unwrap();
+                        if ts.is_none() {
+                            *ts = Some(std::time::Instant::now());
+                        }
+                    }
                     let _ = ws_tx.send(Message::Binary(crate::msgpack::encode_fish_text(&text_msg).into())).await;
                     let _ = ws_tx.send(Message::Binary(crate::msgpack::encode_fish_flush().into())).await;
                     sent_any_w.store(true, Ordering::SeqCst);
@@ -1732,7 +1796,9 @@ impl Classic {
                             started_audio = true;
                             if !recorded_timing {
                                 recorded_timing = true;
-                                self.dialog.set_timings(None, None, Some(t_tts0.elapsed().as_millis() as u64));
+                                if let Some(t0) = *tts_start_slot.lock().unwrap() {
+                                    self.dialog.set_timings(None, None, Some(t0.elapsed().as_millis() as u64));
+                                }
                             }
                             if self.send_pcm_samples_ctx(Some(context), &pcm_buf, generation).await.is_err() {
                                 break;
@@ -1763,7 +1829,9 @@ impl Classic {
             }
             started_audio = true;
             if !recorded_timing {
-                self.dialog.set_timings(None, None, Some(t_tts0.elapsed().as_millis() as u64));
+                if let Some(t0) = *tts_start_slot.lock().unwrap() {
+                    self.dialog.set_timings(None, None, Some(t0.elapsed().as_millis() as u64));
+                }
             }
             let _ = self.send_pcm_samples_ctx(Some(context), &pcm_buf, generation).await;
         }
@@ -1783,15 +1851,17 @@ impl Classic {
     }
 
     /// Потоковая озвучка по мере прихода предложений от LLM с конвейерным предсинтезом (до 2 фраз в параллель):
-    /// при Fish Audio напрямую открывает единый WebSocket Live, иначе первая фраза стримится по HTTP/2.
+    /// при Fish Audio напрямую использует прогретый WebSocket Live, иначе первая фраза стримится по HTTP/2.
     async fn speak_stream_deltas(
         self: &Arc<Self>,
         context: &Arc<Context>,
         mut rx: mpsc::UnboundedReceiver<String>,
         generation: u64,
         whisper: bool,
+        prewarmed: Option<PrewarmedFishWsHandle>,
+        llm_ttft: Option<(std::time::Instant, Arc<AtomicBool>)>,
     ) -> Result<usize, String> {
-        match self.try_fish_ws_stream(context, rx, generation, whisper).await {
+        match self.try_fish_ws_stream(context, rx, generation, whisper, prewarmed, llm_ttft).await {
             Ok(spoken) => return Ok(spoken),
             Err((returned_rx, reason)) => {
                 if !matches!(reason.as_str(), "ws disabled for mode" | "proxy active" | "no fish params") {
@@ -3334,8 +3404,8 @@ struct StreamChunkOutcome {
 /// Вырезает из потокового буфера первое законченное предложение или (для самого первого фрагмента)
 /// первую естественную фразу, чтобы TTS начал говорить максимально быстро.
 fn pop_ready_sentence(buf: &mut String, is_first: bool) -> Option<String> {
-    let min_sentence = if is_first { 8 } else { 25 };
-    let min_clause = if is_first { 42 } else { 180 };
+    let min_sentence = if is_first { 5 } else { 24 };
+    let min_clause = if is_first { 18 } else { 160 };
     let mut chars = buf.char_indices().peekable();
     let mut char_count = 0usize;
     let mut cut_at: Option<usize> = None;
@@ -3669,5 +3739,7 @@ fn wav(pcm:&[i16])->Vec<u8>{
         assert!(!is_pure_avatar_gesture_turn("включи музыку"));
         assert!(!is_pure_avatar_gesture_turn("какая погода сегодня"));
         assert!(!is_pure_avatar_gesture_turn("не прыгай"));
+        let mut early = String::from("Смотри внимательно, как я это делаю прямо сейчас.");
+        assert_eq!(pop_ready_sentence(&mut early, true).as_deref(), Some("Смотри внимательно,"));
     }
 }

@@ -90,6 +90,10 @@
   let isBloomActive = $derived(orbitBloomed || Boolean(leftPanel || rightPanel) || isMobile);
   let isPromptExpanded = $derived(promptOpen || quickDraft.trim().length > 0);
 
+  let isLiveAnswerStreaming = $derived(
+    Boolean(Array.isArray(journal) && journal[0]?.live && String(journal[0]?.answer || "").trim()),
+  );
+
   let showComicBubble = $derived(
     rightPanel !== "chat"
       && (orbState === "thinking" || (Boolean(lastAnswer.text) && lastAnswer.key !== dismissedBubbleKey)),
@@ -101,7 +105,7 @@
       if (turn?.route === "ложное срабатывание") continue;
       if (turn?.answer && String(turn.answer).trim()) {
         const text = String(turn.answer).trim();
-        return { key: `${turn.id ?? turn.ts ?? ""}:${text.slice(0, 24)}`, text };
+        return { key: String(turn.id ?? turn.ts ?? ""), text };
       }
     }
     return { key: "", text: "" };
@@ -148,20 +152,34 @@
   let isFullStage = $derived(Boolean(avatar3dMeta?.enabled && avatar3dMeta?.frame === "full" && !avatar3dFailed));
   let dockLifted = $derived(Boolean(anyActive || ambActive || liveItems.length || isTalking || orbState === "listening" || orbState === "thinking" || orbState === "speaking"));
 
+  let bubbleSide = "right";
+  let lastBubbleX = -9999;
+  let lastBubbleY = -9999;
+
   function applySpeechPos() {
     const el = speechCloudEl;
     if (!el || typeof window === "undefined") return;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const flipLeft = headScreen.x > vw * 0.58;
+    if (bubbleSide === "right" && headScreen.x > vw * 0.62) {
+      bubbleSide = "left";
+    } else if (bubbleSide === "left" && headScreen.x < vw * 0.48) {
+      bubbleSide = "right";
+    }
+    const flipLeft = bubbleSide === "left";
     const offset = isMobile ? 72 : 138;
-    const x = flipLeft
+    const x = Math.round(flipLeft
       ? Math.max(220, Math.min(vw - 24, headScreen.x - offset))
-      : Math.max(24, Math.min(vw - 336, headScreen.x + offset));
-    const y = Math.max(58, Math.min(vh - 180, headScreen.y - 18));
-    el.style.left = `${Math.round(x)}px`;
-    el.style.top = `${Math.round(y)}px`;
-    el.dataset.side = flipLeft ? "left" : "right";
+      : Math.max(24, Math.min(vw - 336, headScreen.x + offset)));
+    const y = Math.round(Math.max(58, Math.min(vh - 180, headScreen.y - 18)));
+    if (Math.hypot(x - lastBubbleX, y - lastBubbleY) < 3 && el.dataset.side === bubbleSide) {
+      return;
+    }
+    lastBubbleX = x;
+    lastBubbleY = y;
+    el.style.left = `${x}px`;
+    el.style.top = `${y}px`;
+    el.dataset.side = bubbleSide;
   }
 
   function updateHeadPos(x, y) {
@@ -330,7 +348,10 @@
     avatarAction = S.avatar_action || null;
     mouthLevel = Number(S.speaker?.mouth) || 0;
     speakerEmotion = String(S.speaker?.face_emotion || "");
-    lastAnswer = readLastAnswer();
+    const nextAns = readLastAnswer();
+    if (nextAns.key !== lastAnswer.key || nextAns.text !== lastAnswer.text) {
+      lastAnswer = nextAns;
+    }
     chat?.refresh();
   }
 
@@ -698,15 +719,13 @@
               class="speech-cloud-body"
               onclick={() => toggleRight("chat")}
             >
-              {#if orbState === "thinking"}
+              {#if orbState === "thinking" && !isLiveAnswerStreaming}
                 <span class="comic-dots" aria-label="Думает"><i></i><i></i><i></i></span>
               {:else}
-                {#key lastAnswer.key}
-                  <p class="speech-cloud-text">{lastAnswer.text}</p>
-                {/key}
+                <p class="speech-cloud-text">{lastAnswer.text}</p>
               {/if}
             </button>
-            {#if orbState !== "thinking"}
+            {#if orbState !== "thinking" || isLiveAnswerStreaming}
               <button
                 type="button"
                 class="speech-cloud-close"
@@ -869,15 +888,13 @@
               title="Открыть полный диалог"
               onclick={() => toggleRight("chat")}
             >
-              {#if orbState === "thinking"}
+              {#if orbState === "thinking" && !isLiveAnswerStreaming}
                 <span class="comic-dots" aria-label="Думает"><i></i><i></i><i></i></span>
               {:else}
-                {#key lastAnswer.key}
-                  <p class="comic-text">{lastAnswer.text}</p>
-                {/key}
+                <p class="comic-text">{lastAnswer.text}</p>
               {/if}
             </button>
-            {#if orbState !== "thinking"}
+            {#if orbState !== "thinking" || isLiveAnswerStreaming}
               <button
                 type="button"
                 class="comic-close"

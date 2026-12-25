@@ -34,10 +34,14 @@ export async function reload(signal) {
 
 export function applyJournal(data) {
   if (!data || !S) return false;
-  if (data.version && S.version && data.version !== S.version) {
+  if (
+    (data.version && S.version && data.version !== S.version)
+    || (data.build_id && S.build_id && data.build_id !== S.build_id)
+  ) {
     location.reload();
     return false;
   }
+  if (!S.build_id && data.build_id) S.build_id = data.build_id;
 
   journal = data.items || [];
   if (data.active) S.active = data.active;

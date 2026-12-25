@@ -72,6 +72,12 @@ pub struct Web {
 
 pub type App = Arc<Web>;
 
+/// Уникальный идентификатор текущего запуска процесса для автоматической перезагрузки открытых вкладок панели.
+pub fn build_id() -> &'static str {
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ID.get_or_init(|| crate::settings::rand_hex(6)).as_str()
+}
+
 impl Web {
     #[allow(clippy::too_many_arguments)]
     pub fn new(

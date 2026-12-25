@@ -304,6 +304,7 @@ pub async fn events(State(app): State<App>) -> impl axum::response::IntoResponse
                     "active": active,
                     "avatar_action": avatar_action,
                     "version": crate::version(),
+                    "build_id": super::build_id(),
                 });
                 if tx.send(Event::default().event("journal").data(payload.to_string())).await.is_err() {
                     break;
@@ -1162,7 +1163,7 @@ pub async fn journal(State(app): State<App>) -> Response {
         json!({"items": e.journal.items(50), "mic": e.mic.online(), "mic_why": e.mic.why(), "talking": talking, "phase": phase,
                "mouth": mouth, "face_emotion": face_emotion,
                "sys": sys, "volume": vol, "active": app.store.with(|s| s.active.clone()),
-               "avatar_action": crate::tools::latest_avatar_action(), "version": crate::version()}),
+               "avatar_action": crate::tools::latest_avatar_action(), "version": crate::version(), "build_id": super::build_id()}),
     )
 }
 

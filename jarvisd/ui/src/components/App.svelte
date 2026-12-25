@@ -71,6 +71,15 @@
   onMount(() => {
     initTheme();
     if ("serviceWorker" in navigator) {
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      if (hadController) {
+        let reloaded = false;
+        navigator.serviceWorker.addEventListener("controllerchange", () => {
+          if (reloaded) return;
+          reloaded = true;
+          location.reload();
+        });
+      }
       void navigator.serviceWorker.register("/sw.js").catch(() => {});
     }
     const legacyPath = location.pathname === "/" ? legacyHashPath(location.hash) : "";

@@ -214,6 +214,7 @@ pub async fn state(State(app): State<App>) -> Json<Value> {
     let wake_word = if wake_training { app.engine.listener.phrase() } else { crate::wake_profiles::DEFAULT_PHRASE.into() };
     let mut out = json!({
         "version": version(),
+        "build_id": super::build_id(),
         "home_plugin": match app.plugins.provider("homeassistant") {
             Ok(_) => json!({"available": true}),
             Err(e) => json!({"available": false, "error": e}),

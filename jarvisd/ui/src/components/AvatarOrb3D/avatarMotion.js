@@ -498,3 +498,25 @@ export function computeAudioLipSync(speechSample, mouthLevel, hasLiveAudio, elap
     oh: Math.min(1, Math.max(0, Math.cos(elapsed * 4.7 + 0.5)) * 0.20 * pauseGate * gain),
   };
 }
+
+export const SUSTAINED_ACTIONS = new Set([
+  "dance",
+  "fight",
+  "run",
+  "pushup",
+  "sit",
+  "stretch",
+  "aim",
+]);
+
+/**
+ * Extends sustained physical actions while the speaker is actively speaking so
+ * the character never stops dancing/fighting mid-explanation.
+ * @param {{ action: string, nowMs: number, activeUntilMs: number, maxUntilMs: number, orbState: string }} opts
+ */
+export function computeActionWindow({ action, nowMs, activeUntilMs, maxUntilMs, orbState }) {
+  if (!action || !SUSTAINED_ACTIONS.has(action) || orbState !== "speaking") {
+    return activeUntilMs;
+  }
+  return Math.min(maxUntilMs, Math.max(activeUntilMs, nowMs + 1150));
+}

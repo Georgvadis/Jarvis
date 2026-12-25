@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  computeActionWindow,
   computeAudioLipSync,
   createPresenceReflex,
   createQuatDamper,
@@ -160,4 +161,20 @@ test("smoothWeight and applyMixamoToVrm crossfade loop seam smoothly", () => {
   assert.ok(Math.abs(endFrame.hipsDeltaY - 0.4) < 0.02);
   // Right after wrap, loop crossfade keeps hipsDeltaY near the tail (~0.4) instead of snapping to 0!
   assert.ok(wrapFrame.hipsDeltaY > 0.35, `expected smooth loop wrap near 0.4, got ${wrapFrame.hipsDeltaY}`);
+});
+
+test("computeActionWindow extends sustained actions while speaking and respects ceiling", () => {
+  const maxUntilMs = 30000;
+  // Sustained dance extends smoothly while speaking
+  const ext = computeActionWindow({ action: "dance", nowMs: 5000, activeUntilMs: 5200, maxUntilMs, orbState: "speaking" });
+  assert.equal(ext, 6150);
+  // Stops extending once speaking ends
+  const idle = computeActionWindow({ action: "dance", nowMs: 5000, activeUntilMs: 5200, maxUntilMs, orbState: "listening" });
+  assert.equal(idle, 5200);
+  // Respects 30s ceiling
+  const capped = computeActionWindow({ action: "fight", nowMs: 29800, activeUntilMs: 29900, maxUntilMs, orbState: "speaking" });
+  assert.equal(capped, 30000);
+  // Impulse jump is NOT extended forever
+  const jump = computeActionWindow({ action: "jump", nowMs: 5000, activeUntilMs: 5200, maxUntilMs, orbState: "speaking" });
+  assert.equal(jump, 5200);
 });

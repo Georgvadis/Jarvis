@@ -4,8 +4,10 @@
   import { applyMixamoToVrm, loadMixamoClip } from "./mixamoVrm.js";
   import {
     FINGER_RELAX_CURVES,
+    SUSTAINED_ACTIONS,
     THUMB_RELAX,
     buildSpeechTrack,
+    computeActionWindow,
     computeAudioLipSync,
     computeContrapposto,
     computeStrideFreq,
@@ -593,6 +595,8 @@
         let activeAct = "";
         let activeActStart = 0;
         let activeActUntil = 0;
+        let activeActMaxUntil = 0;
+        let stagedForSpeech = null;
         let activeEmo = "";
         let activeEmoUntil = 0;
         let activeActToken = 0;
@@ -769,6 +773,7 @@
             activeMixamoMinDy = 0;
             activeMixamoMaxDy = 0;
             activeActUntil = activeMixamoUntil;
+            activeActMaxUntil = tNow + 30000;
             logAvatarEvent("clip_started", {
               action,
               clip_file: picked,
@@ -852,6 +857,7 @@
                     activeAct = action;
                     activeActStart = performance.now();
                     activeActUntil = activeActStart + dur;
+                    activeActMaxUntil = activeActStart + 30000;
                     logAvatarEvent("clip_started", {
                       action,
                       clip_file: "procedural_timeout",
@@ -874,6 +880,7 @@
                       activeAct = action;
                       activeActStart = performance.now();
                       activeActUntil = activeActStart + dur;
+                      activeActMaxUntil = activeActStart + 30000;
                       logAvatarEvent("clip_error", { action, clip_file: picked, error: String(err?.message || err) });
                     });
                 }
@@ -881,6 +888,7 @@
                 activeAct = action;
                 activeActStart = now;
                 activeActUntil = now + dur;
+                activeActMaxUntil = now + 30000;
                 logAvatarEvent("clip_started", {
                   action,
                   clip_file: "procedural",
@@ -901,7 +909,28 @@
         }
 
         triggerGestureFn = (action, emotion) => {
-          // Execute immediately on command/tag arrival instead of freezing until speech ends
+          const now = performance.now();
+          if (
+            action
+            && action !== "none"
+            && action !== "come_closer"
+            && action !== "step_back"
+            && stateRef === "thinking"
+          ) {
+            // Immediate attentive anticipation poise while waiting for voice to start,
+            // then launch the action right as speech begins so movement matches narration.
+            activeAct = "anticipation";
+            activeActStart = now;
+            activeActUntil = now + 2400;
+            activeActMaxUntil = now + 2400;
+            stagedForSpeech = { action, emotion, stagedAt: now };
+            if (emotion && emotion !== "neutral") {
+              activeEmo = emotion;
+              activeEmoUntil = now + 6000;
+            }
+            return;
+          }
+          stagedForSpeech = null;
           startActionNow(action, emotion, 0);
         };
         if (pendingAction) {
@@ -1001,6 +1030,29 @@
             }
 
             const reflex = reflexCtrl.update(st, dt, reduceMotion);
+
+            if (stagedForSpeech) {
+              const waitMs = now - stagedForSpeech.stagedAt;
+              if (st === "speaking" || waitMs >= 2200) {
+                const s = stagedForSpeech;
+                stagedForSpeech = null;
+                startActionNow(s.action, s.emotion, waitMs);
+              }
+            }
+
+            if (activeAct && SUSTAINED_ACTIONS.has(activeAct) && st === "speaking") {
+              const nextUntil = computeActionWindow({
+                action: activeAct,
+                nowMs: now,
+                activeUntilMs: activeActUntil,
+                maxUntilMs: activeActMaxUntil || (activeActStart + 30000),
+                orbState: st,
+              });
+              activeActUntil = nextUntil;
+              if (activeMixamo && now < activeMixamoUntil + 120) {
+                activeMixamoUntil = nextUntil;
+              }
+            }
 
             // Active LLM gesture progress
             let actNow = "";
