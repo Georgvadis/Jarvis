@@ -216,6 +216,7 @@ pub fn alice_skill_for_ex(text: &str, yandex_music: bool, has_youtube: bool) -> 
 }
 
 /// Как alice_skill, но если Яндекс Музыка выключена, музыку Алисе не отдаём: Джарвис включит с YouTube.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn alice_skill_for(text: &str, yandex_music: bool) -> Option<String> {
     alice_skill_for_ex(text, yandex_music, false)
 }
@@ -445,6 +446,7 @@ pub fn name_pos(words: &[&str]) -> Option<usize> {
     words.iter().position(|w| NAME_SURE.iter().any(|s| w.contains(s))).or_else(|| words.iter().take(2).position(|w| name_like(w)))
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn has_name(text: &str) -> bool {
     let n = norm_text(text);
     name_pos(&n.split_whitespace().collect::<Vec<_>>()).is_some()
@@ -486,6 +488,7 @@ pub fn command_for_phrase(text: &str, phrase: &str) -> String {
     }
     text.into()
 }
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn command_after_lost_name(text: &str) -> Option<String> {
     let n = norm_text(text);
     let words: Vec<&str> = n.split_whitespace().collect();

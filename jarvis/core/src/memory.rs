@@ -52,6 +52,8 @@ pub struct ChatTurn {
     #[serde(default)]
     pub ts: i64,
     #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub assistant: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub user: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub bot: String,
@@ -852,15 +854,20 @@ impl Memory {
         self.st.lock().unwrap().d.id.clone()
     }
 
-    /// Реплика закончилась: запомнить вопрос и ответ.
+    /// Реплика закончилась: запомнить вопрос и ответ (без привязки к имени ассистента).
     pub fn add(self: &Arc<Self>, user: &str, bot: &str) {
-        let (user, bot) = (user.trim(), bot.trim());
+        self.add_for(user, bot, "");
+    }
+
+    /// Реплика закончилась: запомнить вопрос, ответ и имя ассистента (чтобы истории персонажей не смешивались).
+    pub fn add_for(self: &Arc<Self>, user: &str, bot: &str, assistant: &str) {
+        let (user, bot, assistant) = (user.trim(), bot.trim(), assistant.trim());
         if (user.is_empty() && bot.is_empty()) || !self.enabled() {
             return;
         }
         let now = self.now().timestamp().as_second();
-        let mut st = self.st.lock().unwrap();
-        let t = ChatTurn { n: st.d.next, ts: now, user: user.into(), bot: bot.into() };
+        let mut st = crate::sync_util::lock_or_recover(&self.st);
+        let t = ChatTurn { n: st.d.next, ts: now, assistant: assistant.into(), user: user.into(), bot: bot.into() };
         // «забудь, что меня зовут Сергей» — ни сама просьба, ни ответ на неё в память не идут
         st.forgets.retain(|(_, until)| now <= *until);
         if st.forgets.iter().any(|(terms, _)| score(&t, terms) == terms.len()) {
@@ -873,6 +880,7 @@ impl Memory {
     }
 
     /// Что Джарвис сделал сам (включил видео, выполнил команду): модель узнает это в следующем звонке.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn add_fact(self: &Arc<Self>, fact: &str) {
         let fact = fact.trim();
         if !fact.is_empty() {
@@ -886,20 +894,31 @@ impl Memory {
             return String::new();
         }
         let now = self.now();
-        let st = self.st.lock().unwrap();
+        let st = crate::sync_util::lock_or_recover(&self.st);
         transcript(tail(st.from_n(st.d.from), chars), &now, true)
     }
 
     /// Последние `limit` полноценных пар реплик (переживают перезагрузку колонки).
+    #[allow(dead_code)]
     pub fn recent_turns(&self, limit: usize) -> Vec<ChatTurn> {
+        self.recent_turns_for(limit, "")
+    }
+
+    /// Последние `limit` полноценных пар реплик для конкретного персонажа (включая старые без метки).
+    pub fn recent_turns_for(&self, limit: usize, assistant: &str) -> Vec<ChatTurn> {
         if !self.enabled() || limit == 0 {
             return Vec::new();
         }
-        let st = self.st.lock().unwrap();
+        let want = assistant.trim();
+        let st = crate::sync_util::lock_or_recover(&self.st);
         let filtered: Vec<ChatTurn> = st
             .from_n(st.d.from)
             .iter()
-            .filter(|t| !t.user.trim().is_empty() && !t.bot.trim().is_empty())
+            .filter(|t| {
+                !t.user.trim().is_empty()
+                    && !t.bot.trim().is_empty()
+                    && (want.is_empty() || t.assistant.is_empty() || t.assistant.eq_ignore_ascii_case(want))
+            })
             .cloned()
             .collect();
         let start = filtered.len().saturating_sub(limit);
@@ -2002,6 +2021,24 @@ mod tests {
         assert!(md.contains("## Досье о хозяине"));
         assert!(md.contains("Пишет на Rust и Python"));
         assert!(md.contains("## Конспект недавних разговоров"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recent_turns_for_isolates_per_assistant_and_keeps_legacy() {
+        let dir = std::env::temp_dir().join(format!("jmem-iso-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let m = mem(&dir);
+        m.add_for("u1", "a1", "Какаши");
+        m.add_for("u2", "a2", "Рюк");
+        m.add("u3", "a3");
+        let kakashi = m.recent_turns_for(10, "Какаши");
+        let users: Vec<&str> = kakashi.iter().map(|t| t.user.as_str()).collect();
+        assert_eq!(users, vec!["u1", "u3"]);
+        let ryuk = m.recent_turns_for(10, "Рюк");
+        let ryuk_users: Vec<&str> = ryuk.iter().map(|t| t.user.as_str()).collect();
+        assert_eq!(ryuk_users, vec!["u2", "u3"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

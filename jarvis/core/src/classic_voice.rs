@@ -122,7 +122,7 @@ impl Classic {
         // а если память выключена или пуста — из оперативного журнала за 30 минут.
         let mut initial_history: Vec<crate::llm::Turn> = Vec::new();
         if let Some(mem) = &tools.memory {
-            for t in mem.recent_turns(6) {
+            for t in mem.recent_turns_for(6, &profile.name) {
                 let u = t.user.trim();
                 let a = t.bot.trim();
                 if !u.is_empty() && !a.is_empty() && !is_poisoned_history_answer(a) {
@@ -135,7 +135,8 @@ impl Classic {
             for t in journal.history().into_iter().rev().take(6).collect::<Vec<_>>().into_iter().rev() {
                 let u = t.text.trim();
                 let a = t.answer.trim();
-                if !u.is_empty() && !a.is_empty() && t.error.is_empty() && !is_poisoned_history_answer(a) {
+                let same_char = t.profile.is_empty() || t.profile.eq_ignore_ascii_case(&profile.name);
+                if same_char && !u.is_empty() && !a.is_empty() && t.error.is_empty() && !is_poisoned_history_answer(a) {
                     initial_history.push(crate::llm::Turn { role: "user", content: u.to_owned() });
                     initial_history.push(crate::llm::Turn { role: "assistant", content: a.to_owned() });
                 }
@@ -3203,85 +3204,7 @@ fn clean_for_tts(input: &str) -> String {
     }
 }
 
-fn tts_cache_key(provider: &str, voice: &str, model: &str, emotion: &str, text: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let mut h = Sha256::new();
-    h.update(provider.as_bytes());
-    h.update(b"|");
-    h.update(voice.as_bytes());
-    h.update(b"|");
-    h.update(model.as_bytes());
-    h.update(b"|");
-    h.update(emotion.as_bytes());
-    h.update(b"|");
-    h.update(text.trim().to_lowercase().as_bytes());
-    hex::encode(&h.finalize()[..12])
-}
-
-fn tts_cache_dir() -> std::path::PathBuf {
-    std::path::PathBuf::from("/tmp/jarvisd/tts_cache")
-}
-
-fn tts_cache_get(key: &str) -> Option<Vec<i16>> {
-    let bytes = std::fs::read(tts_cache_dir().join(format!("{key}.pcm"))).ok()?;
-    if bytes.is_empty() || bytes.len() % 2 != 0 {
-        return None;
-    }
-    Some(bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect())
-}
-
-fn tts_cache_put(key: &str, samples: &[i16]) {
-    const MAX_FILES: usize = 48;
-    const MAX_TOTAL_BYTES: u64 = 3 * 1024 * 1024;
-    if samples.is_empty() || samples.len() > 24000 * 6 {
-        return;
-    }
-    let dir = tts_cache_dir();
-    if std::fs::create_dir_all(&dir).is_err() {
-        return;
-    }
-    let mut entries: Vec<(std::time::SystemTime, u64, std::path::PathBuf)> = Vec::new();
-    let mut total_bytes: u64 = 0;
-    if let Ok(rd) = std::fs::read_dir(&dir) {
-        for ent in rd.flatten() {
-            let path = ent.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("pcm") {
-                continue;
-            }
-            if let Ok(meta) = ent.metadata() {
-                let len = meta.len();
-                let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
-                total_bytes = total_bytes.saturating_add(len);
-                entries.push((mtime, len, path));
-            }
-        }
-    }
-    let new_bytes = (samples.len() * 2) as u64;
-    if entries.len() >= MAX_FILES || total_bytes.saturating_add(new_bytes) > MAX_TOTAL_BYTES {
-        entries.sort_by_key(|(mtime, _, _)| *mtime);
-        let mut count = entries.len();
-        for (_, len, path) in entries {
-            if count < MAX_FILES && total_bytes.saturating_add(new_bytes) <= MAX_TOTAL_BYTES {
-                break;
-            }
-            if std::fs::remove_file(&path).is_ok() {
-                count = count.saturating_sub(1);
-                total_bytes = total_bytes.saturating_sub(len);
-            }
-        }
-    }
-    let mut bytes = Vec::with_capacity(samples.len() * 2);
-    for &s in samples {
-        bytes.extend_from_slice(&s.to_le_bytes());
-    }
-    let tmp = dir.join(format!("{key}.{}.tmp", crate::settings::rand_hex(4)));
-    let dst = dir.join(format!("{key}.pcm"));
-    if std::fs::write(&tmp, bytes).is_ok() {
-        if std::fs::rename(&tmp, &dst).is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
-    }
-}
+use crate::tts::{tts_cache_get, tts_cache_key, tts_cache_put};
 
 enum StreamAudioOp {
     Scene(String),
@@ -3301,7 +3224,7 @@ fn resolve_face_emotion(emo_tag: Option<&str>, sentence: &str, whisper: bool) ->
         .unwrap_or_else(|| crate::led::FaceEmotion::infer(sentence, false))
 }
 
-fn is_poisoned_history_answer(a: &str) -> bool {
+pub(crate) fn is_poisoned_history_answer(a: &str) -> bool {
     let low = a.to_lowercase();
     low.contains("в колонке")
         || low.contains("корпусе колонки")

@@ -235,6 +235,7 @@ pub struct AskReply {
     pub final_streamed: bool,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn ask(host:&Host,s:&Settings,p:&Profile,instructions:&str,text:&str,tools:&Tools,defs:Vec<Value>)->Result<String,String>{
     ask_with_history(host, s, p, instructions, &[], text, tools, defs).await
 }
@@ -245,12 +246,14 @@ pub async fn ask_with_pool(host:&Host,s:&Settings,p:&Profile,instructions:&str,t
         .map(|reply| reply.text)
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn ask_with_history(host:&Host,s:&Settings,p:&Profile,instructions:&str,history:&[Turn],text:&str,tools:&Tools,defs:Vec<Value>)->Result<String,String>{
     ask_with_history_detail(host, s, p, instructions, history, text, tools, defs)
         .await
         .map(|reply| reply.text)
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn ask_with_history_detail(host:&Host,s:&Settings,p:&Profile,instructions:&str,history:&[Turn],text:&str,tools:&Tools,defs:Vec<Value>)->Result<AskReply,String>{
     ask_with_history_detail_pool(host, s, p, instructions, history, text, tools, defs, None).await
 }

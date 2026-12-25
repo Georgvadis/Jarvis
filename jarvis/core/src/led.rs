@@ -352,6 +352,7 @@ fn unmount_path_quiet(path: &Path) {
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn default_palette() -> Palette {
     Palette {
         listening: [0.43, 0.43, 0.43, 0.43],
@@ -374,6 +375,7 @@ fn color_rgbw(hex: &str, bright: i64) -> Rgbw {
     [r * k, g * k, b * k, r.min(g).min(b) * k]
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn color(hex: &str, bright: i64) -> HashMap<&'static str, f64> {
     let [r, g, b, w] = color_rgbw(hex, bright);
     HashMap::from([("red", r), ("green", g), ("blue", b), ("white", w)])

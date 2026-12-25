@@ -115,12 +115,12 @@ impl Journal {
     }
 
     pub fn get(&self, id: i64) -> Option<Turn> {
-        self.st.lock().unwrap().items.iter().find(|t| t.id == id).cloned()
+        crate::sync_util::lock_or_recover(&self.st).items.iter().find(|t| t.id == id).cloned()
     }
 
     pub fn remember(&self, id: i64) {
         let done = {
-            let mut st = self.st.lock().unwrap();
+            let mut st = crate::sync_util::lock_or_recover(&self.st);
             let Some(t) = st.items.iter().find(|t| t.id == id).cloned() else { return };
             if t.text.is_empty() && t.answer.is_empty() {
                 return;
@@ -143,7 +143,7 @@ impl Journal {
             clip(&done.text, 120),
             clip(&done.answer, 120)
         );
-        if let Some(h) = self.on_remember.lock().unwrap().as_ref() {
+        if let Some(h) = crate::sync_util::lock_or_recover(&self.on_remember).as_ref() {
             h(done);
         }
     }
@@ -151,11 +151,11 @@ impl Journal {
     /// Реплики за последние 30 минут.
     pub fn history(&self) -> Vec<Turn> {
         let now = now_s();
-        self.st.lock().unwrap().history.iter().filter(|t| now - t.ts < 1800.0).cloned().collect()
+        crate::sync_util::lock_or_recover(&self.st).history.iter().filter(|t| now - t.ts < 1800.0).cloned().collect()
     }
 
     pub fn items(&self, limit: usize) -> Vec<Turn> {
-        self.st.lock().unwrap().items.iter().take(limit).cloned().collect()
+        crate::sync_util::lock_or_recover(&self.st).items.iter().take(limit).cloned().collect()
     }
 
     /// Реплика, выполненная без разговора с моделью (стоп, команда Алисе, умный дом).

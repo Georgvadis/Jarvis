@@ -187,9 +187,11 @@ pub fn speaker_volume_for_spotcmd() -> Option<i64> {
     speaker_volume()
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 const MARKER: &str = "Changed volume to ";
 
 /// Последняя строка «Changed volume to X» (ищем с конца, без регулярки): уровень 0..10 с половинками и время строки.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn parse_volume_line(b: &str) -> (Option<f64>, String) {
     let Some(i) = b.rfind(MARKER) else { return (None, String::new()) };
     let num = &b[i + MARKER.len()..];

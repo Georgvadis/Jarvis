@@ -53,6 +53,7 @@ impl Engine {
         let model = crate::llm::resolved_llm_model(&s, &p);
         let id = self.journal.new_turn("текст", &model);
         self.journal.update(id, |t| {
+            t.profile = p.name.clone();
             t.text = text.into();
             t.live = true;
         });
@@ -245,17 +246,95 @@ impl Engine {
                 &whisper_hint,
             );
             if active_mode == SpecialMode::Normal {
-                crate::llm::ask_with_pool(
-                    &self.host,
-                    &s,
-                    &p,
-                    &instructions,
-                    text,
-                    &self.tools,
-                    defs,
-                    Some(&self.gemini_pool),
-                )
-                .await
+                let mut recent_history: Vec<crate::llm::Turn> = Vec::new();
+                if let Some(mem) = &self.tools.memory {
+                    for t in mem.recent_turns_for(6, &p.name) {
+                        let u = t.user.trim();
+                        let a = t.bot.trim();
+                        if !u.is_empty() && !a.is_empty() && !crate::classic_voice::is_poisoned_history_answer(a) {
+                            recent_history.push(crate::llm::Turn { role: "user", content: u.to_owned() });
+                            recent_history.push(crate::llm::Turn { role: "assistant", content: a.to_owned() });
+                        }
+                    }
+                }
+                let llm_provider = p.effective_llm_engine();
+                let use_gemini_stream = llm_provider == "gemini"
+                    || (llm_provider.is_empty() && (!s.gemini_key.is_empty() || !s.gemini_keys.is_empty()));
+                if use_gemini_stream {
+                    let (delta_tx, mut delta_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+                    let journal_s = self.journal.clone();
+                    let consumer = tokio::spawn(async move {
+                        let mut full = String::new();
+                        let mut last_flush = std::time::Instant::now() - Duration::from_secs(1);
+                        while let Some(delta) = delta_rx.recv().await {
+                            crate::avatar::trigger_avatar_tags_in_text(&delta);
+                            full.push_str(&delta);
+                            if last_flush.elapsed() >= Duration::from_millis(120) {
+                                let cleaned = crate::classic_voice::strip_web_citations(&crate::sfx::strip_tags(&full));
+                                if !cleaned.is_empty() {
+                                    journal_s.update(id, |t| t.answer = cleaned);
+                                }
+                                last_flush = std::time::Instant::now();
+                            }
+                        }
+                        if !full.is_empty() {
+                            let cleaned = crate::classic_voice::strip_web_citations(&crate::sfx::strip_tags(&full));
+                            if !cleaned.is_empty() {
+                                journal_s.update(id, |t| t.answer = cleaned);
+                            }
+                        }
+                    });
+                    match crate::llm::ask_gemini_stream(
+                        &s,
+                        &p,
+                        Some(&self.proxy),
+                        &instructions,
+                        &recent_history,
+                        text,
+                        &self.tools,
+                        &defs,
+                        Some(&self.gemini_pool),
+                        delta_tx,
+                    )
+                    .await
+                    {
+                        Ok(reply) => {
+                            let _ = consumer.await;
+                            Ok(reply.text)
+                        }
+                        Err(err) => {
+                            consumer.abort();
+                            log::debug!("web chat Gemini stream fallback ({err})");
+                            crate::llm::ask_with_history_detail_pool(
+                                &self.host,
+                                &s,
+                                &p,
+                                &instructions,
+                                &recent_history,
+                                text,
+                                &self.tools,
+                                defs,
+                                Some(&self.gemini_pool),
+                            )
+                            .await
+                            .map(|r| r.text)
+                        }
+                    }
+                } else {
+                    crate::llm::ask_with_history_detail_pool(
+                        &self.host,
+                        &s,
+                        &p,
+                        &instructions,
+                        &recent_history,
+                        text,
+                        &self.tools,
+                        defs,
+                        Some(&self.gemini_pool),
+                    )
+                    .await
+                    .map(|r| r.text)
+                }
             } else {
                 let history = self
                     .tools

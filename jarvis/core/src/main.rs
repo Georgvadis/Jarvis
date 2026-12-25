@@ -49,6 +49,7 @@ mod session;
 mod settings;
 mod sync_util;
 mod tools;
+mod tts;
 mod turn_router;
 mod updates;
 mod telemetry;
@@ -312,11 +313,11 @@ async fn run(f: Flags, store: settings::Store) {
     };
     {
         let m = memory.clone();
-        *journal.on_remember.lock().unwrap() = Some(Box::new(move |t: journal::Turn| {
+        *crate::sync_util::lock_or_recover(&journal.on_remember) = Some(Box::new(move |t: journal::Turn| {
             if !t.model.is_empty() {
-                m.add(&t.text, &t.answer); // разговор с моделью — в общую память, какой бы ассистент ни отвечал
+                m.add_for(&t.text, &t.answer, &t.profile); // разговор с моделью — в общую память с привязкой к персонажу
             } else if !t.answer.is_empty() && memory::worthy(&t.answer) {
-                m.add(&t.text, &format!("[{}]", t.answer)); // выполнено без модели — модель тоже должна знать
+                m.add_for(&t.text, &format!("[{}]", t.answer), &t.profile); // выполнено без модели — модель тоже должна знать
             }
         }));
     }

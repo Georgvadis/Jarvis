@@ -167,6 +167,7 @@ impl InitialAudioDiag {
 /// Атомарная передача накопленного после wake word аудио (`st.hold`) и (если нет локального отклика)
 /// хвоста `preroll` в голосовую сессию строго до публикации `st.live`.
 /// Гарантирует сохранение порядка кадров, отсутствие дублей и сохранность `st.hold` при наличии кеша.
+#[cfg_attr(not(test), allow(dead_code))]
 fn handoff_initial_audio(
     st: &mut St,
     engine: &str,
@@ -278,6 +279,7 @@ struct EchoWindow {
 }
 
 impl EchoWindow {
+    #[cfg_attr(not(test), allow(dead_code))]
     fn played(&mut self, now: Instant, pcm: &[i16], rate: usize) {
         self.played_with_tail(now, pcm, rate, ECHO_TAIL);
     }
@@ -354,6 +356,7 @@ pub fn peak(pcm: &[i16]) -> f64 {
     pcm.iter().map(|v| v.unsigned_abs()).max().unwrap_or(0) as f64
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn loud(pcm: &[i16]) -> bool {
     loud_at(pcm, 600)
 }
