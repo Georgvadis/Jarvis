@@ -7,33 +7,74 @@
   import { activity, fmtClock, refreshActivity, runActivityNext, runScenario, stopActivityItem, summarizeActivity } from "#state/activity.js";
   import { getPanel } from "#state/panelContext.js";
   import { S, journal, readOrb, reload, speaker } from "#state/panelState.js";
-  import HomeAmbient from "./HomeAmbient/HomeAmbient.svelte";
-  import HomeChat from "./HomeChat/HomeChat.svelte";
-  import FloatingWidget from "./FloatingWidget.svelte";
-  import { readOverview } from "./HomeOverview/overview.js";
 
   const BASE_SCENES = [
-    { id: "morning", label: "Утро", hint: "Джаз · бодрый старт", ic: "sun" },
-    { id: "work", label: "Работа", hint: "Фокус · тихий Lo-Fi", ic: "briefcase" },
-    { id: "evening", label: "Вечер", hint: "Уют · мягкий свет", ic: "coffee" },
-    { id: "sleep", label: "Сон", hint: "Океан · таймер 20м", ic: "moon" },
+    { id: "morning", label: "Утро", hint: "Джаз · бодро" },
+    { id: "work", label: "Работа", hint: "Фокус · Lo-Fi" },
+    { id: "evening", label: "Вечер", hint: "Уют · мягкий свет" },
+    { id: "sleep", label: "Сон", hint: "Океан · 20 мин" },
   ];
 
-  const dateFmt = new Intl.DateTimeFormat("ru-RU", { weekday: "long", day: "numeric", month: "long" });
-  const timeFmt = new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" });
+  const FALLBACK_AMBIENTS = [
+    { id: "rain", name: "Дождь", kind: "ambient" },
+    { id: "fireplace", name: "Камин", kind: "ambient" },
+    { id: "ocean", name: "Океан", kind: "ambient" },
+    { id: "white", name: "Белый шум", kind: "ambient" },
+    { id: "lofi", name: "Lo-Fi Radio", kind: "radio" },
+    { id: "jazz", name: "Jazz Radio", kind: "radio" },
+    { id: "chill", name: "Space Chill", kind: "radio" },
+  ];
 
-  function posRadial(node, pos) {
-    const apply = (p) => {
-      if (!p) return;
-      node.style.left = `${p.x}px`;
-      node.style.top = `${p.y}px`;
-    };
-    apply(pos);
-    return { update: apply };
-  }
+  const COLOR_RGB = {
+    1: "217, 155, 112",
+    2: "148, 214, 176",
+    3: "226, 184, 109",
+    4: "235, 158, 150",
+    5: "156, 196, 242",
+    6: "192, 174, 236",
+  };
 
   const synced3dProfiles = new Set();
   let AvatarModel3DCmp = $state.raw(null);
+  let avatar3dFailed = $state(false);
+  let avatar3dTick = $state(0);
+
+  const { poll, onPoll } = getPanel();
+  let profiles = $state.raw(S.profiles || []);
+  let activeProfile = $state.raw(S.profiles.find((p) => p.id === S.active) || S.profiles[0] || null);
+  let orbState = $state(readOrb().state);
+  let switchDir = $state("");
+  let isTalking = $state(Boolean(S.speaker?.talking));
+  let avatarAction = $state(S.avatar_action || null);
+  let stageFx = $state(S.stage_fx || null);
+  let mouthLevel = $state(Number(S.speaker?.mouth) || 0);
+  let speakerEmotion = $state(String(S.speaker?.face_emotion || ""));
+  let lastAnswer = $state({ key: "", text: "" });
+  let dismissedBubbleKey = $state("");
+  let isMobile = $state(false);
+
+  // Режим нижней панели: null | "chat" | "room"
+  let mode = $state(null);
+  let roomTab = $state("ambient"); // ambient | timers | scenes | heroes
+  let draft = $state("");
+  let chatInputEl = $state();
+  let chatScrollEl = $state();
+  let busy = $state("");
+  let pcBusy = $state("");
+  let draggingVol = $state(false);
+  let localVol = $state(typeof $activity.ambient?.volume === "number" ? $activity.ambient.volume : 70);
+  let waveCanvas = $state();
+  let speechCloudEl = $state();
+  let headScreen = { x: 720, y: 220 };
+  let lastBubbleX = -9999;
+  let lastBubbleY = -9999;
+
+  let avatar3dMeta = $derived.by(() => {
+    void avatar3dTick;
+    return resolveAvatar3DMeta(activeProfile);
+  });
+  let isFullStage = $derived(Boolean(avatar3dMeta?.enabled && avatar3dMeta?.frame === "full" && !avatar3dFailed));
+
   $effect(() => {
     if (isFullStage && !AvatarModel3DCmp) {
       import("#components/AvatarOrb3D/AvatarModel3D.svelte")
@@ -41,6 +82,7 @@
         .catch(() => { avatar3dFailed = true; });
     }
   });
+
   $effect(() => {
     const pid = activeProfile?.id;
     const meta = avatar3dMeta;
@@ -57,166 +99,73 @@
       .catch(() => {});
   });
 
-  function portalToBody(node) {
-    if (typeof document !== "undefined") {
-      document.body.appendChild(node);
-    }
-    return {
-      destroy() {
-        if (node.parentNode) node.parentNode.removeChild(node);
-      },
-    };
-  }
+  let heroRgb = $derived(COLOR_RGB[Number(activeProfile?.color || 1)] || COLOR_RGB[1]);
+  let amb = $derived($activity.ambient || {});
+  let ambActive = $derived(amb.active || "");
+  let fireplaceOn = $derived(ambActive === "fireplace");
+  let ambPresets = $derived(
+    (amb.presets?.length ? amb.presets : FALLBACK_AMBIENTS)
+      .slice()
+      .sort((a, b) => (a.id === "fireplace" ? -1 : b.id === "fireplace" ? 1 : 0))
+  );
+  let ambActiveObj = $derived(ambPresets.find((p) => p.id === ambActive) || null);
+  let sleepS = $derived(Number(amb.sleep_s || 0));
+  let activeSleep = $derived(sleepS > 0 ? Math.round(sleepS / 60) : 0);
+  let displayVol = $derived(draggingVol ? localVol : (typeof amb.volume === "number" ? amb.volume : localVol));
 
-  function portalIf(node, enabled) {
-    const parent = node.parentNode;
-    const next = node.nextSibling;
-    const apply = (on) => {
-      if (typeof document === "undefined") return;
-      if (on) {
-        if (node.parentNode !== document.body) document.body.appendChild(node);
-      } else if (parent && node.parentNode !== parent) {
-        parent.insertBefore(node, next);
-      }
-    };
-    apply(enabled);
-    return {
-      update(on) {
-        apply(on);
-      },
-      destroy() {
-        if (node.parentNode === document.body) document.body.removeChild(node);
-      },
-    };
-  }
+  let focusRunning = $derived(Boolean($activity.focus?.running));
+  let focusRem = $derived(Number($activity.focus?.remaining_s || 0));
+  let activeTimers = $derived(Array.isArray($activity.timers) ? $activity.timers : []);
+  let liveItems = $derived(summarizeActivity($activity));
+  let nonAmbientLive = $derived(liveItems.filter((i) => i.id !== "ambient"));
+  let hasPc = $derived(Boolean($speaker?.settings?.pc_agent_url?.trim()));
 
-  const { poll, onPoll } = getPanel();
-  let overview = $state.raw(readOverview(S));
-  let profiles = $state.raw(S.profiles || []);
-  let activeProfile = $state.raw(S.profiles.find((p) => p.id === S.active) || S.profiles[0] || null);
-  let chat = $state();
-  let now = $state(new Date());
-
-  // Независимые плавающие интерактивные виджеты (drag + resize + z-index)
-  let openWidgets = $state({ ambient: false, tools: false, chat: false, scenes: false });
-  let widgetOrder = $state([]);
-  let leftPanel = $derived(openWidgets.ambient ? "ambient" : openWidgets.tools ? "tools" : null);
-  let rightPanel = $derived(openWidgets.chat ? "chat" : openWidgets.scenes ? "scenes" : null);
-  let chatExpanded = $state(false);
-  let quickDraft = $state("");
-  let busy = $state("");
-  let pcBusy = $state("");
-  let isMobile = $state(false);
-  let orbState = $state(readOrb().state);
-  let switchDir = $state("");
-  let lastAnswer = $state({ key: "", text: "" });
-  let dismissedBubbleKey = $state("");
-  let orbitBloomed = $state(false);
-  let bloomTimer = null;
-  let lastWheelAt = 0;
-  let promptOpen = $state(false);
-  let quickInputEl = $state();
-
-  let isBloomActive = $derived(orbitBloomed || Boolean(leftPanel || rightPanel) || isMobile);
-  let isPromptExpanded = $derived(promptOpen || quickDraft.trim().length > 0);
-
+  let hasLiveWhisper = $derived(Boolean(ambActive || activeTimers.length || focusRunning || nonAmbientLive.length));
   let isLiveAnswerStreaming = $derived(
-    Boolean(Array.isArray(journal) && journal[0]?.live && String(journal[0]?.answer || "").trim()),
+    Boolean(Array.isArray(journal) && journal[0]?.live && String(journal[0]?.answer || "").trim())
+  );
+  let showComicBubble = $derived(
+    mode !== "chat"
+      && mode !== "room"
+      && (orbState === "thinking" || (Boolean(lastAnswer.text) && lastAnswer.key !== dismissedBubbleKey))
   );
 
-  let showComicBubble = $derived(
-    rightPanel !== "chat"
-      && (orbState === "thinking" || (Boolean(lastAnswer.text) && lastAnswer.key !== dismissedBubbleKey)),
-  );
+  let chatMessages = $derived.by(() => {
+    const list = Array.isArray(journal) ? journal : [];
+    const out = [];
+    for (const turn of list.slice(0, 24).reverse()) {
+      if (turn?.route === "ложное срабатывание" && !turn?.text) continue;
+      const id = String(turn.id ?? turn.ts ?? out.length);
+      if (turn?.text) out.push({ key: "u:" + id, role: "user", text: String(turn.text) });
+      if (turn?.answer) out.push({ key: "b:" + id, role: "bot", text: String(turn.answer) });
+      else if (turn?.error) out.push({ key: "e:" + id, role: "error", text: String(turn.error) });
+    }
+    return out;
+  });
 
   function readLastAnswer() {
     const list = Array.isArray(journal) ? journal : [];
     for (const turn of list) {
       if (turn?.route === "ложное срабатывание") continue;
       if (turn?.answer && String(turn.answer).trim()) {
-        const text = String(turn.answer).trim();
-        return { key: String(turn.id ?? turn.ts ?? ""), text };
+        return { key: String(turn.id ?? turn.ts ?? ""), text: String(turn.answer).trim() };
       }
     }
     return { key: "", text: "" };
   }
 
-  let hasMusicLive = $derived(liveItems.some((i) => i.id === "music"));
-  let activeLedColor = $derived.by(() => {
-    const raw = String(activeProfile?.led?.color || "").trim();
-    if (/^#[a-f\d]{6}$/i.test(raw)) return raw;
-    const fallbacks = { 1: "#d99b70", 2: "#94d6b0", 3: "#e2b86d", 4: "#eb9e96", 5: "#9cc4f2", 6: "#c0aeec" };
-    return fallbacks[Number(activeProfile?.color || 1)] || "#d99b70";
-  });
-  let ambActive = $derived($activity.ambient?.active || "");
-  let fireplaceOn = $derived(ambActive === "fireplace");
-  let focusRunning = $derived(Boolean($activity.focus?.running));
-  let focusRem = $derived(Number($activity.focus?.remaining_s || 0));
-  let isTalking = $state(Boolean(S.speaker?.talking));
-  let hasPc = $derived(Boolean($speaker?.settings?.pc_agent_url?.trim()));
-
-  let liveItems = $derived(summarizeActivity($activity));
-  let nonAmbientLive = $derived(liveItems.filter((i) => i.id !== "ambient"));
-  let activeTimers = $derived(Array.isArray($activity.timers) ? $activity.timers : []);
-  let anyActive = $derived(Boolean(liveItems.length || isTalking));
-
-  let neighborProfiles = $derived(
-    profiles.filter((p) => p.id !== activeProfile?.id).slice(0, 4),
-  );
-  let leftNeighbors = $derived(neighborProfiles.filter((_, i) => i % 2 === 0));
-  let rightNeighbors = $derived(neighborProfiles.filter((_, i) => i % 2 === 1));
-
-  let clockText = $derived(timeFmt.format(now));
-  let dateText = $derived(dateFmt.format(now));
-  let avatar3dTick = $state(0);
-  let avatar3dFailed = $state(false);
-  let avatarAction = $state(S.avatar_action || null);
-  let stageFx = $state(S.stage_fx || null);
-  let mouthLevel = $state(Number(S.speaker?.mouth) || 0);
-  let speakerEmotion = $state(String(S.speaker?.face_emotion || ""));
-  let radialOpen = $state(false);
-  let radialPos = $state({ x: 50, y: 50 });
-  let waveCanvas = $state();
-  let stageWrapEl = $state();
-  let speechCloudEl = $state();
-  let lastGlanceDir = $state(0);
-  let glanceTimer = null;
-  let headScreen = { x: 720, y: 220 };
-  let avatar3dMeta = $derived.by(() => {
-    void avatar3dTick;
-    return resolveAvatar3DMeta(activeProfile);
-  });
-  let isFullStage = $derived(Boolean(avatar3dMeta?.enabled && avatar3dMeta?.frame === "full" && !avatar3dFailed));
-  let dockLifted = $derived(Boolean(anyActive || ambActive || liveItems.length || isTalking || orbState === "listening" || orbState === "thinking" || orbState === "speaking"));
-
-  let bubbleSide = "right";
-  let lastBubbleX = -9999;
-  let lastBubbleY = -9999;
-
   function applySpeechPos() {
     const el = speechCloudEl;
-    if (!el || typeof window === "undefined") return;
+    if (!el || typeof window === "undefined" || !isFullStage) return;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    if (bubbleSide === "right" && headScreen.x > vw * 0.62) {
-      bubbleSide = "left";
-    } else if (bubbleSide === "left" && headScreen.x < vw * 0.48) {
-      bubbleSide = "right";
-    }
-    const flipLeft = bubbleSide === "left";
-    const offset = isMobile ? 72 : 138;
-    const x = Math.round(flipLeft
-      ? Math.max(220, Math.min(vw - 24, headScreen.x - offset))
-      : Math.max(24, Math.min(vw - 336, headScreen.x + offset)));
-    const y = Math.round(Math.max(58, Math.min(vh - 180, headScreen.y - 18)));
-    if (Math.hypot(x - lastBubbleX, y - lastBubbleY) < 3 && el.dataset.side === bubbleSide) {
-      return;
-    }
-    lastBubbleX = x;
-    lastBubbleY = y;
-    el.style.left = `${x}px`;
-    el.style.top = `${y}px`;
-    el.dataset.side = bubbleSide;
+    const cx = Math.round(Math.max(140, Math.min(vw - 140, headScreen.x)));
+    const cy = Math.round(Math.max(88, Math.min(vh - 180, headScreen.y - 16)));
+    if (Math.hypot(cx - lastBubbleX, cy - lastBubbleY) < 3) return;
+    lastBubbleX = cx;
+    lastBubbleY = cy;
+    el.style.left = `${cx}px`;
+    el.style.top = `${cy}px`;
   }
 
   function updateHeadPos(x, y) {
@@ -228,126 +177,64 @@
   $effect(() => {
     if (speechCloudEl && showComicBubble) applySpeechPos();
   });
-  let roamBounds = $derived(
-    leftPanel && rightPanel
-      ? { min: -0.22, max: 0.22 }
-      : rightPanel
-        ? { min: -0.95, max: 0.12 }
-        : leftPanel
-          ? { min: -0.12, max: 0.95 }
-          : { min: -0.95, max: 0.95 },
-  );
-
-  function openRadialAt(event) {
-    if (!event) {
-      radialPos = { x: window.innerWidth * 0.5, y: window.innerHeight * 0.5 };
-      radialOpen = true;
-      return;
-    }
-    const vw = typeof window !== "undefined" ? window.innerWidth : 1440;
-    const vh = typeof window !== "undefined" ? window.innerHeight : 900;
-    const px = Math.max(132, Math.min(vw - 132, event.clientX));
-    const py = Math.max(132, Math.min(vh - 132, event.clientY));
-    radialPos = { x: px, y: py };
-    radialOpen = true;
-  }
 
   $effect(() => {
-    if (!isFullStage || typeof window === "undefined") return;
-    const onGlobalContextMenu = (e) => {
-      e.preventDefault();
-      if (e.target?.closest?.(".fw-window, .orbital-quick-form, input, textarea, select")) return;
-      openRadialAt(e);
-    };
-    window.addEventListener("contextmenu", onGlobalContextMenu);
-    return () => window.removeEventListener("contextmenu", onGlobalContextMenu);
+    if (mode === "chat" && chatScrollEl) {
+      void chatMessages.length;
+      requestAnimationFrame(() => {
+        if (chatScrollEl) chatScrollEl.scrollTop = chatScrollEl.scrollHeight;
+      });
+    }
   });
 
-  function closeRadial() {
-    radialOpen = false;
-  }
-
-  function nextProfile() {
-    if (!neighborProfiles.length) return;
-    void switchProfile(neighborProfiles[0], "pop");
-    radialOpen = false;
-  }
-
+  // Живая звуковая волна над нижними иконками, когда включён голос
   $effect(() => {
     const c = waveCanvas;
-    if (!c || !isFullStage) return;
+    if (!c) return;
     const ctx = c.getContext("2d");
     if (!ctx) return;
     const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
     let raf = 0;
     let disposed = false;
     const start = performance.now();
-    const COLOR_RGB = {
-      1: "217, 155, 112",
-      2: "148, 214, 176",
-      3: "226, 184, 109",
-      4: "235, 158, 150",
-      5: "156, 196, 242",
-      6: "192, 174, 236",
-    };
 
     const draw = (now) => {
       if (disposed) return;
-      const t = reduceMotion ? 0.5 : (now - start) * 0.001;
       const w = c.width;
       const h = c.height;
-      const rgb = COLOR_RGB[Number(activeProfile?.color || 1)] || COLOR_RGB[1];
-      const activeVoice = orbState === "speaking" || orbState === "listening" || isTalking;
-      const amp = orbState === "speaking"
-        ? 4.0 + Math.max(0.25, mouthLevel) * 9.0
-        : activeVoice
-          ? 9.5
-          : promptOpen
-            ? 4.5
-            : 3.0;
-      const speed = activeVoice ? 8.0 : 2.1;
-
       ctx.clearRect(0, 0, w, h);
-      ctx.save();
-      ctx.lineCap = "round";
-      ctx.lineWidth = activeVoice ? 2.4 : 1.8;
-      const g = ctx.createLinearGradient(0, 0, w, 0);
-      g.addColorStop(0, `rgba(${rgb}, 0)`);
-      g.addColorStop(0.5, `rgba(${rgb}, 0.95)`);
-      g.addColorStop(1, `rgba(${rgb}, 0)`);
-      ctx.strokeStyle = g;
-      ctx.beginPath();
-      for (let x = 0; x <= w; x += 4) {
-        const env = Math.sin((x / w) * Math.PI);
-        const y = h * 0.5 + Math.sin(x * 0.065 + t * speed) * amp * env * (0.65 + 0.35 * Math.cos(x * 0.03 - t * 3.1));
-        if (x === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
+      const activeVoice = isTalking || orbState === "listening" || orbState === "speaking";
+      if (activeVoice) {
+        const t = reduceMotion ? 0.5 : (now - start) * 0.008;
+        const amp = orbState === "speaking"
+          ? 7 + Math.max(0.25, mouthLevel) * 11
+          : 12;
+        const grad = ctx.createLinearGradient(0, 0, w, 0);
+        const rgb = orbState === "listening" || isTalking ? "226, 92, 84" : heroRgb;
+        grad.addColorStop(0, `rgba(${rgb}, 0)`);
+        grad.addColorStop(0.5, `rgba(${rgb}, 0.92)`);
+        grad.addColorStop(1, `rgba(${rgb}, 0)`);
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = 2;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        for (let px = 0; px <= w; px += 4) {
+          const env = Math.sin((px / w) * Math.PI);
+          const y = h * 0.5 + Math.sin(px * 0.045 + t) * amp * env * (0.65 + 0.35 * Math.cos(px * 0.02 - t * 1.4));
+          if (px === 0) ctx.moveTo(px, y);
+          else ctx.lineTo(px, y);
+        }
+        ctx.stroke();
       }
-      ctx.stroke();
-      ctx.restore();
-
-      if (!reduceMotion && !document.hidden) {
+      if (!reduceMotion && !document.hidden && activeVoice) {
         raf = requestAnimationFrame(draw);
       }
     };
-    const onVis = () => {
-      if (!document.hidden && !reduceMotion && !disposed) {
-        cancelAnimationFrame(raf);
-        raf = requestAnimationFrame(draw);
-      }
-    };
-    document.addEventListener("visibilitychange", onVis);
-    raf = requestAnimationFrame(draw);
+    draw(performance.now());
     return () => {
       disposed = true;
       cancelAnimationFrame(raf);
-      document.removeEventListener("visibilitychange", onVis);
     };
-  });
-  let arcTagline = $derived.by(() => {
-    const raw = (activeProfile?.tagline || "").trim();
-    if (!raw) return "";
-    return raw.length > 44 ? raw.slice(0, 43).trimEnd() + "…" : raw;
   });
 
   onMount(() => {
@@ -358,25 +245,19 @@
         avatar3dTick += 1;
       }
     });
-    const onOpenPrompt = () => { void openPrompt(); };
-    window.addEventListener("jarvis:open-prompt", onOpenPrompt);
-    const clockTimer = setInterval(() => { now = new Date(); }, 15000);
     const mq = window.matchMedia("(max-width: 860px)");
     isMobile = mq.matches;
     const onMq = (e) => { isMobile = e.matches; };
     mq.addEventListener("change", onMq);
+    refresh();
     return () => {
       offPoll();
       offAvatar3D();
-      window.removeEventListener("jarvis:open-prompt", onOpenPrompt);
-      clearInterval(clockTimer);
-      if (bloomTimer) clearTimeout(bloomTimer);
       mq.removeEventListener("change", onMq);
     };
   });
 
   function refresh() {
-    overview = readOverview(S);
     profiles = S.profiles || [];
     activeProfile = profiles.find((p) => p.id === S.active) || profiles[0] || null;
     isTalking = Boolean(S.speaker?.talking);
@@ -389,23 +270,17 @@
     if (nextAns.key !== lastAnswer.key || nextAns.text !== lastAnswer.text) {
       lastAnswer = nextAns;
     }
-    chat?.refresh();
   }
 
-  function openBloom() {
-    if (bloomTimer) {
-      clearTimeout(bloomTimer);
-      bloomTimer = null;
+  function toggleMode(next) {
+    mode = mode === next ? null : next;
+    if (mode === "chat") {
+      tick().then(() => chatInputEl?.focus());
     }
-    orbitBloomed = true;
   }
 
-  function closeBloomSoon() {
-    if (bloomTimer) clearTimeout(bloomTimer);
-    bloomTimer = setTimeout(() => {
-      orbitBloomed = false;
-      bloomTimer = null;
-    }, 240);
+  function closeMode() {
+    mode = null;
   }
 
   function cycleProfile(delta) {
@@ -415,46 +290,21 @@
     void switchProfile(next, delta > 0 ? "right" : "left");
   }
 
-  function handleOrbitWheel(event) {
-    if (isMobile || profiles.length < 2) return;
-    const mag = Math.abs(event.deltaY) + Math.abs(event.deltaX);
-    if (mag < 12) return;
-    event.preventDefault();
-    const nowTs = Date.now();
-    if (nowTs - lastWheelAt < 420 || busy) return;
-    lastWheelAt = nowTs;
-    const delta = (Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX) > 0 ? 1 : -1;
-    cycleProfile(delta);
-  }
-
-  async function openPrompt() {
-    promptOpen = true;
-    await tick();
-    quickInputEl?.focus();
-  }
-
   function handleKeydown(event) {
     const tag = event.target?.tagName;
     const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || event.target?.isContentEditable;
     if (event.key === "Escape") {
-      if (radialOpen) {
-        radialOpen = false;
-        return;
-      }
-      if (promptOpen && !quickDraft.trim()) {
-        promptOpen = false;
+      if (mode) {
+        mode = null;
         event.target?.blur?.();
-        return;
-      }
-      if (widgetOrder.length) {
-        closeWidget(widgetOrder[widgetOrder.length - 1]);
       }
       return;
     }
     if (!typing && !event.metaKey && !event.ctrlKey && !event.altKey) {
       if (event.key === "/") {
         event.preventDefault();
-        void openPrompt();
+        mode = "chat";
+        tick().then(() => chatInputEl?.focus());
       } else if (event.key === "ArrowLeft") {
         event.preventDefault();
         cycleProfile(-1);
@@ -465,74 +315,15 @@
     }
   }
 
-  function focusWidget(id) {
-    widgetOrder = [...widgetOrder.filter((k) => k !== id), id];
-  }
-
-  function closeWidget(id) {
-    openWidgets = { ...openWidgets, [id]: false };
-    widgetOrder = widgetOrder.filter((k) => k !== id);
-    if (id === "chat") chatExpanded = false;
-  }
-
-  function toggleWidget(id) {
-    if (openWidgets[id]) {
-      closeWidget(id);
-      return;
-    }
-    if (isMobile) {
-      openWidgets = { ambient: false, tools: false, chat: false, scenes: false, [id]: true };
-      widgetOrder = [id];
-    } else {
-      openWidgets = { ...openWidgets, [id]: true };
-      focusWidget(id);
-      lastGlanceDir = id === "ambient" || id === "tools" ? -1 : 1;
-      if (glanceTimer) clearTimeout(glanceTimer);
-      glanceTimer = setTimeout(() => { lastGlanceDir = 0; glanceTimer = null; }, 1400);
-    }
-  }
-
-  function widgetZ(id) {
-    const idx = widgetOrder.indexOf(id);
-    return 40 + (idx >= 0 ? idx * 2 : 0);
-  }
-
-  function toggleLeft(id) {
-    toggleWidget(id);
-  }
-
-  function toggleRight(id) {
-    toggleWidget(id);
-  }
-
-  async function sendQuick(event) {
+  async function sendChat(event) {
     event?.preventDefault();
-    const text = quickDraft.trim();
+    const text = draft.trim();
     if (!text || busy) return;
     busy = "say";
+    draft = "";
     try {
-      quickDraft = "";
-      promptOpen = false;
-      rightPanel = "chat";
-      if (isMobile) leftPanel = null;
       await api("POST", "/api/say", { text, speak: true });
       await poll();
-    } catch (e) {
-      toast(e.message, true);
-    } finally {
-      busy = "";
-    }
-  }
-
-  async function switchProfile(p, dir = "pop") {
-    if (!p || p.id === activeProfile?.id || busy) return;
-    busy = "sw:" + p.id;
-    switchDir = dir;
-    try {
-      await api("POST", "/api/active", { id: p.id });
-      await reload();
-      refresh();
-      toast(`Активен: ${p.name}`);
     } catch (e) {
       toast(e.message, true);
     } finally {
@@ -562,6 +353,72 @@
       await api("POST", "/api/stop", {});
       await refreshActivity();
       toast("Остановлено");
+    } catch (e) {
+      toast(e.message, true);
+    } finally {
+      busy = "";
+    }
+  }
+
+  async function toggleAmbient(id) {
+    if (busy) return;
+    busy = "amb:" + id;
+    const next = ambActive === id ? "" : id;
+    try {
+      await api("POST", "/api/ambient", { id: next });
+      await refreshActivity();
+      if (!next) toast("Фон и радио выключены");
+    } catch (e) {
+      toast(e.message, true);
+    } finally {
+      busy = "";
+    }
+  }
+
+  async function saveAmbientVol(val) {
+    try {
+      await api("POST", "/api/ambient", { volume: val });
+      await refreshActivity();
+    } catch (e) {
+      toast(e.message, true);
+    }
+  }
+
+  async function setSleep(mins) {
+    if (busy) return;
+    busy = "sleep:" + mins;
+    try {
+      await api("POST", "/api/ambient", { sleep_min: mins });
+      await refreshActivity();
+      toast(mins ? `Таймер сна: ${mins} мин` : "Таймер сна снят");
+    } catch (e) {
+      toast(e.message, true);
+    } finally {
+      busy = "";
+    }
+  }
+
+  async function quickTimer(minutes) {
+    if (busy) return;
+    busy = "t:" + minutes;
+    try {
+      await api("POST", "/api/schedule/timer", { minutes, label: `Таймер ${minutes}м` });
+      await refreshActivity();
+      toast(`Таймер на ${minutes} мин`);
+    } catch (e) {
+      toast(e.message, true);
+    } finally {
+      busy = "";
+    }
+  }
+
+  async function cancelTimer(id) {
+    if (busy) return;
+    busy = "ct:" + id;
+    try {
+      await api("DELETE", `/api/schedule/timer/${encodeURIComponent(id)}`);
+      await refreshActivity();
+      toast("Таймер снят");
     } catch (e) {
       toast(e.message, true);
     } finally {
@@ -606,27 +463,15 @@
     }
   }
 
-  async function quickTimer(minutes) {
-    if (busy) return;
-    busy = "t:" + minutes;
+  async function switchProfile(p, dir = "pop") {
+    if (!p || p.id === activeProfile?.id || busy) return;
+    busy = "sw:" + p.id;
+    switchDir = dir;
     try {
-      await api("POST", "/api/schedule/timer", { minutes, label: `Таймер ${minutes}м` });
-      await refreshActivity();
-      toast(`Таймер на ${minutes} мин`);
-    } catch (e) {
-      toast(e.message, true);
-    } finally {
-      busy = "";
-    }
-  }
-
-  async function cancelTimer(id) {
-    if (busy) return;
-    busy = "ct:" + id;
-    try {
-      await api("DELETE", `/api/schedule/timer/${encodeURIComponent(id)}`);
-      await refreshActivity();
-      toast("Таймер снят");
+      await api("POST", "/api/active", { id: p.id });
+      await reload();
+      refresh();
+      toast(`Активен: ${p.name}`);
     } catch (e) {
       toast(e.message, true);
     } finally {
@@ -658,1010 +503,885 @@
 
 <svelte:window onkeydown={handleKeydown} />
 
-<div class="orbital-home" class:lit={fireplaceOn}>
-  <!-- Верхняя тихая строка контекста комнаты (без шума CPU/GPU на главной) -->
-  <div class="orbital-meta-row">
-    <div class="hearth-horizon-pill" aria-label="Статус комнаты">
-      <span class="dot" class:on={overview.micOnline} class:off={!overview.micOnline} id="home-dot"></span>
-      <span id="home-sub">{overview.micOnline ? "На связи" : "Микрофон выкл"}</span>
-      <span class="sep">·</span>
-      <span class="tabular-nums">{clockText}</span>
-      {#if ambActive}
-        <span class="sep">·</span>
-        <span class="horizon-item">{@html icon("flame")}<span>Уют</span></span>
+<div class="home-stage" class:lit={fireplaceOn} style:--hero-rgb={heroRgb}>
+  <div class="home-wall-glow" aria-hidden="true"></div>
+  <div class="home-floor" aria-hidden="true"></div>
+
+  <!-- Тихий статус в правом верхнем углу — виден только когда что-то активно -->
+  {#if hasLiveWhisper}
+    <div class="home-live-whisper" aria-label="Активные процессы">
+      <span class="home-whisper-dot" aria-hidden="true"></span>
+      {#if ambActiveObj}
+        <span>{ambActiveObj.name}</span>
       {/if}
       {#if activeTimers.length}
-        <span class="sep">·</span>
-        <span class="horizon-item tabular-nums">{@html icon("clock")}<span>{fmtClock(activeTimers[0].remaining_s)}</span></span>
+        <span class="tabular-nums">{fmtClock(activeTimers[0].remaining_s)}</span>
       {:else if focusRunning}
-        <span class="sep">·</span>
-        <span class="horizon-item tabular-nums">{@html icon("bolt")}<span>{fmtClock(focusRem)}</span></span>
+        <span class="tabular-nums">Фокус {fmtClock(focusRem)}</span>
+      {:else if !ambActiveObj && nonAmbientLive.length}
+        <span>{nonAmbientLive[0].title}</span>
       {/if}
-      <span class="sep horizon-led-sep">·</span>
-      <span class="horizon-led" title="Цвет LED-кольца" style:background={activeLedColor} style:box-shadow={`0 0 8px ${activeLedColor}`}></span>
+      <button type="button" class="home-whisper-stop" disabled={busy === "stopall"} onclick={stopAll}>Стоп</button>
     </div>
-  </div>
+  {/if}
 
-  <!-- Постоянно центрированный ассистент ИЛИ полноэкранная живая сцена для режима «Рост» -->
-  <section class="orbital-hero" class:is-full-stage={isFullStage} aria-label="Активный ассистент">
+  <!-- Сцена с 3D-персонажем или орбом (мягко приподнимается, когда открыт Чат или Комната) -->
+  <div class="home-actor-wrap" class:is-full-stage={isFullStage} class:stage-lifted={Boolean(mode)}>
     {#if isFullStage}
-      <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div class="living-stage-wrap" bind:this={stageWrapEl} use:portalToBody onkeydown={(e) => { if (e.key === "Escape") closeRadial(); }}>
-        {#key `${activeProfile?.id || "default"}:${avatar3dMeta?.url || ""}:${avatar3dMeta?.updatedAt || 0}`}
-          {#if AvatarModel3DCmp}
-            <AvatarModel3DCmp
-              profile={activeProfile}
-              {orbState}
-              size={320}
-              meta={avatar3dMeta}
-              roam={avatar3dMeta?.roam !== false}
-              fullStage={true}
-              {roamBounds}
-              {avatarAction}
-              {stageFx}
-              speechText={lastAnswer.text}
-              {mouthLevel}
-              {speakerEmotion}
-              musicPlaying={Boolean(ambActive || liveItems.some((i) => i.id === "music"))}
-              promptFocused={isPromptExpanded}
-              isNight={Boolean(S.settings?.night_now)}
-              glanceDir={lastGlanceDir}
-              title=""
-              oncontextmenu={openRadialAt}
-              onheadpos={updateHeadPos}
-              onclick={(e) => {
-                if (radialOpen) {
-                  closeRadial();
-                  return;
-                }
-                if (isMobile) openRadialAt(e);
-              }}
-              onerror={() => { avatar3dFailed = true; }}
-            />
-          {/if}
-        {/key}
-
-        {#if radialOpen}
-          <button type="button" class="radial-backdrop" use:portalToBody aria-label="Закрыть меню" onclick={closeRadial}></button>
-          <div
-            class="radial-menu open"
-            use:portalToBody
-            use:posRadial={radialPos}
-            role="menu"
-            aria-label="Радиальный компас"
-          >
-            <button type="button" class="radial-petal radial-petal-1 glass-over-media" onclick={() => { closeRadial(); toggleLeft("ambient"); }}>
-              {@html icon("flame")}<span>Уют</span>
-            </button>
-            <button type="button" class="radial-petal radial-petal-2 glass-over-media" onclick={() => { closeRadial(); toggleRight("chat"); }}>
-              {@html icon("send")}<span>Диалог</span>
-            </button>
-            <button type="button" class="radial-petal radial-petal-3 glass-over-media" onclick={() => { closeRadial(); toggleRight("scenes"); }}>
-              {@html icon("sparkles")}<span>Сцены</span>
-            </button>
-            <button type="button" class="radial-petal radial-petal-4 glass-over-media" onclick={nextProfile}>
-              {@html icon("users")}<span>Герои</span>
-            </button>
-            <button type="button" class="radial-petal radial-petal-5 glass-over-media" onclick={() => { closeRadial(); toggleLeft("tools"); }}>
-              {@html icon("clock")}<span>Таймер</span>
-            </button>
-            <button
-              type="button"
-              class="radial-core"
-              class:live={isTalking}
-              onclick={() => { closeRadial(); toggleTalk(); }}
-              title={isTalking ? "Остановить" : "Говорить"}
-              aria-label={isTalking ? "Остановить" : "Говорить"}
-            >
-              {@html icon(isTalking ? "stop" : "mic", isTalking ? "solid" : "")}
-            </button>
-          </div>
-        {/if}
-
-        {#if showComicBubble}
-          <div class="living-speech-cloud" bind:this={speechCloudEl} use:portalToBody role="status" aria-live="polite">
-            <button
-              type="button"
-              class="speech-cloud-body"
-              onclick={() => toggleRight("chat")}
-            >
-              {#if orbState === "thinking" && !isLiveAnswerStreaming}
-                <span class="comic-dots" aria-label="Думает"><i></i><i></i><i></i></span>
-              {:else}
-                {#if orbState === "speaking" || isLiveAnswerStreaming}
-                  <span class="caption-live-row"><span class="caption-live-dot" aria-hidden="true"></span><span>Говорит</span></span>
-                {/if}
-                <p class="speech-cloud-text">{lastAnswer.text}</p>
-              {/if}
-            </button>
-            {#if orbState !== "thinking" || isLiveAnswerStreaming}
-              <div class="caption-chips" role="group" aria-label="Контекстные действия">
-                {#if hasMusicLive}
-                  <a href="/player" class="caption-chip">{@html icon("music")}<span>Медиа</span></a>
-                {/if}
-                {#if activeTimers.length}
-                  <button type="button" class="caption-chip tabular-nums" onclick={() => toggleLeft("tools")}>{@html icon("clock")}<span>{fmtClock(activeTimers[0].remaining_s)}</span></button>
-                {/if}
-                {#if ambActive}
-                  <button type="button" class="caption-chip" onclick={() => toggleLeft("ambient")}>{@html icon("flame")}<span>Атмосфера</span></button>
-                {/if}
-                <button type="button" class="caption-chip ghost" onclick={() => toggleRight("chat")}>{@html icon("send")}<span>Диалог</span></button>
-              </div>
-              <button
-                type="button"
-                class="speech-cloud-close"
-                aria-label="Скрыть реплику"
-                onclick={(e) => { e.stopPropagation(); dismissedBubbleKey = lastAnswer.key; }}
-              >{@html icon("x")}</button>
-            {/if}
-          </div>
-        {/if}
-      </div>
-
-      <!-- Магнитные грани экрана (десктоп): портал в body, чтобы position: fixed всегда привязывался к окну -->
-      {#if !isMobile}
-        <div class="mag-edges-portal" use:portalToBody>
-          <div class="mag-edge left" aria-label="Уют и таймеры">
-            <span class="mag-line" aria-hidden="true"></span>
-            <div class="mag-rail glass-over-media">
-              <button type="button" class="mag-item" class:on={openWidgets.ambient} onclick={() => toggleWidget("ambient")}>
-                {@html icon("flame")}<span>Уют</span>
-                {#if ambActive}<span class="sdot ok"></span>{/if}
-              </button>
-              <button type="button" class="mag-item" class:on={openWidgets.tools} onclick={() => toggleWidget("tools")}>
-                {@html icon("clock")}<span>Таймеры</span>
-              </button>
-            </div>
-          </div>
-
-          <div class="mag-edge right" aria-label="Диалог и сценарии">
-            <span class="mag-line" aria-hidden="true"></span>
-            <div class="mag-rail glass-over-media">
-              <button type="button" class="mag-item" class:on={openWidgets.chat} onclick={() => toggleWidget("chat")}>
-                {@html icon("send")}<span>Диалог</span>
-              </button>
-              <button type="button" class="mag-item" class:on={openWidgets.scenes} onclick={() => toggleWidget("scenes")}>
-                {@html icon("sparkles")}<span>Сцены</span>
-              </button>
-            </div>
-          </div>
-
-          <div class="mag-edge top" aria-label="Персонажи">
-            <span class="mag-line" aria-hidden="true"></span>
-            <div class="mag-rail mag-top-rail glass-over-media">
-              {#each profiles as p (p.id)}
-                <button
-                  type="button"
-                  class="mag-item mag-hero"
-                  class:on={p.id === activeProfile?.id}
-                  disabled={Boolean(busy)}
-                  onclick={() => switchProfile(p, "pop")}
-                >
-                  <span class={"sdot c" + (p.color || 1)} class:ok={p.id === activeProfile?.id}></span>
-                  <span>{p.name}</span>
-                </button>
-              {/each}
-              <a class="mag-item" href={profilePath("new")} title="Новый ассистент" aria-label="Новый ассистент">
-                {@html icon("plus")}
-              </a>
-              {#if anyActive}
-                <button type="button" class="mag-item danger-soft" disabled={busy === "stopall"} onclick={stopAll}>
-                  {@html icon("stop", "solid")}<span>Стоп</span>
-                </button>
-              {/if}
-            </div>
-          </div>
-        </div>
-      {/if}
-
-      <!-- Призрачная звуковая волна (скрывается, когда активен SpeakerDock, чтобы не перекрывать ноги) -->
-      {#if !isPromptExpanded && !dockLifted}
-        <div class="ghost-wave-wrap" use:portalToBody>
-          <button
-            type="button"
-            class="ghost-wave-btn"
-            onclick={openPrompt}
-            aria-label="Открыть ввод команды"
-          >
-            <canvas bind:this={waveCanvas} width="220" height="32" class="ghost-wave-canvas"></canvas>
-          </button>
-          <span class="ghost-hint">{activeProfile?.name || "Jarvis"}</span>
-        </div>
-      {/if}
-    {:else}
-    <div
-      class="orbital-focal"
-      class:bloomed={isBloomActive}
-      role="region"
-      aria-label="Орбита управления ассистентом"
-      onpointerenter={openBloom}
-      onpointerleave={closeBloomSoon}
-      onfocusin={openBloom}
-      onfocusout={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) closeBloomSoon(); }}
-      onwheel={handleOrbitWheel}
-    >
-      <!-- Левая дуга орбиты: Уют · Соседи · Таймеры -->
-      <div class="orbital-arc left">
-        <button type="button" class="orbital-sat-btn arc-end" class:on={leftPanel === "ambient"} onclick={() => toggleLeft("ambient")} aria-pressed={leftPanel === "ambient"}>
-          {@html icon("flame")}<span>Уют</span>
-          {#if ambActive}<span class="sdot ok"></span>{/if}
-        </button>
-
-        <div class="orbital-arc-mid">
-          {#each leftNeighbors as p (p.id)}
-            <button
-              type="button"
-              class="orbital-neighbor"
-              disabled={Boolean(busy)}
-              title={`Переключиться на «${p.name}»`}
-              onclick={() => switchProfile(p, "left")}
-            >
-              <span class="neighbor-orb">
-                <span class={"av c" + (p.color || 1)} class:av-img={Boolean(p.avatar)}>
-                  {#if p.avatar}<img src={p.avatar} alt="">{:else}{(p.name || "?")[0]}{/if}
-                </span>
-                <span class="neighbor-orb-dome" aria-hidden="true"></span>
-              </span>
-              <span class="orbital-neighbor-name">{p.name}</span>
-            </button>
-          {/each}
-        </div>
-
-        <button type="button" class="orbital-sat-btn arc-end" class:on={leftPanel === "tools"} onclick={() => toggleLeft("tools")} aria-pressed={leftPanel === "tools"}>
-          {@html icon("clock")}<span>Таймеры</span>
-          {#if activeTimers.length || nonAmbientLive.length}<span class="sdot"></span>{/if}
-        </button>
-      </div>
-
-      <div class="orbital-orb-stage">
-        {#if arcTagline}
-          {#key activeProfile?.id || "default"}
-            <svg class="orbital-astrolabe-svg" class:dimmed={showComicBubble} viewBox="0 0 320 320" aria-hidden="true">
-              <defs>
-                <path id="orbital-tagline-arc" d="M 22,160 A 138,138 0 1,1 298,160" />
-              </defs>
-              <text class="orbital-astrolabe-text">
-                <textPath href="#orbital-tagline-arc" startOffset="50%" text-anchor="middle">{arcTagline.toUpperCase()}</textPath>
-              </text>
-            </svg>
-          {/key}
-        {/if}
-        {#key activeProfile?.id || "default"}
-          <AvatarOrb3D
+      {#key `${activeProfile?.id || "default"}:${avatar3dMeta?.url || ""}:${avatar3dMeta?.updatedAt || 0}`}
+        {#if AvatarModel3DCmp}
+          <AvatarModel3DCmp
             profile={activeProfile}
-            orbState={orbState}
-            switchDir={switchDir}
+            {orbState}
+            size={320}
+            meta={avatar3dMeta}
+            roam={avatar3dMeta?.roam !== false && !mode}
+            fullStage={true}
+            roamBounds={{ min: -0.95, max: 0.95 }}
             {avatarAction}
             {stageFx}
             speechText={lastAnswer.text}
             {mouthLevel}
             {speakerEmotion}
-            size={isMobile ? 176 : 248}
-            title={isTalking ? "Остановить разговор" : "Нажмите, чтобы поговорить"}
+            musicPlaying={Boolean(ambActive || liveItems.some((i) => i.id === "music"))}
+            promptFocused={mode === "chat"}
+            isNight={Boolean(S.settings?.night_now)}
+            title=""
+            onheadpos={updateHeadPos}
+            onclick={() => { if (!mode) void toggleTalk(); }}
+            onerror={() => { avatar3dFailed = true; }}
+          />
+        {/if}
+      {/key}
+    {:else}
+      <div class="home-orb-center">
+        {#key activeProfile?.id || "default"}
+          <AvatarOrb3D
+            profile={activeProfile}
+            {orbState}
+            {switchDir}
+            {avatarAction}
+            {stageFx}
+            speechText={lastAnswer.text}
+            {mouthLevel}
+            {speakerEmotion}
+            size={isMobile ? 186 : 256}
+            title={isTalking ? "Остановить" : "Нажмите, чтобы поговорить"}
             onclick={toggleTalk}
           />
         {/key}
+        {#if !mode}
+          <span class="home-hero-name">{activeProfile?.name || "Jarvis"}</span>
+        {/if}
+      </div>
+    {/if}
+  </div>
 
-        {#if showComicBubble}
-          <div class="comic-bubble glass-over-media" role="status" aria-live="polite">
-            <button
-              type="button"
-              class="comic-bubble-body"
-              title="Открыть полный диалог"
-              onclick={() => toggleRight("chat")}
-            >
-              {#if orbState === "thinking" && !isLiveAnswerStreaming}
-                <span class="comic-dots" aria-label="Думает"><i></i><i></i><i></i></span>
-              {:else}
-                {#if orbState === "speaking" || isLiveAnswerStreaming}
-                  <span class="caption-live-row"><span class="caption-live-dot" aria-hidden="true"></span><span>Говорит</span></span>
-                {/if}
-                <p class="comic-text">{lastAnswer.text}</p>
-              {/if}
-            </button>
-            {#if orbState !== "thinking" || isLiveAnswerStreaming}
-              <div class="caption-chips" role="group" aria-label="Контекстные действия">
-                {#if hasMusicLive}
-                  <a href="/player" class="caption-chip">{@html icon("music")}<span>Медиа</span></a>
-                {/if}
-                {#if activeTimers.length}
-                  <button type="button" class="caption-chip tabular-nums" onclick={() => toggleLeft("tools")}>{@html icon("clock")}<span>{fmtClock(activeTimers[0].remaining_s)}</span></button>
-                {/if}
-                {#if ambActive}
-                  <button type="button" class="caption-chip" onclick={() => toggleLeft("ambient")}>{@html icon("flame")}<span>Атмосфера</span></button>
-                {/if}
-                <button type="button" class="caption-chip ghost" onclick={() => toggleRight("chat")}>{@html icon("send")}<span>Диалог</span></button>
-              </div>
+  <!-- Безрамочная реплика над головой / под орбом -->
+  {#if showComicBubble}
+    <button
+      type="button"
+      class="home-caption"
+      class:is-head-tracked={isFullStage}
+      bind:this={speechCloudEl}
+      onclick={() => toggleMode("chat")}
+      aria-live="polite"
+    >
+      {#if orbState === "thinking" && !isLiveAnswerStreaming}
+        <span class="home-thinking-dots" aria-label="Думает"><i></i><i></i><i></i></span>
+      {:else}
+        <span>{lastAnswer.text}</span>
+      {/if}
+    </button>
+    {#if orbState !== "thinking" || isLiveAnswerStreaming}
+      <button
+        type="button"
+        class="home-caption-dismiss"
+        aria-label="Скрыть реплику"
+        onclick={() => { dismissedBubbleKey = lastAnswer.key; }}
+      >{@html icon("x")}</button>
+    {/if}
+  {/if}
+
+  <!-- Живая звуковая волна над нижними иконками в режиме голоса -->
+  <canvas
+    class="home-voice-wave"
+    class:show={isTalking || orbState === "listening" || orbState === "speaking"}
+    bind:this={waveCanvas}
+    width="460"
+    height="44"
+    aria-hidden="true"
+  ></canvas>
+
+  <!-- Безрамочное раскрытие снизу: ЧАТ -->
+  {#if mode === "chat"}
+    <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
+    <div class="home-bottom-overlay" onclick={closeMode}>
+      <div class="home-chat-stage" onclick={(e) => e.stopPropagation()}>
+        <div class="home-chat-feed thin-scroll" bind:this={chatScrollEl}>
+          {#if chatMessages.length}
+            {#each chatMessages as m (m.key)}
+              <div class={"home-chat-line " + m.role}>{m.text}</div>
+            {/each}
+          {:else}
+            <div class="home-chat-line user">Спросите что угодно у {activeProfile?.name || "Jarvis"}</div>
+          {/if}
+        </div>
+        <form class="home-chat-form" onsubmit={sendChat}>
+          <input
+            bind:this={chatInputEl}
+            type="text"
+            bind:value={draft}
+            placeholder={`Написать ${activeProfile?.name || "Jarvis"}…`}
+            aria-label="Сообщение"
+            autocomplete="off"
+          />
+          <button
+            type="submit"
+            class="home-chat-send"
+            disabled={!draft.trim() || busy === "say"}
+            aria-label="Отправить"
+          >
+            {@html icon("send")}
+          </button>
+        </form>
+      </div>
+    </div>
+  {/if}
+
+  <!-- Безрамочное раскрытие снизу: КОМНАТА -->
+  {#if mode === "room"}
+    <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
+    <div class="home-bottom-overlay" onclick={closeMode}>
+      <div class="home-room-stage" onclick={(e) => e.stopPropagation()}>
+        <div class="home-room-tabs" role="tablist" aria-label="Управление комнатой">
+          <button type="button" role="tab" aria-selected={roomTab === "ambient"} class="home-rtab" class:on={roomTab === "ambient"} onclick={() => { roomTab = "ambient"; }}>Уют</button>
+          <button type="button" role="tab" aria-selected={roomTab === "timers"} class="home-rtab" class:on={roomTab === "timers"} onclick={() => { roomTab = "timers"; }}>Таймеры</button>
+          <button type="button" role="tab" aria-selected={roomTab === "scenes"} class="home-rtab" class:on={roomTab === "scenes"} onclick={() => { roomTab = "scenes"; }}>Сценарии</button>
+          <button type="button" role="tab" aria-selected={roomTab === "heroes"} class="home-rtab" class:on={roomTab === "heroes"} onclick={() => { roomTab = "heroes"; }}>Герои</button>
+        </div>
+
+        {#if roomTab === "ambient"}
+          <div class="home-room-choices">
+            {#each ambPresets as item, i (item.id)}
               <button
                 type="button"
-                class="comic-close"
-                aria-label="Скрыть реплику"
-                onclick={(e) => { e.stopPropagation(); dismissedBubbleKey = lastAnswer.key; }}
-              >{@html icon("x")}</button>
+                class="home-rword"
+                class:on={ambActive === item.id}
+                style:--r-delay={`${i * 25}ms`}
+                disabled={Boolean(busy)}
+                onclick={() => toggleAmbient(item.id)}
+              >
+                {#if ambActive === item.id}<span class="home-rdot" aria-hidden="true"></span>{/if}
+                <span>{item.name}</span>
+              </button>
+            {/each}
+          </div>
+          <div class="home-room-subrow">
+            <label class="home-vol-wrap">
+              <span class="home-sub-lbl tabular-nums">Громкость {displayVol}%</span>
+              <input
+                type="range"
+                min="0"
+                max="100"
+                value={displayVol}
+                oninput={(e) => { draggingVol = true; localVol = Number(e.currentTarget.value); }}
+                onchange={(e) => { draggingVol = false; void saveAmbientVol(Number(e.currentTarget.value)); }}
+              />
+            </label>
+            <div class="home-sleep-row">
+              <span class="home-sub-lbl">Сон:</span>
+              {#each [0, 15, 30, 60] as m (m)}
+                <button
+                  type="button"
+                  class="home-mini-opt"
+                  class:on={activeSleep === m}
+                  disabled={Boolean(busy)}
+                  onclick={() => setSleep(m)}
+                >{m === 0 ? "Выкл" : `${m}м`}</button>
+              {/each}
+            </div>
+          </div>
+        {:else if roomTab === "timers"}
+          <div class="home-room-choices">
+            {#each [5, 15, 30] as m, i (m)}
+              <button type="button" class="home-rword" style:--r-delay={`${i * 30}ms`} disabled={Boolean(busy)} onclick={() => quickTimer(m)}>
+                <span>+ {m} мин</span>
+              </button>
+            {/each}
+          </div>
+          {#if activeTimers.length || nonAmbientLive.length}
+            <div class="home-room-active-list">
+              {#each activeTimers as t (t.id)}
+                <div class="home-active-row">
+                  <span>{t.label}</span>
+                  <span class="tabular-nums home-active-val">{fmtClock(t.remaining_s)}</span>
+                  <button type="button" class="home-mini-opt" aria-label="Снять таймер" onclick={() => cancelTimer(t.id)}>{@html icon("x")}</button>
+                </div>
+              {/each}
+              {#each nonAmbientLive as item (item.id)}
+                <div class="home-active-row">
+                  <a href={item.href} class="home-active-link">{item.title}</a>
+                  {#if item.canNext}
+                    <button type="button" class="home-mini-opt" onclick={() => void runActivityNext(item)}>Далее</button>
+                  {/if}
+                  <button type="button" class="home-mini-opt danger" onclick={() => void stopActivityItem(item)}>Стоп</button>
+                </div>
+              {/each}
+            </div>
+          {/if}
+          <div class="home-room-subrow">
+            {#if hasPc}
+              <button type="button" class="home-mini-opt" disabled={Boolean(pcBusy)} onclick={() => pcCmd("screen")}>Экран ПК</button>
+              <button type="button" class="home-mini-opt" disabled={Boolean(pcBusy)} onclick={() => pcCmd("clip_speak")}>Буфер</button>
+              <button type="button" class="home-mini-opt" disabled={Boolean(pcBusy)} onclick={() => pcCmd("media_play_pause")}>Медиа</button>
+              <button type="button" class="home-mini-opt" disabled={Boolean(pcBusy)} onclick={() => pcCmd("lock_screen")}>Блок</button>
+            {:else}
+              <a href="/speaker?tab=integrations" class="home-mini-opt">Подключить ПК-компаньон →</a>
             {/if}
+            <a href="/studio?tab=schedule" class="home-mini-opt">Расписание →</a>
+          </div>
+        {:else if roomTab === "scenes"}
+          <div class="home-room-choices">
+            <button type="button" class="home-rword" class:on={focusRunning} disabled={busy === "focus"} onclick={toggleFocus}>
+              {#if focusRunning}<span class="home-rdot" aria-hidden="true"></span>{/if}
+              <span>{focusRunning ? `Фокус ${fmtClock(focusRem)}` : "Фокус 25м"}</span>
+            </button>
+            <button type="button" class="home-rword" disabled={busy === "briefing"} onclick={runBriefing}>
+              <span>Брифинг</span>
+            </button>
+            {#each BASE_SCENES as sc, i (sc.id)}
+              <button type="button" class="home-rword" style:--r-delay={`${(i + 2) * 25}ms`} disabled={Boolean(busy)} onclick={() => triggerScene(sc.id)}>
+                <span>{sc.label}</span>
+              </button>
+            {/each}
+            {#each $activity.custom_scenarios || [] as sc (sc.id)}
+              <button type="button" class="home-rword" disabled={Boolean(busy)} onclick={() => triggerScene(sc.id)}>
+                <span>{sc.name}</span>
+              </button>
+            {/each}
+          </div>
+        {:else}
+          <div class="home-room-choices">
+            {#each profiles as p, i (p.id)}
+              <button
+                type="button"
+                class="home-rword"
+                class:on={p.id === activeProfile?.id}
+                style:--r-delay={`${i * 30}ms`}
+                disabled={Boolean(busy)}
+                onclick={() => switchProfile(p, "pop")}
+              >
+                {#if p.id === activeProfile?.id}<span class="home-rdot" aria-hidden="true"></span>{/if}
+                <span>{p.name}</span>
+              </button>
+            {/each}
+          </div>
+          <div class="home-room-subrow">
+            {#if activeProfile}
+              <a href={profilePath(activeProfile.id)} class="home-mini-opt">Настроить «{activeProfile.name}» →</a>
+            {/if}
+            <a href={profilePath("new")} class="home-mini-opt">+ Новый герой</a>
           </div>
         {/if}
       </div>
-
-      <!-- Правая дуга орбиты: Диалог · Соседи · Сценарии -->
-      <div class="orbital-arc right">
-        <button type="button" class="orbital-sat-btn arc-end" class:on={rightPanel === "chat"} onclick={() => toggleRight("chat")} aria-pressed={rightPanel === "chat"}>
-          {@html icon("send")}<span>Диалог</span>
-        </button>
-
-        <div class="orbital-arc-mid">
-          {#each rightNeighbors as p (p.id)}
-            <button
-              type="button"
-              class="orbital-neighbor"
-              disabled={Boolean(busy)}
-              title={`Переключиться на «${p.name}»`}
-              onclick={() => switchProfile(p, "right")}
-            >
-              <span class="neighbor-orb">
-                <span class={"av c" + (p.color || 1)} class:av-img={Boolean(p.avatar)}>
-                  {#if p.avatar}<img src={p.avatar} alt="">{:else}{(p.name || "?")[0]}{/if}
-                </span>
-                <span class="neighbor-orb-dome" aria-hidden="true"></span>
-              </span>
-              <span class="orbital-neighbor-name">{p.name}</span>
-            </button>
-          {/each}
-          {#if rightNeighbors.length < leftNeighbors.length || neighborProfiles.length < 2}
-            <a class="orbital-neighbor add" href={profilePath("new")} title="Новый ассистент">
-              <span class="orbital-neighbor-plus">{@html icon("plus")}</span>
-              <span class="orbital-neighbor-name">Новый</span>
-            </a>
-          {/if}
-        </div>
-
-        <button type="button" class="orbital-sat-btn arc-end" class:on={rightPanel === "scenes"} onclick={() => toggleRight("scenes")} aria-pressed={rightPanel === "scenes"}>
-          {@html icon("sparkles")}<span>Сценарии</span>
-          {#if focusRunning}<span class="sdot ok"></span>{/if}
-        </button>
-      </div>
     </div>
-
-    {#key activeProfile?.id || "default"}
-      <div class="orbital-identity swap-fade">
-      <h1>{activeProfile?.name || "Jarvis"}</h1>
-      {#if liveItems.length > 0}
-        <button type="button" class="btn sm hearth-pill-btn danger-soft" disabled={busy === "stopall"} onclick={stopAll}>
-          {@html icon("stop", "solid")}
-          <span>Стоп всё</span>
-        </button>
-      {/if}
-    </div>
-    {/key}
-
-    <!-- Мобильный переключатель ассистентов + пульт под большим пальцем -->
-    {#if neighborProfiles.length}
-      <div class="orbital-mobile-roster thin-scroll">
-        {#each neighborProfiles as p (p.id)}
-          <button type="button" class="orbital-mini-chip" disabled={Boolean(busy)} onclick={() => switchProfile(p)}>
-            <span class={"av sm c" + (p.color || 1)} class:av-img={Boolean(p.avatar)}>
-              {#if p.avatar}<img src={p.avatar} alt="">{:else}{(p.name || "?")[0]}{/if}
-            </span>
-            <span>{p.name}</span>
-          </button>
-        {/each}
-      </div>
-    {/if}
-
-    <div class="orbital-mobile-deck">
-      <div class="orbital-mobile-sats" role="tablist" aria-label="Панели вокруг ассистента">
-        <button type="button" role="tab" aria-selected={leftPanel === "ambient"} class="orbital-sat-btn" class:on={leftPanel === "ambient"} onclick={() => toggleLeft("ambient")}>
-          {@html icon("flame")}<span>Уют</span>
-          {#if ambActive}<span class="sdot ok"></span>{/if}
-        </button>
-        <button type="button" role="tab" aria-selected={leftPanel === "tools"} class="orbital-sat-btn" class:on={leftPanel === "tools"} onclick={() => toggleLeft("tools")}>
-          {@html icon("clock")}<span>Таймеры</span>
-        </button>
-        <button type="button" role="tab" aria-selected={rightPanel === "chat"} class="orbital-sat-btn" class:on={rightPanel === "chat"} onclick={() => toggleRight("chat")}>
-          {@html icon("send")}<span>Диалог</span>
-        </button>
-        <button type="button" role="tab" aria-selected={rightPanel === "scenes"} class="orbital-sat-btn" class:on={rightPanel === "scenes"} onclick={() => toggleRight("scenes")}>
-          {@html icon("sparkles")}<span>Сценарии</span>
-        </button>
-      </div>
-      {#if !isPromptExpanded}
-        <div class="orbital-mobile-remote-row">
-          <button type="button" class="orbital-mobile-write" onclick={openPrompt} aria-label="Написать ассистенту">
-            {@html icon("send")}
-            <span>Написать {activeProfile?.name || "ассистенту"}</span>
-          </button>
-          <button type="button" class="orbital-mobile-voice" class:live={isTalking} disabled={busy === "talk"} onclick={toggleTalk} aria-label={isTalking ? "Остановить" : "Голос"}>
-            {@html icon(isTalking ? "stop" : "mic", isTalking ? "solid" : "")}
-            <span>{isTalking ? "Стоп" : "Голос"}</span>
-          </button>
-        </div>
-      {/if}
-    </div>
-    {/if}
-
-    <!-- Сворачиваемая строка команды: покой -> тихая кнопка, по клику или «/» -> полная капсула -->
-    {#if isPromptExpanded}
-      <form
-        class="orbital-quick-form glass-island"
-        class:is-floating={isFullStage}
-        class:dock-lifted={dockLifted}
-        use:portalIf={isFullStage}
-        onsubmit={sendQuick}
-        onfocusout={(e) => { if (!e.currentTarget.contains(e.relatedTarget) && !quickDraft.trim()) promptOpen = false; }}
-      >
-        <a class="ib orb-cap-ib" href={profilePath(activeProfile?.id || "new")} title="Характер и голос" aria-label="Характер и голос">
-          {@html icon("sliders")}
-        </a>
-        <input
-          bind:this={quickInputEl}
-          type="text"
-          bind:value={quickDraft}
-          placeholder={`Написать ${activeProfile?.name || "ассистенту"}…`}
-          aria-label="Быстрое сообщение"
-        />
-        <button type="button" class="ib orb-cap-ib" class:live={isTalking} disabled={busy === "talk"} onclick={toggleTalk} title={isTalking ? "Остановить" : "Голосовой режим"} aria-label={isTalking ? "Остановить" : "Голосовой режим"}>
-          {@html icon(isTalking ? "stop" : "mic", isTalking ? "solid" : "")}
-        </button>
-        <button type="submit" class="btn primary sm" disabled={!quickDraft.trim() || busy === "say"} aria-label="Отправить">
-          {@html icon("send")}
-        </button>
-      </form>
-    {:else if !isFullStage}
-      <button type="button" class="orbital-prompt-trigger" onclick={openPrompt} aria-label="Написать ассистенту">
-        {@html icon("send")}
-        <span>Написать {activeProfile?.name || "ассистенту"}</span>
-        <kbd>/</kbd>
-      </button>
-    {/if}
-  </section>
-
-  <!-- Интерактивные плавающие виджеты (drag + resize + localStorage) -->
-  {#if openWidgets.ambient}
-    <FloatingWidget
-      id="ambient"
-      title="Уют и атмосфера"
-      iconName="flame"
-      defaultX={24}
-      defaultY={76}
-      defaultW={376}
-      defaultH={505}
-      minW={330}
-      minH={430}
-      zIndex={widgetZ("ambient")}
-      {isMobile}
-      onFocus={focusWidget}
-      onClose={closeWidget}
-    >
-      <HomeAmbient embedded={true} />
-    </FloatingWidget>
   {/if}
 
-  {#if openWidgets.tools}
-    <FloatingWidget
-      id="tools"
-      title="Таймеры и дом"
-      iconName="clock"
-      defaultX={24}
-      defaultY={76}
-      defaultW={348}
-      defaultH={218}
-      minW={300}
-      minH={190}
-      zIndex={widgetZ("tools")}
-      {isMobile}
-      onFocus={focusWidget}
-      onClose={closeWidget}
+  <!-- 3 живые анимированные кнопки снизу (без рамок) -->
+  <div class="home-dock" role="toolbar" aria-label="Основные действия">
+    <button
+      type="button"
+      class="home-act home-act-chat"
+      class:on={mode === "chat"}
+      aria-pressed={mode === "chat"}
+      aria-label="Чат"
+      onclick={() => toggleMode("chat")}
     >
-      <div class="fw-tools-stack">
-      <div class="lounge-section-lbl">
-        <span>Быстрый таймер</span>
-        <a class="quick-link" href="/studio?tab=schedule">Расписание {@html icon("right")}</a>
-      </div>
-      <div class="timer-quick-row">
-        {#each [5, 15, 30] as m (m)}
-          <button type="button" class="scen-btn" disabled={Boolean(busy)} onclick={() => quickTimer(m)}>
-            {@html icon("clock")}
-            <span>{m} мин</span>
-          </button>
-        {/each}
-      </div>
+      <span class="ic-chat" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span class="home-act-label">Чат</span>
+    </button>
 
-      {#if activeTimers.length}
-        <div class="lounge-section-lbl"><span>Идут сейчас</span></div>
-        <div class="sched-list">
-          {#each activeTimers as t (t.id)}
-            <div class="timer-row">
-              <span class="timer-ic">{@html icon("clock")}</span>
-              <div class="timer-main"><strong>{t.label}</strong></div>
-              <span class="badge ok timer-clock">{fmtClock(t.remaining_s)}</span>
-              <button type="button" class="ib" aria-label="Снять таймер" onclick={() => cancelTimer(t.id)}>{@html icon("x")}</button>
-            </div>
-          {/each}
-        </div>
-      {/if}
-
-      {#if nonAmbientLive.length}
-        <div class="lounge-section-lbl"><span>Активные режимы</span></div>
-        <div class="live-deck-list">
-          {#each nonAmbientLive as item (item.id)}
-            <div class="live-row">
-              <a class="live-link" href={item.href}>
-                <b>{item.title}</b>
-                {#if item.subtitle}<small>{item.subtitle}</small>{/if}
-              </a>
-              <div class="live-acts">
-                {#if item.canNext}
-                  <button type="button" class="ib" title={item.nextLabel || "Далее"} aria-label={item.nextLabel || "Далее"} onclick={() => void runActivityNext(item)}>
-                    {@html icon("skip")}
-                  </button>
-                {/if}
-                <button type="button" class="ib danger" title="Остановить" aria-label="Остановить" onclick={() => void stopActivityItem(item)}>
-                  {@html icon("stop", "solid")}
-                </button>
-              </div>
-            </div>
-          {/each}
-        </div>
-      {/if}
-
-      {#if hasPc}
-        <div class="lounge-section-lbl"><span>ПК-компаньон</span></div>
-        <div class="pc-bar" aria-label="Управление ПК">
-          <span class="pc-bar-lbl">{@html icon("monitor")} ПК</span>
-          <div class="pc-bar-btns">
-            <button type="button" class="ib" disabled={!!pcBusy} onclick={() => pcCmd("screen")} title="Посмотреть экран" aria-label="Посмотреть экран">{@html icon("eye")}</button>
-            <button type="button" class="ib" disabled={!!pcBusy} onclick={() => pcCmd("clip_speak")} title="Озвучить буфер ПК" aria-label="Озвучить буфер ПК">{@html icon("clipboard")}</button>
-            <button type="button" class="ib" disabled={!!pcBusy} onclick={() => pcCmd("media_play_pause")} title="Медиа плей/пауза" aria-label="Медиа плей/пауза">{@html icon("play", "solid")}</button>
-            <button type="button" class="ib" disabled={!!pcBusy} onclick={() => pcCmd("screenshot_save")} title="Сохранить скриншот" aria-label="Сохранить скриншот">{@html icon("camera")}</button>
-            <button type="button" class="ib" disabled={!!pcBusy} onclick={() => pcCmd("lock_screen")} title="Заблокировать экран ПК" aria-label="Заблокировать экран ПК">{@html icon("lock")}</button>
-          </div>
-        </div>
-      {:else}
-        <a class="lounge-pc-cta" href="/speaker?tab=integrations">
-          {@html icon("monitor")}
-          <span>Подключить ПК-компаньон</span>
-          {@html icon("right")}
-        </a>
-      {/if}
-      </div>
-    </FloatingWidget>
-  {/if}
-
-  {#if openWidgets.chat}
-    <FloatingWidget
-      id="chat"
-      title="Диалог"
-      iconName="send"
-      defaultX={typeof window !== "undefined" ? window.innerWidth - 424 : 1016}
-      defaultY={76}
-      defaultW={400}
-      defaultH={520}
-      minW={340}
-      minH={360}
-      noHeader={true}
-      zIndex={widgetZ("chat")}
-      {isMobile}
-      onFocus={focusWidget}
-      onClose={closeWidget}
+    <button
+      type="button"
+      class="home-act home-act-voice"
+      class:live={isTalking}
+      disabled={busy === "talk"}
+      aria-pressed={isTalking}
+      aria-label={isTalking ? "Остановить" : "Голос"}
+      onclick={toggleTalk}
     >
-      <section class="tg fw-chat-inner" id="home-chat" aria-label="Переписка с ассистентом">
-        <HomeChat
-          {poll}
-          expanded={chatExpanded}
-          onToggleExpand={() => { chatExpanded = !chatExpanded; }}
-          onClose={() => closeWidget("chat")}
-          bind:this={chat}
-        />
-      </section>
-    </FloatingWidget>
-  {/if}
+      <span class="ic-voice" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+      <span class="home-act-label">{isTalking ? "Слушаю" : "Голос"}</span>
+    </button>
 
-  {#if openWidgets.scenes}
-    <FloatingWidget
-      id="scenes"
-      title="Сценарии дома"
-      iconName="sparkles"
-      defaultX={typeof window !== "undefined" ? window.innerWidth - 372 : 1068}
-      defaultY={76}
-      defaultW={348}
-      defaultH={404}
-      minW={300}
-      minH={300}
-      zIndex={widgetZ("scenes")}
-      {isMobile}
-      onFocus={focusWidget}
-      onClose={closeWidget}
+    <button
+      type="button"
+      class="home-act home-act-room"
+      class:on={mode === "room"}
+      aria-pressed={mode === "room"}
+      aria-label="Комната"
+      onclick={() => toggleMode("room")}
     >
-      <div class="fw-scenes-stack">
-      <div class="orbital-scenes-head">
-        <button type="button" class="btn hearth-pill-btn" class:on={focusRunning} disabled={busy === "focus"} onclick={toggleFocus}>
-          {@html icon("bolt")}
-          <span>{focusRunning ? `Фокус ${fmtClock(focusRem)}` : "Фокус 25м"}</span>
-        </button>
-        <button type="button" class="btn hearth-pill-btn" disabled={busy === "briefing"} onclick={runBriefing}>
-          {@html icon("sparkles")}
-          <span>Брифинг</span>
-        </button>
-      </div>
-      <div class="orbital-scenes-stack fw-scenes-grid">
-        {#each BASE_SCENES as sc (sc.id)}
-          <button type="button" class="scene-tile" data-sc={sc.id} disabled={Boolean(busy)} onclick={() => triggerScene(sc.id)}>
-            <span class="scene-badge">{@html icon(sc.ic)}</span>
-            <span class="scene-copy">
-              <b>{sc.label}</b>
-              <small>{sc.hint}</small>
-            </span>
-          </button>
-        {/each}
-        {#each $activity.custom_scenarios || [] as sc (sc.id)}
-          <button type="button" class="scene-tile" data-sc="custom" disabled={Boolean(busy)} onclick={() => triggerScene(sc.id)}>
-            <span class="scene-badge">{@html icon(sc.icon || "sparkles")}</span>
-            <span class="scene-copy">
-              <b>{sc.name}</b>
-              <small>{sc.phrase ? `«${sc.phrase}»` : `Шагов: ${sc.steps_count || 1}`}</small>
-            </span>
-          </button>
-        {/each}
-      </div>
-      </div>
-    </FloatingWidget>
-  {/if}
+      <span class="ic-room" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <span class="home-act-label">Комната</span>
+    </button>
+  </div>
 </div>
 
 <style>
-  .orbital-hero.is-full-stage {
-    width: 100%;
-    max-width: none;
-    gap: 6px;
-    padding-top: 0;
-  }
-  .living-stage-wrap {
+  .home-stage {
     position: fixed;
     inset: 0;
-    width: 100vw;
-    height: 100dvh;
-    z-index: 2;
+    overflow: hidden;
+    background: var(--bg-window, #131210);
+    --home-fg: var(--fg-primary, #f4f1ea);
+    --home-fg2: #a8a298;
+    --home-sep: rgba(255, 248, 240, 0.10);
+    --home-fade-mid: rgba(14, 13, 11, 0.72);
+    --home-fade-end: rgba(14, 13, 11, 0.94);
+  }
+  :global(:root[data-theme="light"]) .home-stage {
+    background: var(--bg-stage, #f3f0e8);
+    --home-fg: #1d1c19;
+    --home-fg2: #4c4943;
+    --home-sep: rgba(28, 25, 23, 0.12);
+    --home-fade-mid: rgba(243, 240, 232, 0.80);
+    --home-fade-end: rgba(243, 240, 232, 0.96);
+  }
+
+  .home-wall-glow {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(620px 440px at 50% 44%, rgba(var(--hero-rgb) / 0.13) 0%, transparent 72%);
+    transition: background 500ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .home-stage.lit .home-wall-glow {
+    background:
+      radial-gradient(760px 480px at 50% 56%, rgba(232, 142, 74, 0.24) 0%, transparent 72%),
+      radial-gradient(960px 360px at 50% 86%, rgba(232, 118, 54, 0.14) 0%, transparent 66%);
+  }
+
+  .home-floor {
+    position: absolute;
+    left: -10%;
+    right: -10%;
+    bottom: 0;
+    height: 34%;
+    background: linear-gradient(180deg, transparent 0%, rgba(var(--hero-rgb) / 0.04) 2%, rgba(24, 22, 20, 0.65) 3%, rgba(15, 14, 13, 0.92) 100%);
+    border-top: 1px solid var(--home-sep);
+    pointer-events: none;
+    overflow: hidden;
+  }
+  :global(:root[data-theme="light"]) .home-floor {
+    background: linear-gradient(180deg, transparent 0%, rgba(var(--hero-rgb) / 0.05) 2%, rgba(232, 227, 217, 0.72) 3%, rgba(222, 216, 204, 0.92) 100%);
+  }
+  .home-floor::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(to right, rgba(255, 248, 240, 0.045) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255, 248, 240, 0.045) 1px, transparent 1px);
+    background-size: 72px 44px;
+    transform: perspective(360px) rotateX(62deg) scale(1.8);
+    transform-origin: center top;
+    opacity: 0.7;
+  }
+  :global(:root[data-theme="light"]) .home-floor::before {
+    background-image:
+      linear-gradient(to right, rgba(28, 25, 23, 0.065) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(28, 25, 23, 0.065) 1px, transparent 1px);
+  }
+
+  /* Тихий статус справа сверху */
+  .home-live-whisper {
+    position: fixed;
+    top: 22px;
+    right: 26px;
+    z-index: 42;
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 12.5px;
+    color: var(--home-fg2);
+  }
+  .home-whisper-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: rgb(var(--hero-rgb));
+    box-shadow: 0 0 8px rgba(var(--hero-rgb) / 0.9);
+  }
+  .home-whisper-stop {
+    border: 0;
+    background: transparent;
+    padding: 2px 4px;
+    font-size: 12px;
+    color: var(--status-danger, #e25c54);
+    cursor: pointer;
+    opacity: 0.85;
+  }
+  .home-whisper-stop:hover { opacity: 1; }
+
+  /* Сцена персонажа (поднимается при открытии Чата / Комнаты, чтобы текст не перекрывал ноги) */
+  .home-actor-wrap {
+    position: fixed;
+    inset: 0;
+    z-index: 12;
     display: flex;
     align-items: center;
     justify-content: center;
-    overflow: hidden;
+    transition: transform 380ms cubic-bezier(0.22, 1, 0.36, 1), opacity 320ms ease;
+    will-change: transform;
   }
-  /* Head-following Speech Cloud (portaled to body, never squashed by .comic-bubble) */
-  :global(.living-speech-cloud) {
+  .home-actor-wrap.stage-lifted {
+    transform: translateY(-64px) scale(0.92);
+    opacity: 0.82;
+  }
+  .home-orb-center {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+    transform: translateY(-18px);
+  }
+  .home-hero-name {
+    font-size: 13px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--home-fg2);
+  }
+
+  /* Безрамочная реплика */
+  .home-caption {
     position: fixed;
-    z-index: 34;
-    width: max-content;
-    min-width: 96px;
-    max-width: min(320px, calc(100vw - 40px));
-    padding: 11px 40px 11px 15px;
-    border-radius: 14px;
-    border: 1px solid rgba(var(--tint-rgb, 217 155 112) / 0.34);
-    background: rgba(20, 18, 16, 0.82);
-    -webkit-backdrop-filter: blur(22px) saturate(165%);
-    backdrop-filter: blur(22px) saturate(165%);
-    box-shadow: 0 16px 38px rgba(0, 0, 0, 0.45);
-    color: var(--fg-primary, #f4f1ea);
-    text-align: left;
-    box-sizing: border-box;
-    animation: speech-cloud-pop 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  }
-  @keyframes speech-cloud-pop {
-    from { opacity: 0; }
-    to   { opacity: 1; }
-  }
-  :global(.living-speech-cloud[data-side="left"]) {
-    transform: translateX(-100%);
-  }
-  :global(.living-speech-cloud::before) {
-    content: "";
-    position: absolute;
-    top: 20px;
-    width: 10px;
-    height: 10px;
-    background: rgba(20, 18, 16, 0.82);
-    transform: rotate(45deg);
-    pointer-events: none;
-  }
-  :global(.living-speech-cloud[data-side="right"]::before) {
-    left: -6px;
-    border-left: 1px solid rgba(var(--tint-rgb, 217 155 112) / 0.34);
-    border-bottom: 1px solid rgba(var(--tint-rgb, 217 155 112) / 0.34);
-  }
-  :global(.living-speech-cloud[data-side="left"]::before) {
-    right: -6px;
-    border-right: 1px solid rgba(var(--tint-rgb, 217 155 112) / 0.34);
-    border-top: 1px solid rgba(var(--tint-rgb, 217 155 112) / 0.34);
-  }
-  :global(:root[data-theme="light"] .living-speech-cloud) {
-    background: rgba(250, 248, 244, 0.88);
-    border-color: rgba(15, 23, 42, 0.14);
-    color: #181613;
-    box-shadow: 0 16px 34px rgba(15, 23, 42, 0.14);
-  }
-  :global(:root[data-theme="light"] .living-speech-cloud::before) {
-    background: rgba(250, 248, 244, 0.88);
-    border-color: rgba(15, 23, 42, 0.14);
-  }
-  :global(.speech-cloud-body) {
-    display: block;
-    width: 100%;
+    left: 50%;
+    bottom: 122px;
+    transform: translateX(-50%);
+    z-index: 28;
+    max-width: min(360px, 82vw);
+    padding: 0 6px 8px;
     border: 0;
+    border-bottom: 1px solid rgba(var(--hero-rgb) / 0.42);
     background: transparent;
-    padding: 0;
-    color: inherit;
-    text-align: left;
-    font: inherit;
+    color: var(--home-fg);
     font-size: 13.5px;
-    line-height: 1.42;
+    line-height: 1.44;
+    text-align: center;
     cursor: pointer;
   }
-  :global(.speech-cloud-text) {
-    margin: 0;
-    overflow-wrap: anywhere;
+  .home-caption.is-head-tracked {
+    bottom: auto;
+    transform: translate(-50%, -100%);
+    transition: left 90ms linear, top 90ms linear;
   }
-  :global(.speech-cloud-close) {
-    position: absolute;
-    top: 6px;
-    right: 6px;
+  .home-caption-dismiss {
+    position: fixed;
+    top: 62px;
+    right: 22px;
+    z-index: 29;
     width: 28px;
     height: 28px;
     border: 0;
-    border-radius: 8px;
+    border-radius: 999px;
     background: transparent;
-    color: var(--fg-muted, #9e978c);
+    color: var(--home-fg2);
     display: grid;
     place-items: center;
     cursor: pointer;
   }
-  :global(.speech-cloud-close:hover) {
-    background: rgba(255, 248, 240, 0.10);
-    color: var(--fg-primary, #f4f1ea);
+  .home-caption-dismiss:hover { color: var(--home-fg); }
+  .home-thinking-dots {
+    display: inline-flex;
+    gap: 5px;
+    padding: 4px 0;
   }
+  .home-thinking-dots i {
+    width: 5px;
+    height: 5px;
+    border-radius: 999px;
+    background: rgb(var(--hero-rgb));
+    animation: chat-wave 1s ease-in-out infinite;
+  }
+  .home-thinking-dots i:nth-child(2) { animation-delay: 0.15s; }
+  .home-thinking-dots i:nth-child(3) { animation-delay: 0.30s; }
 
-  /* Radial Pie Compass */
-  .radial-backdrop {
+  /* Живая звуковая волна */
+  .home-voice-wave {
+    position: fixed;
+    left: 50%;
+    bottom: 88px;
+    transform: translateX(-50%);
+    width: min(460px, 86vw);
+    height: 44px;
+    pointer-events: none;
+    z-index: 30;
+    opacity: 0;
+    transition: opacity 260ms ease;
+  }
+  .home-voice-wave.show { opacity: 1; }
+
+  /* Нижнее раскрытие (Чат / Комната) */
+  .home-bottom-overlay {
     position: fixed;
     inset: 0;
-    z-index: 70;
+    z-index: 44;
+    background: linear-gradient(180deg, transparent 0%, var(--home-fade-mid) 46%, var(--home-fade-end) 100%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    padding: 0 24px 104px;
+    animation: home-fade 220ms ease;
+  }
+
+  .home-room-stage {
+    width: min(620px, 94vw);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 20px;
+    animation: home-rise 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .home-room-tabs {
+    display: flex;
+    gap: 24px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .home-rtab {
+    position: relative;
     border: 0;
-    padding: 0;
     background: transparent;
-    cursor: default;
-  }
-  .radial-menu {
-    position: fixed;
-    width: 224px;
-    height: 224px;
-    transform: translate(-50%, -50%) scale(1);
-    z-index: 72;
-    pointer-events: auto;
-  }
-  .radial-petal {
-    position: absolute;
-    width: 74px;
-    height: 48px;
-    transform: translate(-50%, -50%);
-    border-radius: 12px;
-    border: 1px solid var(--glass-border, rgba(255, 248, 240, 0.12));
-    color: var(--fg-primary, #f4f1ea);
+    padding: 0 0 6px;
     font-size: 12px;
     font-weight: 500;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 2px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--home-fg2);
     cursor: pointer;
-    transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.15s ease, background 0.15s ease;
+    transition: color 180ms ease;
   }
-  .radial-petal-1 { left: 50%; top: 10%; }
-  .radial-petal-2 { left: 89%; top: 39%; }
-  .radial-petal-3 { left: 75%; top: 84%; }
-  .radial-petal-4 { left: 25%; top: 84%; }
-  .radial-petal-5 { left: 11%; top: 39%; }
-  .radial-petal:hover {
-    transform: translate(-50%, -50%) scale(1.08);
-    border-color: rgba(var(--tint-rgb, 217 155 112) / 0.55);
-    background: rgba(var(--tint-rgb, 217 155 112) / 0.18);
-  }
-  .radial-core {
+  .home-rtab:hover,
+  .home-rtab.on { color: var(--home-fg); }
+  .home-rtab.on::after {
+    content: "";
     position: absolute;
-    left: 50%;
-    top: 50%;
-    width: 56px;
-    height: 56px;
-    transform: translate(-50%, -50%);
-    border-radius: 999px;
-    display: grid;
-    place-items: center;
-    cursor: pointer;
-    border: 1px solid rgba(var(--tint-rgb, 217 155 112) / 0.45);
-    background: rgba(var(--tint-rgb, 217 155 112) / 0.22);
-    color: var(--fg-primary, #f4f1ea);
-    box-shadow: 0 0 28px rgba(var(--tint-rgb, 217 155 112) / 0.34);
-  }
-  .radial-core.live {
-    background: rgba(226, 92, 84, 0.32);
-    border-color: rgba(226, 92, 84, 0.65);
-  }
-
-  /* Magnetic Screen Edges (pinned to true viewport edges) */
-  .mag-edges-portal {
-    display: contents;
-  }
-  .mag-edge {
-    position: fixed;
-    z-index: 25;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .mag-edge.left { left: 0; top: 120px; bottom: 120px; width: 56px; justify-content: flex-start; padding-left: 12px; overflow: visible; }
-  .mag-edge.right { right: 0; top: 120px; bottom: 120px; width: 56px; justify-content: flex-end; padding-right: 12px; overflow: visible; }
-  .mag-edge.top { top: 0; right: 24px; left: auto; width: 220px; height: 52px; justify-content: flex-end; align-items: flex-start; padding-top: 10px; overflow: visible; }
-
-  .mag-line {
-    position: absolute;
-    border-radius: 999px;
-    background: rgba(var(--tint-rgb, 217 155 112) / 0.50);
-    box-shadow: 0 0 12px rgba(var(--tint-rgb, 217 155 112) / 0.55);
-    transition: opacity 0.2s ease;
-    pointer-events: none;
-  }
-  .mag-edge.left .mag-line { left: 6px; width: 3px; height: 52px; }
-  .mag-edge.right .mag-line { right: 6px; width: 3px; height: 52px; }
-  .mag-edge.top .mag-line { top: 8px; right: 16px; left: auto; height: 3px; width: 48px; }
-
-  .mag-rail {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding: 6px;
-    border-radius: 12px;
-    border: 1px solid var(--glass-border, rgba(255, 248, 240, 0.11));
-    opacity: 0;
-    pointer-events: none;
-    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
-  }
-  .mag-top-rail {
-    flex-direction: row;
-    align-items: center;
-    border-radius: 999px;
-    padding: 4px 6px;
-  }
-  .mag-edge.left .mag-rail { transform: translateX(-16px); }
-  .mag-edge.right .mag-rail { transform: translateX(16px); }
-  .mag-edge.top .mag-rail { transform: translateY(-16px); }
-  .mag-edge:hover .mag-rail {
-    opacity: 1;
-    pointer-events: auto;
-    transform: translate(0, 0);
-  }
-  .mag-edge:hover .mag-line { opacity: 0; }
-
-  .mag-item {
-    height: 30px;
-    padding: 0 10px;
-    border-radius: 8px;
-    border: 1px solid transparent;
-    background: transparent;
-    color: var(--fg-secondary, #cdc7bc);
-    font-size: 12px;
-    font-weight: 500;
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    cursor: pointer;
-    white-space: nowrap;
-    text-decoration: none;
-    transition: background 0.14s ease, color 0.14s ease;
-  }
-  .mag-hero { border-radius: 999px; }
-  .mag-item:hover, .mag-item.on {
-    background: rgba(255, 248, 240, 0.10);
-    color: var(--fg-primary, #f4f1ea);
-  }
-
-  /* Ghost Audio-Wave Line */
-  .ghost-wave-wrap {
-    position: fixed;
-    bottom: 18px;
     left: 0;
     right: 0;
-    margin: 0 auto;
-    width: fit-content;
-    transform: none;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 2px;
-    z-index: 26;
-    transition: bottom 240ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-  .ghost-wave-btn {
-    border: 0;
-    background: transparent;
-    padding: 4px 12px;
-    cursor: pointer;
-    border-radius: 999px;
-    transition: transform 0.18s ease;
-  }
-  .ghost-wave-btn:hover { transform: scale(1.06); }
-  .ghost-wave-canvas { display: block; width: 220px; height: 32px; }
-  .ghost-hint {
-    font-size: 11px;
-    color: var(--fg-muted, #9e978c);
-    opacity: 0.58;
-    letter-spacing: 0.02em;
-    pointer-events: none;
+    bottom: 0;
+    height: 1.5px;
+    background: rgb(var(--hero-rgb));
   }
 
-  /* Interactive floating widget inner tweaks */
-  :global(.fw-body .timer-quick-row .scen-btn) {
-    flex-direction: row;
+  .home-room-choices {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 12px 26px;
+  }
+  .home-rword {
+    border: 0;
+    background: transparent;
+    font-size: clamp(19px, 2.5vw, 26px);
+    font-weight: 450;
+    letter-spacing: -0.02em;
+    color: var(--home-fg2);
+    padding: 2px 4px;
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    transition: color 180ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+    animation: home-rise 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation-delay: var(--r-delay, 0ms);
+  }
+  .home-rword:hover { color: var(--home-fg); transform: translateY(-2px); }
+  .home-rword.on { color: var(--home-fg); font-weight: 500; }
+  .home-rdot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: rgb(var(--hero-rgb));
+    box-shadow: 0 0 10px rgb(var(--hero-rgb));
+  }
+
+  .home-room-subrow {
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: center;
-    gap: 6px;
-    padding: 10px 8px;
-    white-space: nowrap;
+    gap: 12px 20px;
+    padding-top: 8px;
+    border-top: 1px solid var(--home-sep);
+    width: min(540px, 100%);
   }
-  :global(.fw-body .fw-tools-stack) {
+  .home-vol-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .home-vol-wrap input[type="range"] {
+    width: 110px;
+    accent-color: rgb(var(--hero-rgb));
+  }
+  .home-sleep-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .home-sub-lbl {
+    font-size: 12px;
+    color: var(--home-fg2);
+  }
+  .home-mini-opt {
+    border: 0;
+    background: transparent;
+    color: var(--home-fg2);
+    font-size: 12.5px;
+    padding: 3px 6px;
+    border-radius: 6px;
+    cursor: pointer;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    transition: color 150ms ease;
+  }
+  .home-mini-opt:hover,
+  .home-mini-opt.on { color: var(--home-fg); }
+  .home-mini-opt.on { border-bottom: 1.5px solid rgb(var(--hero-rgb)); border-radius: 0; }
+  .home-mini-opt.danger { color: var(--status-danger, #e25c54); }
+  .home-mini-opt :global(.ic) { width: 14px; height: 14px; }
+
+  .home-room-active-list {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 6px;
+    width: min(400px, 100%);
   }
-  :global(.fw-body .fw-tools-stack .lounge-section-lbl) {
+  .home-active-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin: 0;
+    gap: 12px;
+    padding: 6px 4px;
+    border-bottom: 1px solid var(--home-sep);
+    font-size: 13px;
+    color: var(--home-fg);
   }
-  :global(.fw-body .fw-scenes-stack) {
+  .home-active-link {
+    color: inherit;
+    text-decoration: none;
+    flex: 1;
+  }
+  .home-active-val {
+    color: rgb(var(--hero-rgb));
+    font-weight: 500;
+  }
+
+  /* Безрамочный ЧАТ */
+  .home-chat-stage {
+    width: min(540px, 92vw);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    animation: home-rise 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .home-chat-feed {
+    max-height: min(42vh, 300px);
+    overflow-y: auto;
     display: flex;
     flex-direction: column;
     gap: 10px;
+    padding: 16px 4px 6px;
+    -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 22%, #000 100%);
+    mask-image: linear-gradient(180deg, transparent 0%, #000 22%, #000 100%);
   }
-  :global(.fw-body .fw-scenes-grid) {
-    display: grid;
-    grid-template-columns: 1fr;
+  .home-chat-line {
+    font-size: 14.5px;
+    line-height: 1.48;
+    text-align: center;
+    color: var(--home-fg);
+    overflow-wrap: anywhere;
+  }
+  .home-chat-line.user {
+    color: var(--home-fg2);
+    font-size: 13px;
+  }
+  .home-chat-line.error {
+    color: var(--status-danger, #e25c54);
+    font-size: 13px;
+  }
+  .home-chat-form {
+    display: flex;
+    align-items: center;
     gap: 8px;
+    border-bottom: 1px solid rgba(var(--hero-rgb) / 0.5);
+    padding-bottom: 6px;
   }
-  @container (min-width: 440px) {
-    :global(.fw-body .fw-scenes-grid) {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
+  .home-chat-form input[type="text"],
+  .home-chat-form input {
+    flex: 1;
+    min-width: 0;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    padding: 8px 4px;
+    font-size: 15.5px;
+    text-align: center;
+    color: var(--home-fg);
+    outline: none !important;
+    -webkit-appearance: none;
+    appearance: none;
   }
-  :global(.fw-body .fw-chat-inner) {
-    height: 100%;
-    min-height: 0;
+  .home-chat-form input::placeholder { color: var(--home-fg2); }
+  .home-chat-send {
+    width: 32px;
+    height: 32px;
     border: 0;
-    border-radius: 0;
-    box-shadow: none;
     background: transparent;
+    color: var(--home-fg2);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
   }
-  :global(.orbital-quick-form) {
-    position: relative;
-    z-index: 32;
-  }
-  :global(.orbital-quick-form.is-floating) {
+  .home-chat-send:not(:disabled):hover { color: var(--home-fg); }
+  .home-chat-send:disabled { opacity: 0.35; cursor: default; }
+
+  /* 3 живые анимированные кнопки снизу */
+  .home-dock {
     position: fixed;
-    bottom: 24px;
-    left: 0;
-    right: 0;
-    margin: 0 auto;
-    width: min(92vw, 480px);
-    max-width: 480px;
-    transform: none;
-    z-index: 38;
-    transition: bottom 240ms cubic-bezier(0.22, 1, 0.36, 1);
+    bottom: calc(22px + env(safe-area-inset-bottom));
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 62;
+    display: flex;
+    align-items: center;
+    gap: 34px;
+    transition: opacity 220ms ease, transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
   }
-  :global(.orbital-quick-form.is-floating.dock-lifted) {
-    bottom: 88px;
+  :global(#app.gallery-open) .home-dock,
+  :global(#app.gallery-open) .home-live-whisper {
+    opacity: 0;
+    pointer-events: none;
   }
 
-  @media (max-width: 860px) {
-    .ghost-wave-wrap {
-      bottom: 72px;
+  .home-act {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 14px 6px;
+    border: 0;
+    background: transparent;
+    color: var(--home-fg2);
+    cursor: pointer;
+    transition: color 200ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .home-act:hover { color: var(--home-fg); transform: translateY(-2px); }
+  .home-act:active { transform: scale(0.92); }
+  .home-act.on { color: var(--home-fg); }
+  .home-act::before {
+    content: "";
+    position: absolute;
+    left: 50%;
+    bottom: -6px;
+    width: 68px;
+    height: 22px;
+    transform: translateX(-50%) scale(0.5);
+    border-radius: 999px;
+    background: radial-gradient(ellipse, rgba(var(--hero-rgb) / 0.44) 0%, transparent 72%);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 260ms ease, transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .home-act.on::before { opacity: 1; transform: translateX(-50%) scale(1.1); }
+  .home-act.live::before {
+    background: radial-gradient(ellipse, rgba(226, 92, 84, 0.5) 0%, transparent 72%);
+    opacity: 1;
+    transform: translateX(-50%) scale(1.25);
+  }
+  .home-act-label {
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }
+  .home-act:hover .home-act-label,
+  .home-act.on .home-act-label {
+    letter-spacing: 0.07em;
+  }
+
+  /* ЧАТ: 3 живые точки */
+  .ic-chat { width: 28px; height: 22px; display: flex; align-items: center; justify-content: center; gap: 4.5px; }
+  .ic-chat i { width: 5px; height: 5px; border-radius: 999px; background: currentColor; transition: all 240ms cubic-bezier(0.22, 1, 0.36, 1); }
+  .home-act-chat:hover .ic-chat i:nth-child(1) { transform: translateY(-3px); }
+  .home-act-chat:hover .ic-chat i:nth-child(2) { transform: translateY(1px); }
+  .home-act-chat:hover .ic-chat i:nth-child(3) { transform: translateY(-2px); }
+  .home-act-chat.on .ic-chat i {
+    background: rgb(var(--hero-rgb));
+    box-shadow: 0 0 10px rgba(var(--hero-rgb) / 0.8);
+    animation: chat-wave 1.1s ease-in-out infinite;
+  }
+  .home-act-chat.on .ic-chat i:nth-child(2) { animation-delay: 0.16s; }
+  .home-act-chat.on .ic-chat i:nth-child(3) { animation-delay: 0.32s; }
+
+  /* ГОЛОС: 5 полос эквалайзера */
+  .ic-voice { width: 30px; height: 22px; display: flex; align-items: center; justify-content: center; gap: 3px; }
+  .ic-voice i { width: 2.5px; border-radius: 999px; background: currentColor; transition: all 220ms cubic-bezier(0.22, 1, 0.36, 1); }
+  .ic-voice i:nth-child(1) { height: 7px; }
+  .ic-voice i:nth-child(2) { height: 14px; }
+  .ic-voice i:nth-child(3) { height: 20px; }
+  .ic-voice i:nth-child(4) { height: 12px; }
+  .ic-voice i:nth-child(5) { height: 6px; }
+  .home-act-voice:hover .ic-voice i { animation: eq-hover 0.9s ease-in-out infinite alternate; }
+  .home-act-voice.live { color: var(--status-danger, #e25c54); }
+  .home-act-voice.live .ic-voice i {
+    background: var(--status-danger, #e25c54);
+    box-shadow: 0 0 10px rgba(226, 92, 84, 0.7);
+    animation: eq-live 0.46s ease-in-out infinite alternate;
+  }
+  .home-act-voice.live .ic-voice i:nth-child(2) { animation-delay: 0.08s; }
+  .home-act-voice.live .ic-voice i:nth-child(3) { animation-delay: 0.16s; }
+
+  /* КОМНАТА: 4 точки → ромб-компас */
+  .ic-room { position: relative; width: 22px; height: 22px; transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1); }
+  .ic-room i { position: absolute; width: 5.5px; height: 5.5px; border-radius: 1.5px; background: currentColor; transition: all 320ms cubic-bezier(0.22, 1, 0.36, 1); }
+  .ic-room i:nth-child(1) { top: 2px; left: 2px; }
+  .ic-room i:nth-child(2) { top: 2px; right: 2px; }
+  .ic-room i:nth-child(3) { bottom: 2px; left: 2px; }
+  .ic-room i:nth-child(4) { bottom: 2px; right: 2px; }
+  .home-act-room:hover .ic-room,
+  .home-act-room.on .ic-room { transform: rotate(45deg) scale(1.08); }
+  .home-act-room.on .ic-room i {
+    background: rgb(var(--hero-rgb));
+    box-shadow: 0 0 9px rgba(var(--hero-rgb) / 0.78);
+    border-radius: 999px;
+  }
+
+  @keyframes chat-wave { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px) scale(1.16); } }
+  @keyframes eq-hover { from { transform: scaleY(0.65); } to { transform: scaleY(1.15); } }
+  @keyframes eq-live { from { height: 5px; } to { height: 22px; } }
+  @keyframes home-fade { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes home-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }
+
+  @media (max-width: 640px) {
+    .home-dock { gap: 22px; }
+    .home-actor-wrap.stage-lifted {
+      transform: translateY(-88px) scale(0.84);
     }
+    .home-bottom-overlay { padding: 0 18px 98px; }
+    .home-room-choices { gap: 10px 18px; }
+    .home-live-whisper { top: 20px; right: 16px; font-size: 12px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .home-act-chat.on .ic-chat i,
+    .home-act-voice.live .ic-voice i,
+    .home-thinking-dots i { animation: none !important; }
   }
 </style>
