@@ -4617,14 +4617,12 @@ body.hearth-lit {
 }
 
 .app.orbital-shell.gallery-open .stage-column {
-  filter: blur(12px) saturate(0.85);
-  transform: scale(0.985);
-  opacity: 0.42;
+  opacity: 0.24;
   pointer-events: none;
-  transition: filter 360ms var(--ease-spring), transform 420ms var(--ease-spring), opacity 320ms ease;
+  transition: opacity 180ms ease;
 }
 .app.orbital-shell .stage-column {
-  transition: filter 320ms var(--ease-spring), transform 360ms var(--ease-spring), opacity 280ms ease;
+  transition: opacity 180ms ease;
 }
 
 .gallery-nav {
@@ -4635,13 +4633,13 @@ body.hearth-lit {
   flex-direction: column;
   justify-content: center;
   padding: 80px clamp(28px, 10vw, 120px) 92px;
-  background: rgba(14, 13, 11, 0.72);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
-  backdrop-filter: blur(18px) saturate(140%);
+  background: rgba(14, 13, 11, 0.86);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
   animation: gal-fade 220ms ease;
 }
 :root[data-theme="light"] .gallery-nav {
-  background: rgba(243, 240, 232, 0.84);
+  background: rgba(243, 240, 232, 0.92);
 }
 .gal-links {
   display: flex;

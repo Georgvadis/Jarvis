@@ -565,7 +565,7 @@
             speechText={lastAnswer.text}
             {mouthLevel}
             {speakerEmotion}
-            size={isMobile ? 186 : 256}
+            size={isMobile ? 168 : 220}
             title={isTalking ? "Остановить" : "Нажмите, чтобы поговорить"}
             onclick={toggleTalk}
           />
@@ -869,6 +869,7 @@
     right: -10%;
     bottom: 0;
     height: 34%;
+    contain: strict;
     background: linear-gradient(180deg, transparent 0%, rgba(var(--hero-rgb) / 0.04) 2%, rgba(24, 22, 20, 0.65) 3%, rgba(15, 14, 13, 0.92) 100%);
     border-top: 1px solid var(--home-sep);
     pointer-events: none;
@@ -885,7 +886,7 @@
       linear-gradient(to right, rgba(255, 248, 240, 0.045) 1px, transparent 1px),
       linear-gradient(to bottom, rgba(255, 248, 240, 0.045) 1px, transparent 1px);
     background-size: 72px 44px;
-    transform: perspective(360px) rotateX(62deg) scale(1.8);
+    transform: perspective(420px) rotateX(58deg) scale(1.22);
     transform-origin: center top;
     opacity: 0.7;
   }
@@ -933,19 +934,18 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: transform 380ms cubic-bezier(0.22, 1, 0.36, 1), opacity 320ms ease;
+    transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
     will-change: transform;
   }
   .home-actor-wrap.stage-lifted {
-    transform: translateY(-64px) scale(0.92);
-    opacity: 0.82;
+    transform: translate3d(0, -48px, 0) scale(0.94);
   }
   .home-orb-center {
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 16px;
-    transform: translateY(-18px);
+    transform: translateY(-26px);
   }
   .home-hero-name {
     font-size: 13px;

@@ -496,8 +496,8 @@
             targetY = anchorY - boxH * 0.12;
             dist = boxH * 1.04;
           } else if (mode === "full") {
-            targetY = boxCenter.y + boxH * (fullStageRef ? -0.03 : 0.12);
-            dist = boxH * (fullStageRef ? 2.16 : 2.18);
+            targetY = boxCenter.y + boxH * (fullStageRef ? 0.02 : 0.12);
+            dist = boxH * (fullStageRef ? 2.68 : 2.28);
           }
           currentCamDist = Math.max(0.60, dist * userZoom);
           camera.position.set(0, targetY + 0.02, anchorZ + currentCamDist);
