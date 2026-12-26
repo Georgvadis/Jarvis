@@ -9,6 +9,7 @@
   import { createProfile, profilePayload } from "./profileDraft.js";
   import { availableEngines } from "./ProfileBrain/options.js";
   import ProfileBasics from "./ProfileBasics/ProfileBasics.svelte";
+  import Profile3D from "./Profile3D/Profile3D.svelte";
   import ProfileBrain from "./ProfileBrain/ProfileBrain.svelte";
   import ProfileLighting from "./ProfileLighting/ProfileLighting.svelte";
   import ProfileVoice from "./ProfileVoice/ProfileVoice.svelte";
@@ -36,8 +37,8 @@
   let dirty = $state(false);
   let working = $state("");
   let confirmDelete = $state(false);
-  let activeTab = $state("persona"); // persona | voice | brain | lighting
-  let camFrame = $state("full"); // head | waist | full
+  let activeTab = $state("persona"); // persona | model | voice | brain | lighting
+  let camFrame = $state(untrack(() => initial.avatar_3d_frame || resolveAvatar3DMeta(initial)?.frame || "waist")); // portrait | waist | full
   let revision = 0;
   let basics = $state();
   let brain = $state();
@@ -96,9 +97,9 @@
 
   function selectTab(tab) {
     activeTab = tab;
-    if (tab === "voice") camFrame = "head";
+    if (tab === "voice") camFrame = "portrait";
     else if (tab === "brain") camFrame = "waist";
-    else camFrame = "full";
+    else if (tab === "model" && profile.avatar_3d_frame) camFrame = profile.avatar_3d_frame;
   }
 
   function mark() {
@@ -224,7 +225,7 @@
   <section class="gs-stage" aria-label="Предпросмотр персонажа">
     <div class="gs-rim-glow" aria-hidden="true"></div>
 
-    <div class="gs-rig" class:frame-head={camFrame === "head"} class:frame-waist={camFrame === "waist"} class:frame-full={camFrame === "full"}>
+    <div class="gs-rig" class:frame-head={camFrame === "portrait"} class:frame-waist={camFrame === "waist"} class:frame-full={camFrame === "full"}>
       {#if preview3d?.enabled && !previewFailed}
         <div class="gs-model-wrap">
           {#key `${profile.id}:${preview3d.url || ""}:${preview3d.updatedAt || 0}`}
@@ -251,7 +252,7 @@
     </div>
 
     <div class="gs-cam-bar" role="group" aria-label="Ракурс камеры">
-      <button type="button" class="gs-cam-btn" class:on={camFrame === "head"} onclick={() => { camFrame = "head"; }}>Лицо</button>
+      <button type="button" class="gs-cam-btn" class:on={camFrame === "portrait"} onclick={() => { camFrame = "portrait"; }}>Лицо</button>
       <button type="button" class="gs-cam-btn" class:on={camFrame === "waist"} onclick={() => { camFrame = "waist"; }}>Пояс</button>
       <button type="button" class="gs-cam-btn" class:on={camFrame === "full"} onclick={() => { camFrame = "full"; }}>Рост</button>
     </div>
@@ -276,7 +277,16 @@
       </div>
 
       <div class="gs-title-row">
-        <h1>{profile.name || (isNew ? "Новый герой" : savedName)}</h1>
+        <input
+          id="p-name"
+          class="gs-name-input"
+          type="text"
+          maxlength="40"
+          value={profile.name}
+          placeholder={isNew ? "Новый герой" : "Имя персонажа"}
+          aria-label="Имя ассистента"
+          oninput={(e) => edit("name", e.currentTarget.value)}
+        />
         {#if !isNew}
           {#if active}
             <span class="gs-active-pill"><span class="gs-dot" aria-hidden="true"></span>Активен</span>
@@ -287,13 +297,21 @@
           {/if}
         {/if}
       </div>
-      {#if roleLine}
-        <p class="gs-role">{roleLine}</p>
-      {/if}
+      <input
+        id="p-tagline"
+        class="gs-role-input"
+        type="text"
+        maxlength="120"
+        value={profile.tagline || ""}
+        placeholder="Роль · откуда персонаж"
+        aria-label="Короткое описание"
+        oninput={(e) => edit("tagline", e.currentTarget.value)}
+      />
     </header>
 
     <nav class="gs-tabs" role="tablist" aria-label="Разделы настройки">
-      <button type="button" role="tab" aria-selected={activeTab === "persona"} class="gs-tab" class:on={activeTab === "persona"} onclick={() => selectTab("persona")}>Образ</button>
+      <button type="button" role="tab" aria-selected={activeTab === "persona"} class="gs-tab" class:on={activeTab === "persona"} onclick={() => selectTab("persona")}>Личность</button>
+      <button type="button" role="tab" aria-selected={activeTab === "model"} class="gs-tab" class:on={activeTab === "model"} onclick={() => selectTab("model")}>3D</button>
       <button type="button" role="tab" aria-selected={activeTab === "voice"} class="gs-tab" class:on={activeTab === "voice"} onclick={() => selectTab("voice")}>Голос</button>
       <button type="button" role="tab" aria-selected={activeTab === "brain"} class="gs-tab" class:on={activeTab === "brain"} onclick={() => selectTab("brain")}>Разум</button>
       <button type="button" role="tab" aria-selected={activeTab === "lighting"} class="gs-tab" class:on={activeTab === "lighting"} onclick={() => selectTab("lighting")}>Свет</button>
@@ -306,15 +324,28 @@
           name: initial.name,
           tagline: initial.tagline,
           avatar: initial.avatar,
-          avatar_3d_url: initial.avatar_3d_url || "",
-          avatar_3d_frame: initial.avatar_3d_frame || "",
-          avatar_3d_toon: initial.avatar_3d_toon !== false,
-          avatar_3d_roam: initial.avatar_3d_roam !== false,
           color: initial.color,
           prompt: initial.prompt,
           wake_profile: initial.wake_profile || "",
           reply_style: initial.reply_style || "",
         }} {promptText} onedit={edit} onprompt={editPromptText} />
+      </div>
+      <div class:hidden={activeTab !== "model"}>
+        {#if initial.id || profile.id}
+          <Profile3D
+            initial={{
+              id: profile.id || initial.id,
+              avatar_3d_url: profile.avatar_3d_url || "",
+              avatar_3d_frame: profile.avatar_3d_frame || "",
+              avatar_3d_toon: profile.avatar_3d_toon !== false,
+              avatar_3d_roam: profile.avatar_3d_roam !== false,
+            }}
+            onedit={edit}
+            onFrameChange={(frame) => { camFrame = frame; }}
+          />
+        {:else}
+          <p class="gs-empty-note">Сначала сохраните персонажа, чтобы загрузить 3D-модель.</p>
+        {/if}
       </div>
       <div class:hidden={activeTab !== "voice"}>
         <ProfileVoice bind:this={voice} initial={{
@@ -484,40 +515,42 @@
     flex-direction: column;
     min-height: 0;
     min-width: 0;
-    padding: 24px 28px 18px;
+    padding: 22px 32px 18px;
     border-left: 1px solid var(--glass-sep);
-    background: rgba(18, 17, 15, 0.82);
+    background: rgba(20, 18, 16, 0.90);
     -webkit-backdrop-filter: blur(18px);
     backdrop-filter: blur(18px);
     z-index: 20;
   }
   :global(:root[data-theme="light"]) .gs-inspector {
-    background: rgba(248, 245, 239, 0.90);
+    background: rgba(248, 246, 240, 0.94);
   }
 
   .gs-head {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    margin-bottom: 16px;
+    gap: 6px;
+    margin-bottom: 18px;
   }
   .gs-head-top {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
+    margin-bottom: 10px;
   }
   .gs-back {
-    font-size: 12.5px;
-    color: var(--fg-muted);
+    font-size: 13px;
+    color: var(--fg-secondary);
     text-decoration: none;
+    transition: color 150ms ease;
   }
   .gs-back:hover { color: var(--fg-primary); }
   .gs-confirm {
     display: inline-flex;
     align-items: center;
     gap: 10px;
-    font-size: 12px;
+    font-size: 12.5px;
     color: var(--fg-secondary);
   }
 
@@ -527,25 +560,59 @@
     justify-content: space-between;
     gap: 12px;
   }
-  .gs-title-row h1 {
-    margin: 0;
-    font-size: 24px;
-    font-weight: 500;
-    letter-spacing: -0.02em;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .gs-name-input {
+    flex: 1;
+    min-width: 0;
+    width: 100%;
+    border: 0 !important;
+    border-bottom: 1px solid transparent !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    padding: 0 0 2px !important;
+    font-size: 28px;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+    line-height: 1.15;
+    color: var(--fg-primary);
+    outline: none;
+    transition: border-color 160ms ease;
   }
-  .gs-role {
+  .gs-name-input:hover { border-bottom-color: var(--glass-sep) !important; }
+  .gs-name-input:focus { border-bottom-color: rgb(var(--hero-rgb)) !important; }
+  .gs-role-input {
+    width: 100%;
+    border: 0 !important;
+    border-bottom: 1px solid transparent !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    padding: 0 0 4px !important;
+    font-size: 14px;
+    color: var(--fg-secondary);
+    outline: none;
+    transition: border-color 160ms ease, color 160ms ease;
+  }
+  .gs-role-input::placeholder { color: var(--fg-muted); }
+  .gs-role-input:hover { border-bottom-color: var(--glass-sep) !important; }
+  .gs-role-input:focus {
+    border-bottom-color: rgb(var(--hero-rgb)) !important;
+    color: var(--fg-primary);
+  }
+  .gs-empty-note {
     margin: 0;
-    font-size: 12.5px;
+    padding: 12px 0;
+    font-size: 13.5px;
+    line-height: 1.5;
     color: var(--fg-muted);
   }
   .gs-active-pill {
+    flex-shrink: 0;
     display: inline-flex;
     align-items: center;
     gap: 6px;
     font-size: 12px;
+    font-weight: 500;
     color: var(--fg-secondary);
     white-space: nowrap;
   }
@@ -564,34 +631,37 @@
     font-weight: 500;
     color: var(--fg-secondary);
     cursor: pointer;
+    flex-shrink: 0;
   }
   .gs-act-link:hover { color: var(--fg-primary); }
   .gs-act-link.primary {
     color: var(--fg-primary);
     border-bottom: 1.5px solid rgb(var(--hero-rgb));
   }
-  .gs-act-link.danger { color: var(--status-danger, #e25c54); opacity: 0.85; }
+  .gs-act-link.danger { color: var(--status-danger, #e25c54); opacity: 0.82; }
   .gs-act-link.danger:hover { opacity: 1; }
 
   .gs-tabs {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 4px;
+    display: flex;
+    align-items: center;
+    gap: 20px;
     border-bottom: 1px solid var(--glass-sep);
-    margin-bottom: 18px;
+    margin-bottom: 24px;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
+  .gs-tabs::-webkit-scrollbar { display: none; }
   .gs-tab {
     position: relative;
     border: 0;
     background: transparent;
-    padding: 0 0 10px;
-    font-size: 11.5px;
+    padding: 0 0 11px;
+    font-size: 13px;
     font-weight: 500;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
     color: var(--fg-muted);
+    white-space: nowrap;
     cursor: pointer;
-    transition: color 150ms ease;
+    transition: color 160ms ease;
   }
   .gs-tab:hover,
   .gs-tab.on { color: var(--fg-primary); }
@@ -601,7 +671,8 @@
     left: 0;
     right: 0;
     bottom: -1px;
-    height: 1.5px;
+    height: 2px;
+    border-radius: 2px;
     background: rgb(var(--hero-rgb));
   }
 
@@ -610,17 +681,12 @@
     min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
-    padding-right: 6px;
-    padding-bottom: 24px;
+    padding-right: 4px;
+    padding-bottom: 28px;
   }
 
   /* Modernize legacy nested boxes inside inspector into clean frameless hairline sections */
   .gs-body :global(.card),
-  .gs-body :global(.sheet-banner),
-  .gs-body :global(.sheet-3d),
-  .gs-body :global(.sheet-grimoire),
-  .gs-body :global(.sheet-wake),
-  .gs-body :global(.sheet-rhythm),
   .gs-body :global(.led-stage),
   .gs-body :global(.led-tabs),
   .gs-body :global(.led-palette),
@@ -636,19 +702,18 @@
     box-shadow: none !important;
     padding-inline: 0 !important;
   }
-  .gs-body :global(.sheet-banner),
-  .gs-body :global(.sheet-3d),
-  .gs-body :global(.sheet-grimoire),
+  .gs-body :global(#profile-lighting > h2) {
+    display: none;
+  }
   .gs-body :global(.led-stage),
   .gs-body :global(.led-palette),
   .gs-body :global(.ot-sat) {
     border-bottom: 1px solid var(--glass-sep) !important;
-    padding-bottom: 16px !important;
-    margin-bottom: 14px !important;
+    padding-bottom: 18px !important;
+    margin-bottom: 16px !important;
   }
   .gs-body :global(input[type="text"]),
-  .gs-body :global(input[type="url"]),
-  .gs-body :global(textarea) {
+  .gs-body :global(input[type="url"]) {
     background: transparent !important;
     border: 0 !important;
     border-bottom: 1px solid var(--glass-border) !important;
@@ -657,11 +722,9 @@
     padding-inline: 0 !important;
   }
   .gs-body :global(input[type="text"]:focus),
-  .gs-body :global(input[type="url"]:focus),
-  .gs-body :global(textarea:focus) {
+  .gs-body :global(input[type="url"]:focus) {
     border-bottom-color: rgb(var(--hero-rgb)) !important;
   }
-  .gs-body :global(.sheet-tone-chip),
   .gs-body :global(.ot-pill),
   .gs-body :global(.ot-model-btn) {
     border-radius: 6px !important;
@@ -722,6 +785,6 @@
       border-top: 1px solid var(--glass-sep);
       padding: 14px 18px 14px;
     }
-    .gs-title-row h1 { font-size: 20px; }
+    .gs-name-input { font-size: 22px; }
   }
 </style>
