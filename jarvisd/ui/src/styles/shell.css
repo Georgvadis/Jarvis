@@ -4555,13 +4555,15 @@ body.hearth-lit {
   padding: 64px 24px 88px;
 }
 .app.orbital-shell.is-home .stage-surface.view,
-.app.orbital-shell .stage-surface.view:has(> .home-stage) {
+.app.orbital-shell .stage-surface.view:has(> .home-stage),
+.app.orbital-shell .stage-surface.view:has(> .game-studio) {
   padding: 0;
   border: 0;
   border-radius: 0;
 }
 .app.orbital-shell.is-home .stage-surface.view > .home-stage,
-.app.orbital-shell .stage-surface.view > .home-stage {
+.app.orbital-shell .stage-surface.view > .home-stage,
+.app.orbital-shell .stage-surface.view > .game-studio {
   max-width: none;
   margin: 0;
 }

@@ -1,7 +1,6 @@
 <script>
   import { onMount, untrack } from "svelte";
   import { goto } from "$app/navigation";
-  import AssistantsNav from "#components/Shell/AssistantsNav.svelte";
   import AvatarModel3D from "#components/AvatarOrb3D/AvatarModel3D.svelte";
   import { onAvatar3DChange, resolveAvatar3DMeta } from "#helpers/avatar3d.js";
   import { api, icon, setDirty, toast } from "#helpers/core.js";
@@ -14,12 +13,22 @@
   import ProfileLighting from "./ProfileLighting/ProfileLighting.svelte";
   import ProfileVoice from "./ProfileVoice/ProfileVoice.svelte";
 
+  const COLOR_RGB = {
+    1: "217 155 112",
+    2: "148 214 176",
+    3: "226 184 109",
+    4: "235 158 150",
+    5: "156 196 242",
+    6: "192 174 236",
+  };
+
   let { base, isNew } = $props();
   const initial = createProfile(untrack(() => base), S);
   const active = initial.id === S.active;
   const engines = availableEngines();
   const controller = new AbortController();
   const { signal } = controller;
+
   let profile = $state({ ...initial, led: { ...initial.led } });
   let savedName = $state(initial.name);
   let promptText = $state(untrack(() => (S.prompts || []).find((p) => p.id === initial.prompt)?.text || ""));
@@ -27,60 +36,55 @@
   let dirty = $state(false);
   let working = $state("");
   let confirmDelete = $state(false);
-  let openNode = $state(isNew ? "persona" : "");
+  let activeTab = $state("persona"); // persona | voice | brain | lighting
+  let camFrame = $state("full"); // head | waist | full
   let revision = 0;
   let basics = $state();
   let brain = $state();
   let voice = $state();
   let avatar3dTick = $state(0);
   let previewFailed = $state(false);
+
   let preview3d = $derived.by(() => {
     void avatar3dTick;
     return resolveAvatar3DMeta(profile);
   });
 
+  let ttsProvider = $derived(
+    profile.engine === "classic"
+      ? profile.tts_engine
+      : profile.engine === "eleven_realtime"
+        ? "elevenlabs"
+        : profile.engine
+  );
+  let engineReady = $derived(engines.some(({ id }) => id === profile.engine));
+  let initialLetter = $derived(((profile.name || "?").trim()[0] || "?").toUpperCase());
+  let ledEnabled = $derived(S.settings.led?.enabled !== false);
+  let ledHex = $derived.by(() => {
+    const raw = String(profile.led?.color || "").trim();
+    return /^#[a-f\d]{6}$/i.test(raw) ? raw : "";
+  });
+  let heroRgb = $derived.by(() => {
+    if (ledHex) {
+      const n = parseInt(ledHex.slice(1), 16);
+      return `${(n >> 16) & 255} ${(n >> 8) & 255} ${n & 255}`;
+    }
+    return COLOR_RGB[Number(profile.color || 1)] || COLOR_RGB[1];
+  });
+  let roleLine = $derived((profile.tagline || "").trim());
+
   onMount(() => {
-    return onAvatar3DChange((pid) => {
+    const off = onAvatar3DChange((pid) => {
       if (!pid || pid === profile.id) {
         previewFailed = false;
         avatar3dTick += 1;
       }
     });
+    return () => {
+      off();
+      controller.abort();
+    };
   });
-  let ttsProvider = $derived(profile.engine === "classic" ? profile.tts_engine : profile.engine === "eleven_realtime" ? "elevenlabs" : profile.engine);
-  let engineReady = $derived(engines.some(({ id }) => id === profile.engine));
-  let initialLetter = $derived((profile.name || "?").trim()[0] || "?");
-  let arcTagline = $derived.by(() => {
-    const raw = (profile.tagline || "").trim();
-    if (!raw) return "";
-    return raw.length > 38 ? raw.slice(0, 37).trimEnd() + "…" : raw;
-  });
-  let llmSummary = $derived.by(() => {
-    if (profile.engine === "classic") {
-      const map = { ollama: "Локальный ИИ", openai: "OpenAI", chatgpt: "ChatGPT", gemini: "Google Gemini", grok: "xAI Grok" };
-      const k = profile.llm_engine || profile.llm_plugin || "";
-      return map[k] || k || "Авто";
-    }
-    return ({ openai: "GPT-Live", live: "GPT-Live", gemini: "Gemini Live", chatgpt: "ChatGPT Live", grok: "Grok Voice", eleven_realtime: "ElevenLabs Live" })[profile.engine] || "Голосовой движок";
-  });
-  let voiceSummary = $derived(`${profile.volume ?? 85}% · ${Number(profile.tts_speed || 1).toFixed(1)}x`);
-  let ledEnabled = $derived(S.settings.led?.enabled !== false);
-  let wingSide = $derived(openNode === "persona" || openNode === "voice" ? "left" : openNode ? "right" : "");
-  const NODE_TITLES = {
-    persona: "Образ и характер",
-    brain: "Интеллект",
-    voice: "Голос",
-    lighting: "Подсветка",
-  };
-  const NODE_ICONS = {
-    persona: "sparkles",
-    brain: "cpu",
-    voice: "voice",
-    lighting: "sun",
-  };
-  const NODE_ORDER = ["persona", "brain", "voice", "lighting"];
-
-  onMount(() => () => controller.abort());
 
   $effect(() => {
     const section = voice;
@@ -89,6 +93,13 @@
     const ready = engineReady;
     if (section) untrack(() => section.configure(engine, provider, ready, engines.length > 0));
   });
+
+  function selectTab(tab) {
+    activeTab = tab;
+    if (tab === "voice") camFrame = "head";
+    else if (tab === "brain") camFrame = "waist";
+    else camFrame = "full";
+  }
 
   function mark() {
     revision++;
@@ -140,7 +151,6 @@
       const trimmedName = profile.name.trim();
       const trimmedPrompt = promptText.trim();
       if (!trimmedName) throw new Error("Укажите имя ассистента");
-      // Сначала валидируем профиль (profilePayload может бросить ошибку), чтобы не создавать висячий промпт.
       const draftPayload = profilePayload($state.snapshot(profile), brain.getValues());
       if (trimmedPrompt && (promptEdited || isNew)) {
         const sharedByOther = Boolean(
@@ -204,187 +214,100 @@
       if (signal.aborted) return;
       clearDirty();
       toast("Удалено");
-      await goto("/", { replaceState: true });
+      await goto("/assistants", { replaceState: true });
     });
   }
 </script>
 
-<svelte:window onkeydown={(e) => { if (e.key === "Escape" && openNode && !isNew) openNode = ""; }} />
+<div class="game-studio" style:--hero-rgb={heroRgb}>
+  <!-- Левая сцена: живой 3D-персонаж или портрет с наездом камеры и LED-кольцом -->
+  <section class="gs-stage" aria-label="Предпросмотр персонажа">
+    <div class="gs-rim-glow" aria-hidden="true"></div>
 
-<AssistantsNav current={isNew ? "p:new" : "p:" + initial.id} />
-
-<div class="forge-layout" class:editing={Boolean(openNode)} class:side-left={wingSide === "left"} class:side-right={wingSide === "right"}>
-  <svg class="ot-fan-rays right" class:show={wingSide === "right"} viewBox="0 0 1120 620" preserveAspectRatio="none" aria-hidden="true">
-    {#if openNode === "brain"}
-      <path d="M 330 310 C 390 310, 392 175, 446 175" class="ot-ray-live" />
-      <path d="M 330 310 C 385 310, 398 290, 446 290" class="ot-ray-live ot-ray-strong" />
-      <path d="M 330 310 C 390 310, 392 405, 446 405" class="ot-ray-live" />
-    {:else}
-      <path d="M 330 310 C 385 310, 405 310, 456 310" class="ot-ray-live ot-ray-strong" />
-    {/if}
-  </svg>
-  <svg class="ot-fan-rays left" class:show={wingSide === "left"} viewBox="0 0 1120 620" preserveAspectRatio="none" aria-hidden="true">
-    <path d="M 790 310 C 735 310, 715 310, 664 310" class="ot-ray-live ot-ray-strong" />
-  </svg>
-  <section class="forge-stage" aria-label="Сборка ассистента">
-    <svg class="forge-rays" viewBox="0 0 760 520" preserveAspectRatio="none" aria-hidden="true">
-      <line x1="380" y1="260" x2="128" y2="108" stroke="rgba(217,155,112,0.28)" stroke-dasharray="4 6" />
-      <line x1="380" y1="260" x2="632" y2="108" stroke="rgba(217,155,112,0.28)" stroke-dasharray="4 6" />
-      <line x1="380" y1="260" x2="128" y2="412" stroke="rgba(217,155,112,0.28)" stroke-dasharray="4 6" />
-      <line x1="380" y1="260" x2="632" y2="412" stroke="rgba(217,155,112,0.28)" stroke-dasharray="4 6" />
-    </svg>
-
-    <div class="forge-orb-core">
-      <div class="forge-sphere-wrap" class:interactive={!isNew && Boolean(openNode) && !preview3d?.enabled}>
-        {#if arcTagline}
-          <svg class="forge-astrolabe-svg" viewBox="0 0 232 232" aria-hidden="true">
-            <defs>
-              <path id="forge-tagline-arc" d="M 18,116 A 98,98 0 1,1 214,116" />
-            </defs>
-            <text class="forge-astrolabe-text">
-              <textPath href="#forge-tagline-arc" startOffset="50%" text-anchor="middle">{arcTagline.toUpperCase()}</textPath>
-            </text>
-          </svg>
-        {/if}
-        {#if preview3d?.enabled && !previewFailed}
-          <div id="pav" class="persona-orb-stage persona-stage-3d" class:active={active}>
-            <span class="persona-orb-ring" aria-hidden="true"></span>
-            <div class="forge-stage-3d">
-              {#key `${profile.id}:${preview3d.url || ""}:${preview3d.updatedAt || 0}`}
-                <AvatarModel3D
-                  {profile}
-                  orbState="idle"
-                  size={240}
-                  meta={preview3d}
-                  roam={false}
-                  onerror={() => { previewFailed = true; }}
-                />
-              {/key}
-            </div>
-          </div>
-        {:else}
-          <span id="pav" class="persona-orb-stage" class:active={active}>
-            <span class="persona-orb-ring" aria-hidden="true"></span>
-            <span class={"persona-orb-sphere c" + (profile.color || 1)}>
-              {#if profile.avatar}
-                <img class="persona-cover-img" src={profile.avatar} alt={profile.name || savedName} />
-              {:else}
-                <span class="persona-monogram" aria-hidden="true">{initialLetter}</span>
-              {/if}
-              <span class="orb3d-glass-dome" aria-hidden="true"></span>
-            </span>
-          </span>
-        {/if}
-        {#if !isNew && openNode && !(preview3d?.enabled && !previewFailed)}
-          <button type="button" class="forge-sphere-hit" title="Ко всем аспектам"
-            aria-label="Вернуться ко всем аспектам" onclick={() => { openNode = ""; }}></button>
-        {/if}
-      </div>
-
-      <div class="forge-orb-below">
-        <div class="forge-identity">
-          <h1>{profile.name || (isNew ? "Новый ассистент" : savedName)}</h1>
-          <p class="forge-status">
-            {#if isNew}
-              <span>Профиль ассистента</span>
-            {:else if active}
-              <span class="sdot ok"></span><span>Активен</span>
-            {:else}
-              <span>Не активен</span>
-            {/if}
-          </p>
-          {#if !isNew}
-            <span class="forge-hint" class:hidden-fade={Boolean(openNode)} aria-hidden={Boolean(openNode)}>Нажми на любой узел вокруг сферы</span>
+    <div class="gs-rig" class:frame-head={camFrame === "head"} class:frame-waist={camFrame === "waist"} class:frame-full={camFrame === "full"}>
+      {#if preview3d?.enabled && !previewFailed}
+        <div class="gs-model-wrap">
+          {#key `${profile.id}:${preview3d.url || ""}:${preview3d.updatedAt || 0}:${camFrame}`}
+            <AvatarModel3D
+              {profile}
+              orbState="idle"
+              size={380}
+              meta={{ ...preview3d, frame: camFrame }}
+              roam={false}
+              fullStage={false}
+              onerror={() => { previewFailed = true; }}
+            />
+          {/key}
+        </div>
+      {:else}
+        <div class="gs-portrait">
+          {#if profile.avatar}
+            <img class="gs-portrait-img" src={profile.avatar} alt={profile.name || savedName} />
+          {:else}
+            <span class="gs-portrait-mono" aria-hidden="true">{initialLetter}</span>
           {/if}
         </div>
+      {/if}
 
-        <div class="forge-orbit-dock" class:show={Boolean(openNode)} role="navigation" aria-label="Переключение аспектов" aria-hidden={!openNode}>
-          {#if !isNew}
-            <button type="button" class="forge-dock-btn" tabindex={openNode ? 0 : -1} title="Все аспекты" aria-label="Все аспекты" onclick={() => { openNode = ""; }}>
-              {@html icon("left")}
-            </button>
-          {/if}
-          {#each NODE_ORDER as nodeKey (nodeKey)}
-            <button type="button" class="forge-dock-btn" tabindex={openNode ? 0 : -1} class:on={openNode === nodeKey}
-              title={NODE_TITLES[nodeKey]} aria-label={NODE_TITLES[nodeKey]} aria-pressed={openNode === nodeKey}
-              onclick={() => { openNode = nodeKey; }}>
-              {@html icon(NODE_ICONS[nodeKey])}
-            </button>
-          {/each}
-        </div>
-
-        {#if !isNew && !active}
-          <div class="forge-actions">
-            <button class="btn sm" type="button" id="p-activate" disabled={Boolean(working)} onclick={activate}
-              data-tip="Этот ассистент будет отвечать на «Джарвис»">{@html icon("check")}Сделать активным</button>
-            {#if confirmDelete}
-              <div class="inline-confirm" role="alert">
-                <span>Удалить «{profile.name}»?</span>
-                <button class="btn danger sm" type="button" id="p-del-confirm" disabled={Boolean(working)} onclick={remove}>
-                  {@html icon("check")}Удалить
-                </button>
-                <button class="btn ghost sm" type="button" disabled={Boolean(working)} onclick={() => { confirmDelete = false; }}>
-                  {@html icon("x")}Отмена
-                </button>
-              </div>
-            {:else}
-              <button class="btn sm ghost danger" type="button" id="p-del" disabled={Boolean(working)} onclick={() => { confirmDelete = true; }}>{@html icon("trash")}Удалить</button>
-            {/if}
-          </div>
-        {/if}
-      </div>
+      <div
+        class="gs-floor-ring"
+        class:active={ledEnabled}
+        style:--ring-color={ledHex || `rgb(${heroRgb})`}
+        aria-hidden="true"
+      ></div>
     </div>
 
-    <div class="forge-nodes-list" role="tablist" aria-label="Аспекты ассистента">
-      <button type="button" role="tab" aria-selected={openNode === "persona"} class="forge-node n-tl" class:on={openNode === "persona"} onclick={() => { openNode = openNode === "persona" && !isNew ? "" : "persona"; }}>
-        <span class="forge-node-ic">{@html icon("sparkles")}</span>
-        <span class="forge-node-txt"><b>Образ и характер</b><small>{profile.tagline || "Имя, фото, промпт"}</small></span>
-      </button>
-      <button type="button" role="tab" aria-selected={openNode === "brain"} class="forge-node n-tr" class:on={openNode === "brain"} onclick={() => { openNode = openNode === "brain" && !isNew ? "" : "brain"; }}>
-        <span class="forge-node-ic">{@html icon("cpu")}</span>
-        <span class="forge-node-txt"><b>Интеллект</b><small>{llmSummary}</small></span>
-      </button>
-      <button type="button" role="tab" aria-selected={openNode === "voice"} class="forge-node n-bl" class:on={openNode === "voice"} onclick={() => { openNode = openNode === "voice" && !isNew ? "" : "voice"; }}>
-        <span class="forge-node-ic">{@html icon("voice")}</span>
-        <span class="forge-node-txt"><b>Голос</b><small>{voiceSummary}</small></span>
-      </button>
-      <button type="button" role="tab" aria-selected={openNode === "lighting"} class="forge-node n-br" class:on={openNode === "lighting"} onclick={() => { openNode = openNode === "lighting" && !isNew ? "" : "lighting"; }}>
-        <span class="forge-node-ic">{@html icon("sun")}</span>
-        <span class="forge-node-txt">
-          <b>Подсветка</b>
-          <small class="forge-led-sub">
-            {#if ledEnabled && profile.led?.color}
-              <span class="forge-led-dot" style:background={profile.led.color} style:box-shadow={`0 0 6px ${profile.led.color}`}></span>
-            {/if}
-            <span>{ledEnabled ? "LED-кольцо" : "Выкл"}</span>
-          </small>
-        </span>
-      </button>
+    <div class="gs-cam-bar" role="group" aria-label="Ракурс камеры">
+      <button type="button" class="gs-cam-btn" class:on={camFrame === "head"} onclick={() => { camFrame = "head"; }}>Лицо</button>
+      <button type="button" class="gs-cam-btn" class:on={camFrame === "waist"} onclick={() => { camFrame = "waist"; }}>Пояс</button>
+      <button type="button" class="gs-cam-btn" class:on={camFrame === "full"} onclick={() => { camFrame = "full"; }}>Рост</button>
     </div>
   </section>
 
-  <button
-    type="button"
-    class="forge-backdrop"
-    class:show={Boolean(openNode) && !isNew}
-    aria-label="Закрыть панель"
-    onclick={() => { openNode = ""; }}
-  ></button>
-
-  <aside class="forge-wing left" class:open={wingSide === "left"} aria-hidden={wingSide !== "left"} aria-label={wingSide === "left" ? NODE_TITLES[openNode] : "Редактор"}>
-    <header class="forge-wing-head">
-      <div class="forge-wing-title">
-        <span class="forge-wing-ic">{@html icon(openNode === "voice" ? "voice" : "sparkles")}</span>
-        <h2>{openNode === "voice" ? NODE_TITLES.voice : NODE_TITLES.persona}</h2>
+  <!-- Правая колонка: минималистичный инспектор снаряжения персонажа -->
+  <aside class="gs-inspector" aria-label="Настройка ассистента">
+    <header class="gs-head">
+      <div class="gs-head-top">
+        <a class="gs-back" href="/assistants">← Все ассистенты</a>
+        {#if !isNew}
+          {#if confirmDelete}
+            <div class="gs-confirm" role="alert">
+              <span>Удалить?</span>
+              <button type="button" class="gs-act-link danger" id="p-del-confirm" disabled={Boolean(working)} onclick={remove}>Да</button>
+              <button type="button" class="gs-act-link" disabled={Boolean(working)} onclick={() => { confirmDelete = false; }}>Нет</button>
+            </div>
+          {:else}
+            <button type="button" class="gs-act-link danger" id="p-del" disabled={Boolean(working)} onclick={() => { confirmDelete = true; }}>Удалить</button>
+          {/if}
+        {/if}
       </div>
-      {#if !isNew}
-        <button type="button" class="ib" aria-label="Свернуть панель" title="Ко всем аспектам" onclick={() => { openNode = ""; }}>
-          {@html icon("x")}
-        </button>
+
+      <div class="gs-title-row">
+        <h1>{profile.name || (isNew ? "Новый герой" : savedName)}</h1>
+        {#if !isNew}
+          {#if active}
+            <span class="gs-active-pill"><span class="gs-dot" aria-hidden="true"></span>Активен</span>
+          {:else}
+            <button type="button" class="gs-act-link primary" id="p-activate" disabled={Boolean(working)} onclick={activate}>
+              Активировать
+            </button>
+          {/if}
+        {/if}
+      </div>
+      {#if roleLine}
+        <p class="gs-role">{roleLine}</p>
       {/if}
     </header>
-    <div class="forge-wing-body">
-      <div class:hidden={openNode !== "persona"}>
+
+    <nav class="gs-tabs" role="tablist" aria-label="Разделы настройки">
+      <button type="button" role="tab" aria-selected={activeTab === "persona"} class="gs-tab" class:on={activeTab === "persona"} onclick={() => selectTab("persona")}>Образ</button>
+      <button type="button" role="tab" aria-selected={activeTab === "voice"} class="gs-tab" class:on={activeTab === "voice"} onclick={() => selectTab("voice")}>Голос</button>
+      <button type="button" role="tab" aria-selected={activeTab === "brain"} class="gs-tab" class:on={activeTab === "brain"} onclick={() => selectTab("brain")}>Разум</button>
+      <button type="button" role="tab" aria-selected={activeTab === "lighting"} class="gs-tab" class:on={activeTab === "lighting"} onclick={() => selectTab("lighting")}>Свет</button>
+    </nav>
+
+    <div class="gs-body thin-scroll">
+      <div class:hidden={activeTab !== "persona"}>
         <ProfileBasics bind:this={basics} initial={{
           id: initial.id,
           name: initial.name,
@@ -400,7 +323,7 @@
           reply_style: initial.reply_style || "",
         }} {promptText} onedit={edit} onprompt={editPromptText} />
       </div>
-      <div class:hidden={openNode !== "voice"}>
+      <div class:hidden={activeTab !== "voice"}>
         <ProfileVoice bind:this={voice} initial={{
           voice: initial.voice, ttsVoice: initial.tts_voice,
           ttsProvider: initial.engine === "eleven_realtime" ? "elevenlabs" : initial.tts_engine,
@@ -408,70 +331,354 @@
           ttsSpeed: initial.tts_speed || 1.0,
         }} onedit={edit} {previewModels} />
       </div>
-    </div>
-  </aside>
-
-  <aside class="forge-wing right" class:open={wingSide === "right"} aria-hidden={wingSide !== "right"} aria-label={wingSide === "right" ? NODE_TITLES[openNode] : "Редактор"}>
-    <header class="forge-wing-head">
-      <div class="forge-wing-title">
-        <span class="forge-wing-ic">{@html icon(openNode === "lighting" ? "sun" : "cpu")}</span>
-        <h2>{openNode === "lighting" ? NODE_TITLES.lighting : NODE_TITLES.brain}</h2>
-      </div>
-      {#if !isNew}
-        <button type="button" class="ib" aria-label="Свернуть панель" title="Ко всем аспектам" onclick={() => { openNode = ""; }}>
-          {@html icon("x")}
-        </button>
-      {/if}
-    </header>
-    <div class="forge-wing-body">
-      <div class:hidden={openNode !== "brain"}>
+      <div class:hidden={activeTab !== "brain"}>
         <ProfileBrain bind:this={brain} {initial} {profile} {engines} {ttsProvider} {engineReady}
           onedit={edit} onchange={mark} onrefreshvoices={() => voice?.refreshEleven()} />
       </div>
-      <div class:hidden={openNode !== "lighting"}>
+      <div class:hidden={activeTab !== "lighting"}>
         <ProfileLighting initial={initial.led} previewAvailable={Boolean(S.speaker.leds)}
           globallyEnabled={S.settings.led?.enabled !== false} onedit={editLighting} />
       </div>
     </div>
+
+    <footer class="gs-footer" role="region" aria-label="Сохранение изменений">
+      <span class="gs-dirty-wrap">
+        {#if dirty && !isNew}
+          <span class="gs-dot" aria-hidden="true"></span>
+          <span id="dirty">Есть изменения</span>
+        {/if}
+      </span>
+      <button class="gs-save-btn" type="button" id="p-save" disabled={Boolean(working) || (!dirty && !isNew)} onclick={save}>
+        {@html icon(isNew ? "plus" : "save")}
+        <span>{isNew ? "Создать" : "Сохранить"}</span>
+      </button>
+    </footer>
   </aside>
 </div>
 
-{#if dirty || isNew}
-  <div class="savebar savebar-pill" role="region" aria-label="Сохранение изменений">
-    {#if dirty && !isNew}
-      <span class="savebar-dot" aria-hidden="true"></span>
-      <span class="dirty" id="dirty">Есть изменения</span>
-    {/if}
-    <button class="btn sm primary" type="button" id="p-save" disabled={Boolean(working)} onclick={save}>
-      {@html icon(isNew ? "plus" : "save")}{isNew ? "Создать" : "Сохранить"}
-    </button>
-  </div>
-{/if}
-
 <style>
-  .persona-stage-3d {
+  .game-studio {
+    position: fixed;
+    inset: 0;
+    display: grid;
+    grid-template-columns: 1fr min(440px, 44vw);
+    overflow: hidden;
+    background: var(--bg-window);
+    color: var(--fg-primary);
+  }
+
+  /* Left: Turntable character stage */
+  .gs-stage {
     position: relative;
-    width: 280px;
-    height: 340px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    user-select: none;
+  }
+  .gs-rim-glow {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(560px 540px at 50% 44%, rgba(var(--hero-rgb) / 0.16) 0%, transparent 66%),
+      radial-gradient(660px 220px at 50% 80%, rgba(var(--hero-rgb) / 0.18) 0%, transparent 72%);
+    transition: background 420ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .gs-rig {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    transform-origin: center 24%;
+    transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+    z-index: 4;
+  }
+  .gs-model-wrap {
+    width: min(420px, 44vw);
+    height: min(480px, 68vh);
     display: flex;
     align-items: center;
     justify-content: center;
   }
-  .persona-stage-3d .persona-orb-ring {
-    width: 210px;
-    height: 210px;
-    top: 44%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    opacity: 0.65;
-  }
-  .forge-stage-3d {
+  .gs-portrait {
     position: relative;
-    z-index: 3;
-    width: 280px;
-    height: 340px;
+    width: min(280px, 34vw);
+    aspect-ratio: 3 / 4;
+    border-radius: 14px;
     overflow: hidden;
-    -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 84%, transparent 100%);
-    mask-image: linear-gradient(to bottom, #000 0%, #000 84%, transparent 100%);
+    display: grid;
+    place-items: center;
+    background:
+      radial-gradient(circle at 30% 22%, rgba(var(--hero-rgb) / 0.65) 0%, transparent 56%),
+      linear-gradient(160deg, rgba(var(--hero-rgb) / 0.24) 0%, rgba(20, 18, 16, 0.94) 88%);
+    box-shadow:
+      0 28px 68px -24px rgba(0, 0, 0, 0.72),
+      0 0 0 1px rgba(var(--hero-rgb) / 0.34);
+    transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .gs-rig.frame-head .gs-portrait { transform: scale(1.16) translateY(10px); }
+  .gs-rig.frame-waist .gs-portrait { transform: scale(1.06) translateY(4px); }
+  .gs-portrait-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .gs-portrait-mono {
+    font-size: 76px;
+    font-weight: 300;
+    letter-spacing: -0.04em;
+    color: rgba(255, 252, 247, 0.92);
+  }
+
+  .gs-floor-ring {
+    width: min(280px, 38vw);
+    height: 40px;
+    margin-top: 18px;
+    border-radius: 999px;
+    border: 1.5px solid var(--ring-color);
+    opacity: 0.14;
+    pointer-events: none;
+    transition: opacity 280ms ease, box-shadow 280ms ease, border-color 280ms ease;
+  }
+  .gs-floor-ring.active {
+    opacity: 0.72;
+    box-shadow:
+      0 0 28px color-mix(in srgb, var(--ring-color) 42%, transparent),
+      inset 0 0 16px color-mix(in srgb, var(--ring-color) 22%, transparent);
+    animation: gs-ring-breath 3.4s ease-in-out infinite;
+  }
+  @keyframes gs-ring-breath {
+    0%, 100% { transform: scale(1); opacity: 0.56; }
+    50% { transform: scale(1.07); opacity: 0.88; }
+  }
+
+  .gs-cam-bar {
+    position: absolute;
+    bottom: 60px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    z-index: 10;
+  }
+  .gs-cam-btn {
+    position: relative;
+    border: 0;
+    background: transparent;
+    padding: 4px 2px 6px;
+    font-size: 11.5px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--fg-muted);
+    cursor: pointer;
+    transition: color 160ms ease;
+  }
+  .gs-cam-btn:hover,
+  .gs-cam-btn.on { color: var(--fg-primary); }
+  .gs-cam-btn.on::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 1.5px;
+    background: rgb(var(--hero-rgb));
+  }
+
+  /* Right: Minimal Loadout Inspector */
+  .gs-inspector {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+    padding: 24px 28px 18px;
+    border-left: 1px solid var(--glass-sep);
+    background: rgba(18, 17, 15, 0.82);
+    -webkit-backdrop-filter: blur(18px);
+    backdrop-filter: blur(18px);
+    z-index: 20;
+  }
+  :global(:root[data-theme="light"]) .gs-inspector {
+    background: rgba(248, 245, 239, 0.90);
+  }
+
+  .gs-head {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+  .gs-head-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .gs-back {
+    font-size: 12.5px;
+    color: var(--fg-muted);
+    text-decoration: none;
+  }
+  .gs-back:hover { color: var(--fg-primary); }
+  .gs-confirm {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 12px;
+    color: var(--fg-secondary);
+  }
+
+  .gs-title-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .gs-title-row h1 {
+    margin: 0;
+    font-size: 24px;
+    font-weight: 500;
+    letter-spacing: -0.02em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .gs-role {
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--fg-muted);
+  }
+  .gs-active-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--fg-secondary);
+    white-space: nowrap;
+  }
+  .gs-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: rgb(var(--hero-rgb));
+    box-shadow: 0 0 8px rgb(var(--hero-rgb));
+  }
+  .gs-act-link {
+    border: 0;
+    background: transparent;
+    padding: 2px 0;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--fg-secondary);
+    cursor: pointer;
+  }
+  .gs-act-link:hover { color: var(--fg-primary); }
+  .gs-act-link.primary {
+    color: var(--fg-primary);
+    border-bottom: 1.5px solid rgb(var(--hero-rgb));
+  }
+  .gs-act-link.danger { color: var(--status-danger, #e25c54); opacity: 0.85; }
+  .gs-act-link.danger:hover { opacity: 1; }
+
+  .gs-tabs {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4px;
+    border-bottom: 1px solid var(--glass-sep);
+    margin-bottom: 18px;
+  }
+  .gs-tab {
+    position: relative;
+    border: 0;
+    background: transparent;
+    padding: 0 0 10px;
+    font-size: 11.5px;
+    font-weight: 500;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--fg-muted);
+    cursor: pointer;
+    transition: color 150ms ease;
+  }
+  .gs-tab:hover,
+  .gs-tab.on { color: var(--fg-primary); }
+  .gs-tab.on::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -1px;
+    height: 1.5px;
+    background: rgb(var(--hero-rgb));
+  }
+
+  .gs-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding-right: 6px;
+    padding-bottom: 20px;
+  }
+
+  .gs-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--glass-sep);
+  }
+  .gs-dirty-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    color: var(--fg-secondary);
+  }
+  .gs-save-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 34px;
+    padding: 0 14px;
+    border-radius: 8px;
+    border: 1px solid rgba(var(--hero-rgb) / 0.45);
+    background: rgba(var(--hero-rgb) / 0.16);
+    color: var(--fg-primary);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 150ms ease, opacity 150ms ease;
+  }
+  .gs-save-btn:hover:not(:disabled) { background: rgba(var(--hero-rgb) / 0.26); }
+  .gs-save-btn:disabled { opacity: 0.42; cursor: default; }
+  .gs-save-btn :global(.ic) { width: 14px; height: 14px; }
+
+  @media (max-width: 860px) {
+    .game-studio {
+      grid-template-columns: 1fr;
+      grid-template-rows: 42% 58%;
+    }
+    .gs-stage { padding-top: 44px; }
+    .gs-portrait { width: 138px; }
+    .gs-model-wrap { width: 220px; height: 220px; }
+    .gs-floor-ring { width: 160px; height: 28px; margin-top: -10px; }
+    .gs-cam-bar { bottom: 10px; gap: 18px; }
+    .gs-inspector {
+      border-left: 0;
+      border-top: 1px solid var(--glass-sep);
+      padding: 14px 18px 14px;
+    }
+    .gs-title-row h1 { font-size: 20px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .gs-floor-ring.active { animation: none !important; }
   }
 </style>
