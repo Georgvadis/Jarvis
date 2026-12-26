@@ -8,6 +8,7 @@
     clockStr,
     mountPlayback,
     mountVolume,
+    music,
     musicAct,
     musicLink,
     setArt,
@@ -15,7 +16,7 @@
     subscribeLikes,
   } from "#state/player.js";
 
-  let { satellites = null } = $props();
+  let { satellites = null, onOpenTab = null } = $props();
 
   let state = $state.raw(null);
   let cover = $state();
@@ -28,6 +29,10 @@
   let likedSet = $state.raw(new Set());
   let popOpen = $state(false);
   let popWrap = $state();
+  let artRgb = $state("");
+  let scrubPct = $state(null);
+  let ringSvgEl = $state();
+  let scrubbing = false;
 
   function onWinClick(event) {
     if (popOpen && popWrap && !popWrap.contains(event.target)) {
@@ -60,11 +65,85 @@
   let link = $derived(active ? musicLink(state) : "");
   let duration = $derived(state?.dur ? clockStr(state.dur) : "");
   let progressPct = $derived(
-    active && state?.dur > 0
-      ? Math.max(0, Math.min(1, Number(state.pos || 0) / Number(state.dur)))
-      : 0,
+    scrubPct !== null
+      ? scrubPct
+      : active && state?.dur > 0
+        ? Math.max(0, Math.min(1, Number(state.pos || 0) / Number(state.dur)))
+        : 0,
   );
   let ringOffset = $derived(804.25 * (1 - progressPct));
+
+  function hashArtRgb(seed) {
+    const palettes = ["217 155 112", "130 168 214", "174 146 218", "134 196 160", "218 142 138"];
+    let h = 0;
+    const s = String(seed || "");
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+    return palettes[h % palettes.length];
+  }
+
+  $effect(() => {
+    const url = active ? image : "";
+    if (!url) { artRgb = ""; return; }
+    let cancelled = false;
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      if (cancelled) return;
+      try {
+        const c = document.createElement("canvas");
+        c.width = 16; c.height = 16;
+        const ctx = c.getContext("2d");
+        ctx.drawImage(img, 0, 0, 16, 16);
+        const data = ctx.getImageData(0, 0, 16, 16).data;
+        let r = 0, g = 0, b = 0, n = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          const lum = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+          if (lum > 35 && lum < 235) { r += data[i]; g += data[i + 1]; b += data[i + 2]; n++; }
+        }
+        if (n > 0) {
+          artRgb = `${Math.round(r / n)} ${Math.round(g / n)} ${Math.round(b / n)}`;
+          return;
+        }
+      } catch { /* CORS blocked — fallback below */ }
+      artRgb = hashArtRgb(title);
+    };
+    img.onerror = () => { if (!cancelled) artRgb = hashArtRgb(title); };
+    img.src = url;
+    return () => { cancelled = true; };
+  });
+
+  function ratioFromPointer(e) {
+    if (!ringSvgEl) return 0;
+    const rect = ringSvgEl.getBoundingClientRect();
+    const dx = e.clientX - (rect.left + rect.width * 0.5);
+    const dy = e.clientY - (rect.top + rect.height * 0.5);
+    let ang = Math.atan2(dy, dx) + Math.PI * 0.5;
+    if (ang < 0) ang += Math.PI * 2;
+    return Math.max(0, Math.min(1, ang / (Math.PI * 2)));
+  }
+
+  function startRimScrub(e) {
+    if (!active || !state?.dur) return;
+    e.preventDefault();
+    scrubbing = true;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    scrubPct = ratioFromPointer(e);
+  }
+
+  function moveRimScrub(e) {
+    if (!scrubbing) return;
+    scrubPct = ratioFromPointer(e);
+  }
+
+  function endRimScrub(e) {
+    if (!scrubbing) return;
+    scrubbing = false;
+    const ratio = ratioFromPointer(e);
+    scrubPct = null;
+    if (state?.dur > 0) {
+      void music({ action: "seek", sec: Math.round(ratio * state.dur) });
+    }
+  }
   let youtubeSigned = $derived(
     Boolean($speaker?.youtube?.plugin && ($speaker?.youtube?.account?.signed_in || $speaker?.youtube?.set)),
   );
@@ -169,14 +248,15 @@
 
 <svelte:window onclick={onWinClick} onkeydown={onWinKeydown} />
 
-<section class="ov-player" id="plh" data-state={playback} aria-labelledby="pl-title">
+<section class="ov-player" id="plh" data-state={playback} style={artRgb ? `--art-rgb: ${artRgb};` : ""} aria-labelledby="pl-title">
+  <div class="ov-art-aura" class:active={active} aria-hidden="true"></div>
   <div class="ov-orbit-zone">
     <svg class="ov-orbit-arc" viewBox="0 0 440 312" aria-hidden="true">
-      <path d="M 55 110 A 186 166 0 0 1 385 110" />
+      <path d="M 48 118 A 192 172 0 0 1 392 118" />
     </svg>
 
     <div class="ov-stage-ring">
-      <svg class="ov-ring-svg" viewBox="0 0 268 268" aria-hidden="true">
+      <svg class="ov-ring-svg" bind:this={ringSvgEl} viewBox="0 0 268 268" aria-hidden="true">
         <circle class="ov-ring-track" cx="134" cy="134" r="128" />
         <circle
           class="ov-ring-fill"
@@ -187,6 +267,24 @@
           stroke-dashoffset={ringOffset}
           style:opacity={active ? 1 : 0}
         />
+        {#if active && state?.dur > 0}
+          <circle
+            class="ov-rim-scrub"
+            role="slider"
+            tabindex="0"
+            aria-label="Перемотка по ободу"
+            aria-valuemin={0}
+            aria-valuemax={Math.round(state.dur)}
+            aria-valuenow={Math.round(progressPct * state.dur)}
+            cx="134"
+            cy="134"
+            r="128"
+            onpointerdown={startRimScrub}
+            onpointermove={moveRimScrub}
+            onpointerup={endRimScrub}
+            onpointercancel={endRimScrub}
+          />
+        {/if}
       </svg>
 
       <button
@@ -225,6 +323,19 @@
     </div>
     <h2 class="ov-title" id="pl-title" {title}>{title}</h2>
     <div class="ov-artist" title={artist}>{artist}</div>
+    {#if playback === "idle" && onOpenTab}
+      <div class="ov-idle-actions" role="group" aria-label="Быстрый запуск">
+        <button type="button" class="ov-idle-btn" onclick={() => onOpenTab("search")}>
+          {@html icon("search")}<span>Поиск треков</span>
+        </button>
+        <button type="button" class="ov-idle-btn" onclick={() => onOpenTab("dj")}>
+          {@html icon("disc")}<span>AI-DJ Волна</span>
+        </button>
+        <button type="button" class="ov-idle-btn" onclick={() => onOpenTab("ambient")}>
+          {@html icon("flame")}<span>Камин и радио</span>
+        </button>
+      </div>
+    {/if}
   </div>
 
   <div class="ov-seek-row" class:idle={!active} aria-hidden={!active}>

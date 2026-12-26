@@ -77,29 +77,18 @@
   {#if focused}
     <section class="roster-spotlight" aria-label="Выбранный ассистент">
       <div class="roster-hero-stage">
-        {#if focusedTagline}
-          <svg class="roster-arc-svg" viewBox="0 0 264 264" aria-hidden="true">
-            <defs>
-              <path id="roster-tagline-arc" d="M 20,132 A 112,112 0 1,1 244,132" />
-            </defs>
-            <text class="roster-arc-text">
-              <textPath href="#roster-tagline-arc" startOffset="50%" text-anchor="middle">{focusedTagline.toUpperCase()}</textPath>
-            </text>
-          </svg>
-        {/if}
-
-        <a class="roster-hero-link" href={profilePath(focused.id)} aria-label={`Настроить «${focused.name}»`}>
-          <span class="persona-orb-stage roster-hero-orb" class:active={focusedActive}>
-            <span class="persona-orb-ring" aria-hidden="true"></span>
-            <span class={"persona-orb-sphere c" + (focused.color || 1)}>
-              {#if focused.avatar}
-                <img class="persona-cover-img" src={focused.avatar} alt={focused.name} />
-              {:else}
-                <span class="persona-monogram" aria-hidden="true">{focusedInitial}</span>
-              {/if}
-              <span class="orb3d-glass-dome" aria-hidden="true"></span>
-            </span>
+        <a class="roster-portrait-card" class:active={focusedActive} href={profilePath(focused.id)} aria-label={`Настроить «${focused.name}»`}>
+          <span class={"roster-portrait-bg c" + (focused.color || 1)}>
+            {#if focused.avatar}
+              <img class="roster-portrait-img" src={focused.avatar} alt={focused.name} />
+            {:else}
+              <span class="roster-portrait-mono" aria-hidden="true">{focusedInitial}</span>
+            {/if}
           </span>
+          <span class="roster-portrait-scrim" aria-hidden="true"></span>
+          {#if focusedActive}
+            <span class="roster-active-badge"><span class="sdot ok"></span>Активен</span>
+          {/if}
         </a>
 
         <label class="roster-cam-btn" class:busy={uploadId === focused.id} title="Загрузить портрет" aria-label={`Загрузить портрет для ${focused.name}`}>
@@ -108,31 +97,34 @@
         </label>
       </div>
 
-      <div class="roster-identity">
+      <div class="roster-sheet">
+        {#if focusedTagline}
+          <span class="roster-role">{focusedTagline}</span>
+        {/if}
         <h1>{focused.name}</h1>
         <div class="roster-meta">
-          {#if focusedActive}
-            <span class="roster-live"><span class="sdot ok"></span>Активен</span>
-          {/if}
           <span class="chip">{engineName(focused)}</span>
           {#if focusedVoice}
             <span class="chip">{focusedVoice}</span>
+          {/if}
+          {#if focused.wake_profile && !/^[a-f0-9-]{20,}$/i.test(focused.wake_profile)}
+            <span class="chip">{@html icon("mic")}<span>{focused.wake_profile}</span></span>
           {/if}
         </div>
         {#if focusedPrompt?.text}
           <p class="roster-quote">{focusedPrompt.text}</p>
         {/if}
-      </div>
 
-      <div class="roster-acts">
-        {#if !focusedActive}
-          <button type="button" class="btn primary sm" disabled={busyId === focused.id} onclick={() => void activate(focused)}>
-            {@html icon("check")} Активировать
-          </button>
-        {/if}
-        <a class="btn sm" class:primary={focusedActive} href={profilePath(focused.id)}>
-          {@html icon("tune")} Настроить
-        </a>
+        <div class="roster-acts">
+          {#if !focusedActive}
+            <button type="button" class="btn primary sm" disabled={busyId === focused.id} onclick={() => void activate(focused)}>
+              {@html icon("check")}<span>Активировать</span>
+            </button>
+          {/if}
+          <a class="btn sm" class:primary={focusedActive} href={profilePath(focused.id)}>
+            {@html icon("tune")}<span>Настроить</span>
+          </a>
+        </div>
       </div>
     </section>
   {/if}
@@ -144,7 +136,7 @@
       {@const initial = (p.name || "?").trim()[0] || "?"}
       <button
         type="button"
-        class="roster-medallion"
+        class="roster-op-card"
         class:selected={isSelected}
         class:active={isActive}
         aria-pressed={isSelected}
@@ -153,24 +145,22 @@
         onclick={() => { selectedId = p.id; }}
         ondblclick={() => void goto(profilePath(p.id))}
       >
-        <span class="roster-med-ring">
-          <span class={"persona-orb-sphere roster-med-sphere c" + (p.color || 1)}>
-            {#if p.avatar}
-              <img class="persona-cover-img" src={p.avatar} alt={p.name} />
-            {:else}
-              <span class="roster-med-mono" aria-hidden="true">{initial}</span>
-            {/if}
-            <span class="orb3d-glass-dome" aria-hidden="true"></span>
-          </span>
-          {#if isActive}<span class="roster-med-dot" aria-hidden="true"></span>{/if}
+        <span class={"roster-op-bg c" + (p.color || 1)}>
+          {#if p.avatar}
+            <img class="roster-op-img" src={p.avatar} alt={p.name} />
+          {:else}
+            <span class="roster-op-mono" aria-hidden="true">{initial}</span>
+          {/if}
         </span>
-        <span class="roster-med-name">{p.name}</span>
+        <span class="roster-op-scrim" aria-hidden="true"></span>
+        {#if isActive}<span class="roster-op-dot" aria-hidden="true"></span>{/if}
+        <span class="roster-op-name">{p.name}</span>
       </button>
     {/each}
 
-    <a class="roster-medallion roster-add" href={profilePath("new")} title="Новый ассистент" aria-label="Создать нового ассистента">
-      <span class="roster-add-circle">{@html icon("plus")}</span>
-      <span class="roster-med-name">Новый</span>
+    <a class="roster-op-card roster-op-add" href={profilePath("new")} title="Новый ассистент" aria-label="Создать нового ассистента">
+      <span class="roster-op-add-ic">{@html icon("plus")}</span>
+      <span class="roster-op-name">Новый</span>
     </a>
   </nav>
 </div>

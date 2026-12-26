@@ -59,10 +59,21 @@
     });
   });
 
+  function parseHexRgb(hex) {
+    const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(String(hex || "").trim());
+    if (!m) return null;
+    const rgb = [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)];
+    const lum = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+    if (lum < 48) return null;
+    return rgb;
+  }
+
   $effect(() => {
     stateRef = orbState || "idle";
+    const ledHex = profile?.led?.enabled !== false ? profile?.led?.color : "";
+    const fromLed = parseHexRgb(ledHex);
     const c = Number(profile?.color || 1);
-    colorRef = COLOR_MAP[c] || COLOR_MAP[1];
+    colorRef = fromLed || COLOR_MAP[c] || COLOR_MAP[1];
   });
 
   let initial = $derived((profile?.name || "J").trim()[0]?.toUpperCase() || "J");
@@ -271,8 +282,13 @@
     {/if}
     <span class="orb3d-glass-dome" aria-hidden="true"></span>
   </span>
+  <span class="orb3d-pedestal" aria-hidden="true"></span>
   <span class="orb3d-voice-badge" class:active={orbState === "listening" || orbState === "speaking"} aria-hidden="true">
-    {@html icon(orbState === "listening" || orbState === "speaking" ? "stop" : "mic", orbState === "listening" || orbState === "speaking" ? "solid" : "")}
+    {#if orbState === "listening" || orbState === "speaking"}
+      <span class="orb3d-cadence"><i></i><i></i><i></i><i></i><i></i></span>
+    {:else}
+      {@html icon("mic")}
+    {/if}
   </span>
 </button>
 {/if}

@@ -5,58 +5,33 @@
 .vault-room {
   max-width: 1020px !important;
   width: 100%;
-  margin: 18px auto 0;
-  padding: 20px;
+  margin: 14px auto 0;
+  padding: 4px 0 24px;
   display: grid;
-  grid-template-columns: 284px minmax(0, 1fr);
+  grid-template-columns: 280px minmax(0, 1fr);
   gap: 18px;
   align-items: start;
-  border-radius: 28px;
-  background:
-    radial-gradient(460px 320px at 14% 12%, rgba(96, 200, 136, 0.14), transparent 72%),
-    radial-gradient(420px 320px at 88% 90%, rgba(var(--tint-rgb, 217 155 112) / 0.08), transparent 70%),
-    rgba(22, 18, 15, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.36);
-  -webkit-backdrop-filter: blur(24px) saturate(165%);
-  backdrop-filter: blur(24px) saturate(165%);
+  border-radius: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
 }
 
 .stage-surface.view > .vault-room.warn,
-.vault-room.warn {
-  background:
-    radial-gradient(480px 340px at 14% 12%, rgba(235, 168, 72, 0.18), transparent 72%),
-    radial-gradient(420px 320px at 88% 90%, rgba(var(--tint-rgb, 217 155 112) / 0.08), transparent 70%),
-    rgba(22, 18, 15, 0.74);
-  border-color: rgba(235, 168, 72, 0.24);
-}
-
+.vault-room.warn,
 .stage-surface.view > .vault-room.open,
 .vault-room.open {
-  background:
-    radial-gradient(480px 340px at 14% 12%, rgba(235, 97, 89, 0.22), transparent 72%),
-    radial-gradient(420px 320px at 88% 90%, rgba(var(--tint-rgb, 217 155 112) / 0.08), transparent 70%),
-    rgba(22, 18, 15, 0.74);
-  border-color: rgba(235, 97, 89, 0.30);
+  background: transparent;
+  border: 0;
 }
 
 [data-theme="light"] .stage-surface.view > .vault-room,
-[data-theme="light"] .vault-room {
-  background:
-    radial-gradient(460px 320px at 14% 12%, rgba(34, 156, 86, 0.12), transparent 72%),
-    radial-gradient(420px 320px at 88% 90%, rgba(179, 107, 50, 0.08), transparent 70%),
-    rgba(255, 255, 255, 0.72);
-  border-color: rgba(15, 23, 42, 0.11);
-  box-shadow: 0 20px 56px rgba(15, 23, 42, 0.1);
-}
-
+[data-theme="light"] .vault-room,
 [data-theme="light"] .stage-surface.view > .vault-room.open,
 [data-theme="light"] .vault-room.open {
-  background:
-    radial-gradient(480px 340px at 14% 12%, rgba(217, 130, 24, 0.16), transparent 72%),
-    radial-gradient(420px 320px at 88% 90%, rgba(179, 107, 50, 0.08), transparent 70%),
-    rgba(255, 255, 255, 0.78);
-  border-color: rgba(217, 130, 24, 0.28);
+  background: transparent;
+  border: 0;
+  box-shadow: none;
 }
 
 .vault-rail {
@@ -66,16 +41,31 @@
   text-align: center;
   gap: 12px;
   padding: 24px 18px 18px;
-  border-radius: 20px;
-  background: rgba(255, 255, 255, 0.035);
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 16px;
+  background:
+    radial-gradient(280px 180px at 50% 0%, rgba(96, 200, 136, 0.14), transparent 72%),
+    var(--bg-elevated);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--card-shadow);
   position: sticky;
   top: 18px;
 }
+.vault-room.warn .vault-rail {
+  background:
+    radial-gradient(280px 180px at 50% 0%, rgba(235, 168, 72, 0.16), transparent 72%),
+    var(--bg-elevated);
+  border-color: rgba(235, 168, 72, 0.24);
+}
+.vault-room.open .vault-rail {
+  background:
+    radial-gradient(280px 180px at 50% 0%, rgba(235, 97, 89, 0.18), transparent 72%),
+    var(--bg-elevated);
+  border-color: rgba(235, 97, 89, 0.28);
+}
 
 [data-theme="light"] .vault-rail {
-  background: rgba(15, 23, 42, 0.03);
-  border-color: rgba(15, 23, 42, 0.09);
+  background: var(--bg-elevated);
+  border-color: var(--glass-border);
 }
 
 .vault-shield-orb {
@@ -205,9 +195,10 @@
 
 .vault-card {
   padding: 18px 20px;
-  border-radius: 18px;
-  background: rgba(255, 255, 255, 0.032);
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 16px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--card-shadow);
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -215,8 +206,8 @@
 }
 
 [data-theme="light"] .vault-card {
-  background: rgba(255, 255, 255, 0.72);
-  border-color: rgba(15, 23, 42, 0.09);
+  background: var(--bg-elevated);
+  border-color: var(--glass-border);
 }
 
 .vault-card-title {

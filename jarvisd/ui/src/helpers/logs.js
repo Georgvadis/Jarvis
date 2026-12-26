@@ -10,10 +10,17 @@ function logLevel(line) {
   return "";
 }
 
+export function shortLogTime(raw) {
+  const m = /(\d\d:\d\d:\d\d)/.exec(String(raw || ""));
+  return m ? m[1] : "";
+}
+
 export function parseLogLine(line) {
   const match = /^(\d{4}\/\d\d\/\d\d |\[[\d:]+\] \[)?(\S*\s?\d\d:\d\d:\d\d(?:\.\d+)?\]?)?(.*)$/.exec(line) || [];
+  const time = (match[1] || "") + (match[2] || "");
   return {
-    time: (match[1] || "") + (match[2] || ""),
+    time,
+    shortTime: shortLogTime(time),
     message: match[3] ?? line,
     level: logLevel(line),
   };

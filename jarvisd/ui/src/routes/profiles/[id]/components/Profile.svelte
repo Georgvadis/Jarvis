@@ -350,7 +350,15 @@
       </button>
       <button type="button" role="tab" aria-selected={openNode === "lighting"} class="forge-node n-br" class:on={openNode === "lighting"} onclick={() => { openNode = openNode === "lighting" && !isNew ? "" : "lighting"; }}>
         <span class="forge-node-ic">{@html icon("sun")}</span>
-        <span class="forge-node-txt"><b>Подсветка</b><small>{ledEnabled ? "LED-кольцо" : "Выкл"}</small></span>
+        <span class="forge-node-txt">
+          <b>Подсветка</b>
+          <small class="forge-led-sub">
+            {#if ledEnabled && profile.led?.color}
+              <span class="forge-led-dot" style:background={profile.led.color} style:box-shadow={`0 0 6px ${profile.led.color}`}></span>
+            {/if}
+            <span>{ledEnabled ? "LED-кольцо" : "Выкл"}</span>
+          </small>
+        </span>
       </button>
     </div>
   </section>

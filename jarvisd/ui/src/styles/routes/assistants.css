@@ -69,6 +69,8 @@
   display: flex;
   align-items: center;
   gap: 11px;
+  min-width: 216px;
+  max-width: 272px;
   padding: 12px 15px;
   border-radius: 16px;
   border: 1px solid var(--glass-border);
@@ -113,10 +115,23 @@
 }
 .forge-node-txt small {
   font-size: 12px;
+  line-height: 1.3;
   color: var(--fg-muted);
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
+}
+.forge-led-sub {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 6px;
+}
+.forge-led-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  flex: none;
 }
 
 .forge-wing {
@@ -383,71 +398,110 @@
 /* ==========================================================================
    Fighting-Game Character Select Roster (/assistants)
    ========================================================================== */
+/* Operator Portrait Showcase (/assistants) */
 .roster-arena {
   flex: 1;
-  min-height: calc(100dvh - 96px);
+  min-height: calc(100dvh - 116px);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 34px;
-  padding: 16px 0;
+  gap: 32px;
+  padding: 18px 12px 24px;
 }
 .roster-spotlight {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: 204px minmax(0, 1fr);
   align-items: center;
-  text-align: center;
-  gap: 16px;
-  max-width: 560px;
+  gap: 28px;
+  width: min(740px, 100%);
+  text-align: left;
 }
 .roster-hero-stage {
   position: relative;
-  display: grid;
-  place-items: center;
+  width: 204px;
+  height: 244px;
+  flex: none;
 }
-.roster-arc-svg {
-  position: absolute;
-  inset: -32px;
-  width: calc(100% + 64px);
-  height: calc(100% + 64px);
-  pointer-events: none;
-  overflow: visible;
-  z-index: 3;
-}
-.roster-arc-text {
-  font-size: 11px;
-  font-weight: 620;
-  letter-spacing: 0.22em;
-  fill: rgba(var(--tint-rgb) / 0.86);
-}
-[data-theme="light"] .roster-arc-text {
-  fill: rgba(122, 74, 42, 0.84);
-}
-.roster-hero-link {
-  display: grid;
-  place-items: center;
+.roster-portrait-card {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 20px;
+  overflow: hidden;
+  border: 1px solid var(--glass-border);
+  box-shadow: 0 22px 48px -20px rgba(0, 0, 0, 0.62);
   text-decoration: none;
+  transition: transform 240ms var(--ease-spring), border-color 180ms ease, box-shadow 220ms ease;
 }
-.roster-hero-orb {
-  width: 196px;
-  height: 196px;
+.roster-portrait-card.active {
+  border-color: rgba(var(--tint-rgb) / 0.48);
+  box-shadow: 0 22px 48px -18px rgba(0, 0, 0, 0.62), 0 0 38px -14px rgba(var(--tint-rgb) / 0.42);
 }
-.roster-hero-orb .persona-orb-sphere {
-  width: 180px;
-  height: 180px;
+.roster-portrait-card:hover {
+  transform: translateY(-2px);
 }
-.roster-hero-orb .persona-monogram {
-  font-size: 62px;
+.roster-portrait-bg {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(120% 90% at 30% 15%, rgba(var(--tint-rgb) / 0.30), var(--bg-elevated) 72%);
+}
+.roster-portrait-bg.c2 { background: radial-gradient(120% 90% at 30% 15%, rgba(148, 214, 176, 0.34), var(--bg-elevated) 74%); }
+.roster-portrait-bg.c3 { background: radial-gradient(120% 90% at 30% 15%, rgba(226, 184, 109, 0.34), var(--bg-elevated) 74%); }
+.roster-portrait-bg.c4 { background: radial-gradient(120% 90% at 30% 15%, rgba(235, 158, 150, 0.34), var(--bg-elevated) 74%); }
+.roster-portrait-bg.c5 { background: radial-gradient(120% 90% at 30% 15%, rgba(156, 196, 242, 0.34), var(--bg-elevated) 74%); }
+.roster-portrait-bg.c6 { background: radial-gradient(120% 90% at 30% 15%, rgba(192, 174, 236, 0.34), var(--bg-elevated) 74%); }
+.roster-portrait-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center top;
+  display: block;
+}
+.roster-portrait-mono {
+  font-size: 72px;
+  font-weight: 760;
+  color: rgba(255, 252, 248, 0.92);
+  line-height: 1;
+}
+[data-theme="light"] .roster-portrait-mono {
+  color: var(--fg-primary);
+}
+.roster-portrait-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0) 48%, rgba(12, 10, 9, 0.62) 100%);
+  pointer-events: none;
+}
+.roster-active-badge {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 9999px;
+  background: rgba(16, 14, 12, 0.78);
+  border: 1px solid rgba(255, 248, 240, 0.14);
+  color: #f4f1ea;
+  font-size: 11.5px;
+  font-weight: 600;
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
 }
 .roster-cam-btn {
   position: absolute;
-  right: 8px;
-  bottom: 8px;
+  right: 10px;
+  bottom: 10px;
   z-index: 5;
   width: 34px;
   height: 34px;
-  border-radius: 9999px;
+  border-radius: 10px;
   display: grid;
   place-items: center;
   background: var(--pop-bg);
@@ -462,7 +516,7 @@
   opacity: 1;
 }
 .roster-cam-btn:hover {
-  transform: scale(1.08);
+  transform: scale(1.06);
   border-color: rgba(var(--tint-rgb) / 0.45);
 }
 .roster-cam-btn .ic {
@@ -470,167 +524,215 @@
   height: 15px;
 }
 
-.roster-identity h1 {
+.roster-sheet {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+.roster-role {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--acc-ink);
+}
+.roster-sheet h1 {
   margin: 0;
-  font-size: clamp(30px, 3.6vw, 40px);
-  line-height: 1.08;
+  font-size: clamp(28px, 3.4vw, 38px);
+  line-height: 1.06;
   letter-spacing: -0.03em;
+  color: var(--fg-primary);
 }
 .roster-meta {
-  margin-top: 8px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: center;
-  gap: 8px;
+  gap: 6px;
 }
-.roster-live {
+.roster-meta .chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--fg-primary);
+  gap: 5px;
+}
+.roster-meta .chip .ic {
+  width: 12px;
+  height: 12px;
 }
 .roster-quote {
-  margin: 10px 0 0;
+  margin: 2px 0 4px;
   font-size: 13.5px;
-  line-height: 1.48;
+  line-height: 1.5;
   color: var(--fg-secondary);
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  max-width: 480px;
+  max-width: 500px;
 }
 .roster-acts {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 10px;
+  gap: 8px;
+  margin-top: 2px;
 }
 
+/* Operator Portrait Card Strip */
 .roster-strip {
   display: flex;
-  align-items: flex-start;
+  align-items: stretch;
   justify-content: center;
-  flex-wrap: wrap;
-  gap: 16px;
-  max-width: min(860px, 100%);
-  padding: 12px 18px;
-  border-radius: 9999px;
-  background: rgba(255, 248, 240, 0.03);
-  border: 1px solid var(--glass-border);
+  gap: 12px;
+  max-width: min(840px, 100%);
+  overflow-x: auto;
+  padding: 6px 4px 10px;
 }
-[data-theme="light"] .roster-strip {
-  background: rgba(28, 24, 20, 0.03);
-}
-.roster-medallion {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
+.roster-op-card {
+  position: relative;
+  flex: none;
+  width: 112px;
+  height: 138px;
+  border-radius: 14px;
+  overflow: hidden;
   padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--fg-secondary);
+  border: 1.5px solid var(--glass-border);
+  background: var(--bg-elevated);
+  color: #f4f1ea;
   text-decoration: none;
   cursor: pointer;
-  transition: transform 200ms var(--ease-spring), color 180ms ease;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-start;
+  transition: transform 200ms var(--ease-spring), border-color 180ms ease, box-shadow 220ms ease;
 }
-.roster-medallion:hover,
-.roster-medallion.selected {
-  transform: translateY(-4px);
-  color: var(--fg-primary);
+.roster-op-card:hover {
+  transform: translateY(-3px);
+  border-color: rgba(var(--tint-rgb) / 0.42);
 }
-.roster-med-ring {
-  position: relative;
-  width: 74px;
-  height: 74px;
-  border-radius: 9999px;
+.roster-op-card.selected {
+  border-color: rgba(var(--tint-rgb) / 0.78);
+  box-shadow: 0 12px 28px -12px rgba(var(--tint-rgb) / 0.45);
+  transform: translateY(-3px);
+}
+.roster-op-bg {
+  position: absolute;
+  inset: 0;
   display: grid;
   place-items: center;
-  border: 2px solid transparent;
-  transition: border-color 180ms ease, box-shadow 220ms ease;
+  background: radial-gradient(120% 90% at 30% 15%, rgba(var(--tint-rgb) / 0.28), var(--bg-elevated) 75%);
 }
-.roster-medallion.selected .roster-med-ring {
-  border-color: rgba(var(--tint-rgb) / 0.78);
-  box-shadow: 0 0 22px -2px rgba(var(--tint-rgb) / 0.55);
+.roster-op-bg.c2 { background: radial-gradient(120% 90% at 30% 15%, rgba(148, 214, 176, 0.30), var(--bg-elevated) 75%); }
+.roster-op-bg.c3 { background: radial-gradient(120% 90% at 30% 15%, rgba(226, 184, 109, 0.30), var(--bg-elevated) 75%); }
+.roster-op-bg.c4 { background: radial-gradient(120% 90% at 30% 15%, rgba(235, 158, 150, 0.30), var(--bg-elevated) 75%); }
+.roster-op-bg.c5 { background: radial-gradient(120% 90% at 30% 15%, rgba(156, 196, 242, 0.30), var(--bg-elevated) 75%); }
+.roster-op-bg.c6 { background: radial-gradient(120% 90% at 30% 15%, rgba(192, 174, 236, 0.30), var(--bg-elevated) 75%); }
+.roster-op-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center top;
+  display: block;
 }
-.roster-med-sphere {
-  width: 64px;
-  height: 64px;
-}
-.roster-med-mono {
-  font-size: 24px;
+.roster-op-mono {
+  font-size: 38px;
   font-weight: 760;
-  color: rgba(255, 252, 248, 0.94);
-  line-height: 1;
+  color: rgba(255, 252, 248, 0.90);
+  transform: translateY(-8px);
 }
-.roster-med-dot {
+[data-theme="light"] .roster-op-mono {
+  color: var(--fg-primary);
+}
+.roster-op-scrim {
   position: absolute;
-  right: 2px;
-  bottom: 2px;
-  width: 11px;
-  height: 11px;
-  border-radius: 9999px;
-  background: #52d193;
-  border: 2px solid var(--bg-stage);
-  box-shadow: 0 0 10px rgba(82, 209, 147, 0.7);
+  inset: 0;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0) 40%, rgba(12, 10, 9, 0.80) 100%);
+  pointer-events: none;
 }
-.roster-med-name {
-  font-size: 12px;
-  font-weight: 560;
-  max-width: 78px;
+.roster-op-dot {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--status-ok);
+  box-shadow: 0 0 8px var(--status-ok);
+  z-index: 2;
+}
+.roster-op-name {
+  position: relative;
+  z-index: 2;
+  padding: 0 10px 9px;
+  font-size: 12.5px;
+  font-weight: 620;
+  color: #f4f1ea;
+  max-width: 100%;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.roster-add-circle {
-  width: 64px;
-  height: 64px;
-  margin: 5px;
-  border-radius: 9999px;
+.roster-op-add {
+  border-style: dashed;
+  background: transparent;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--fg-muted);
+}
+.roster-op-add .roster-op-name {
+  color: var(--fg-secondary);
+  padding: 0;
+}
+.roster-op-add-ic {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
   display: grid;
   place-items: center;
-  border: 1.5px dashed var(--glass-border);
-  background: transparent;
-  color: var(--fg-muted);
-  transition: border-color 180ms ease, color 180ms ease, background 180ms ease;
+  background: var(--glass-inset);
+  border: 1px solid var(--glass-border);
 }
-.roster-add:hover .roster-add-circle {
-  border-color: rgba(var(--tint-rgb) / 0.52);
-  color: var(--fg-primary);
+.roster-op-add:hover {
+  border-color: rgba(var(--tint-rgb) / 0.56);
   background: rgba(var(--tint-rgb) / 0.08);
+  color: var(--fg-primary);
+}
+.roster-op-add:hover .roster-op-name {
+  color: var(--fg-primary);
 }
 
-@media (max-width: 860px) {
+@media (max-width: 720px) {
   .roster-arena {
     min-height: 0;
-    gap: 24px;
-    padding: 20px 0 12px;
+    gap: 22px;
+    padding: 16px 4px 12px;
   }
-  .roster-hero-orb {
-    width: 152px;
-    height: 152px;
+  .roster-spotlight {
+    grid-template-columns: 1fr;
+    justify-items: center;
+    text-align: center;
+    gap: 16px;
   }
-  .roster-hero-orb .persona-orb-sphere {
-    width: 138px;
-    height: 138px;
+  .roster-hero-stage {
+    width: 168px;
+    height: 198px;
+  }
+  .roster-sheet {
+    align-items: center;
+  }
+  .roster-meta,
+  .roster-acts {
+    justify-content: center;
   }
   .roster-strip {
-    border-radius: 24px;
-    padding: 12px;
-    gap: 12px;
+    justify-content: flex-start;
+    width: 100%;
   }
-  .roster-med-ring {
-    width: 62px;
-    height: 62px;
-  }
-  .roster-med-sphere,
-  .roster-add-circle {
-    width: 54px;
-    height: 54px;
+  .roster-op-card {
+    width: 96px;
+    height: 118px;
   }
 }
 

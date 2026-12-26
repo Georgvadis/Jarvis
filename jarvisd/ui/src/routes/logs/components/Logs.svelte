@@ -212,8 +212,9 @@
   <div class="logc-stream" bind:this={logbox}>
     {#each entries as entry (entry.key)}
       <button type="button" class={["logc-row", `sev-${entry.sev}`, { nowrap: !wrapLines }]}
-        title="Нажмите, чтобы скопировать строку" onclick={() => copyLine(entry.raw)}>
-        <span class="logc-time">{entry.time}</span>
+        title={entry.time ? `${entry.time} — нажмите, чтобы скопировать` : "Нажмите, чтобы скопировать строку"}
+        onclick={() => copyLine(entry.raw)}>
+        <span class="logc-time" class:dim={!entry.shortTime}>{entry.shortTime || "—"}</span>
         <span class={["logc-sev", `sev-${entry.sev}`]}>{entry.sev === "bad" ? "ERR" : entry.sev.toUpperCase()}</span>
         <span class="logc-msg">
           {#each splitHighlight(entry.message, query) as seg}

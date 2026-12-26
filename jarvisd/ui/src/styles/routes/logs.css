@@ -13,21 +13,19 @@
 .logc-shell {
   max-width: 1020px !important;
   width: 100%;
-  margin: 18px auto 28px;
-  border-radius: 22px;
+  margin: 14px auto 28px;
+  border-radius: 16px;
   border: 1px solid var(--glass-border);
-  background: rgba(20, 17, 14, 0.80);
-  -webkit-backdrop-filter: blur(24px) saturate(165%);
-  backdrop-filter: blur(24px) saturate(165%);
-  box-shadow: 0 24px 64px -32px rgba(0, 0, 0, 0.80);
+  background: var(--bg-elevated);
+  box-shadow: var(--card-shadow);
   overflow: hidden;
   display: flex;
   flex-direction: column;
 }
 :root[data-theme="light"] .logc-shell {
-  background: rgba(252, 249, 244, 0.88);
-  border-color: rgba(15, 23, 42, 0.105);
-  box-shadow: 0 18px 46px -26px rgba(42, 30, 18, 0.22);
+  background: var(--bg-elevated);
+  border-color: var(--glass-border);
+  box-shadow: var(--card-shadow);
 }
 
 .logc-head {
@@ -159,11 +157,12 @@
   background: transparent;
   color: var(--fg-primary);
   text-align: left;
-  padding: 6px 18px;
+  padding: 5px 18px;
   font-family: inherit;
   font-size: 12px;
   line-height: 1.5;
-  display: flex;
+  display: grid;
+  grid-template-columns: 66px 48px minmax(0, 1fr);
   align-items: baseline;
   gap: 10px;
   cursor: pointer;
@@ -192,7 +191,10 @@
   color: var(--fg-muted);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
+  white-space: nowrap;
+}
+.logc-time.dim {
+  opacity: 0.45;
 }
 .logc-sev {
   display: inline-flex;

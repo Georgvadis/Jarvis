@@ -109,7 +109,20 @@
   onfocusout={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) focused = false; }}
 >
 {#if autoHide}
-  <div class="dock-peek-handle" aria-hidden="true"><span></span></div>
+  <button
+    type="button"
+    class="dock-peek-handle dock-mini-pill glass-island"
+    class:live={isTalking || playing}
+    aria-label="Раскрыть панель колонки"
+    onclick={() => { hovered = true; }}
+  >
+    <span class="dock-mini-dot" class:live={isTalking || playing} aria-hidden="true"></span>
+    <span class="dock-mini-name">{playing && track.Title ? track.Title : topActivity ? topActivity.title : activeProfileName}</span>
+    <span class="dock-mini-wave" class:active={isTalking || playing} aria-hidden="true"><i></i><i></i><i></i></span>
+    {#if volume !== null}
+      <span class="dock-mini-vol tabular-nums">{volume}%</span>
+    {/if}
+  </button>
 {/if}
 <footer class="dock glass-island" class:talking={isTalking} aria-label="Панель колонки">
   {#if active && progressPct > 0}

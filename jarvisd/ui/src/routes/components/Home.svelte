@@ -11,7 +11,6 @@
   import HomeChat from "./HomeChat/HomeChat.svelte";
   import FloatingWidget from "./FloatingWidget.svelte";
   import { readOverview } from "./HomeOverview/overview.js";
-  import HomeStrip from "./HomeStrip/HomeStrip.svelte";
 
   const BASE_SCENES = [
     { id: "morning", label: "Утро", hint: "Джаз · бодрый старт", ic: "sun" },
@@ -95,7 +94,6 @@
   let overview = $state.raw(readOverview(S));
   let profiles = $state.raw(S.profiles || []);
   let activeProfile = $state.raw(S.profiles.find((p) => p.id === S.active) || S.profiles[0] || null);
-  let sys = $state.raw(S.sys || {});
   let chat = $state();
   let now = $state(new Date());
 
@@ -143,7 +141,13 @@
     return { key: "", text: "" };
   }
 
-  let presence = $derived($activity.presence || { state: "unknown" });
+  let hasMusicLive = $derived(liveItems.some((i) => i.id === "music"));
+  let activeLedColor = $derived.by(() => {
+    const raw = String(activeProfile?.led?.color || "").trim();
+    if (/^#[a-f\d]{6}$/i.test(raw)) return raw;
+    const fallbacks = { 1: "#d99b70", 2: "#94d6b0", 3: "#e2b86d", 4: "#eb9e96", 5: "#9cc4f2", 6: "#c0aeec" };
+    return fallbacks[Number(activeProfile?.color || 1)] || "#d99b70";
+  });
   let ambActive = $derived($activity.ambient?.active || "");
   let fireplaceOn = $derived(ambActive === "fireplace");
   let focusRunning = $derived(Boolean($activity.focus?.running));
@@ -375,7 +379,6 @@
     overview = readOverview(S);
     profiles = S.profiles || [];
     activeProfile = profiles.find((p) => p.id === S.active) || profiles[0] || null;
-    sys = S.sys || {};
     isTalking = Boolean(S.speaker?.talking);
     orbState = readOrb().state;
     avatarAction = S.avatar_action || null;
@@ -656,21 +659,27 @@
 <svelte:window onkeydown={handleKeydown} />
 
 <div class="orbital-home" class:lit={fireplaceOn}>
-  <!-- Верхняя тихая телеметрия -->
+  <!-- Верхняя тихая строка контекста комнаты (без шума CPU/GPU на главной) -->
   <div class="orbital-meta-row">
-    <span class="hearth-status-row">
+    <div class="hearth-horizon-pill" aria-label="Статус комнаты">
       <span class="dot" class:on={overview.micOnline} class:off={!overview.micOnline} id="home-dot"></span>
       <span id="home-sub">{overview.micOnline ? "На связи" : "Микрофон выкл"}</span>
-      {#if presence.configured && presence.state !== "unknown"}
-        <span class="sep">·</span>
-        <span>{presence.state === "home" ? "Дома" : "Нет дома"}</span>
-      {/if}
       <span class="sep">·</span>
-      <span class="tabular">{clockText}</span>
-      <span class="sep meta-date">·</span>
-      <span class="meta-date">{dateText}</span>
-    </span>
-    <HomeStrip {activeProfile} {sys} />
+      <span class="tabular-nums">{clockText}</span>
+      {#if ambActive}
+        <span class="sep">·</span>
+        <span class="horizon-item">{@html icon("flame")}<span>Уют</span></span>
+      {/if}
+      {#if activeTimers.length}
+        <span class="sep">·</span>
+        <span class="horizon-item tabular-nums">{@html icon("clock")}<span>{fmtClock(activeTimers[0].remaining_s)}</span></span>
+      {:else if focusRunning}
+        <span class="sep">·</span>
+        <span class="horizon-item tabular-nums">{@html icon("bolt")}<span>{fmtClock(focusRem)}</span></span>
+      {/if}
+      <span class="sep horizon-led-sep">·</span>
+      <span class="horizon-led" title="Цвет LED-кольца" style:background={activeLedColor} style:box-shadow={`0 0 8px ${activeLedColor}`}></span>
+    </div>
   </div>
 
   <!-- Постоянно центрированный ассистент ИЛИ полноэкранная живая сцена для режима «Рост» -->
@@ -759,10 +768,25 @@
               {#if orbState === "thinking" && !isLiveAnswerStreaming}
                 <span class="comic-dots" aria-label="Думает"><i></i><i></i><i></i></span>
               {:else}
+                {#if orbState === "speaking" || isLiveAnswerStreaming}
+                  <span class="caption-live-row"><span class="caption-live-dot" aria-hidden="true"></span><span>Говорит</span></span>
+                {/if}
                 <p class="speech-cloud-text">{lastAnswer.text}</p>
               {/if}
             </button>
             {#if orbState !== "thinking" || isLiveAnswerStreaming}
+              <div class="caption-chips" role="group" aria-label="Контекстные действия">
+                {#if hasMusicLive}
+                  <a href="/player" class="caption-chip">{@html icon("music")}<span>Медиа</span></a>
+                {/if}
+                {#if activeTimers.length}
+                  <button type="button" class="caption-chip tabular-nums" onclick={() => toggleLeft("tools")}>{@html icon("clock")}<span>{fmtClock(activeTimers[0].remaining_s)}</span></button>
+                {/if}
+                {#if ambActive}
+                  <button type="button" class="caption-chip" onclick={() => toggleLeft("ambient")}>{@html icon("flame")}<span>Атмосфера</span></button>
+                {/if}
+                <button type="button" class="caption-chip ghost" onclick={() => toggleRight("chat")}>{@html icon("send")}<span>Диалог</span></button>
+              </div>
               <button
                 type="button"
                 class="speech-cloud-close"
@@ -929,10 +953,25 @@
               {#if orbState === "thinking" && !isLiveAnswerStreaming}
                 <span class="comic-dots" aria-label="Думает"><i></i><i></i><i></i></span>
               {:else}
+                {#if orbState === "speaking" || isLiveAnswerStreaming}
+                  <span class="caption-live-row"><span class="caption-live-dot" aria-hidden="true"></span><span>Говорит</span></span>
+                {/if}
                 <p class="comic-text">{lastAnswer.text}</p>
               {/if}
             </button>
             {#if orbState !== "thinking" || isLiveAnswerStreaming}
+              <div class="caption-chips" role="group" aria-label="Контекстные действия">
+                {#if hasMusicLive}
+                  <a href="/player" class="caption-chip">{@html icon("music")}<span>Медиа</span></a>
+                {/if}
+                {#if activeTimers.length}
+                  <button type="button" class="caption-chip tabular-nums" onclick={() => toggleLeft("tools")}>{@html icon("clock")}<span>{fmtClock(activeTimers[0].remaining_s)}</span></button>
+                {/if}
+                {#if ambActive}
+                  <button type="button" class="caption-chip" onclick={() => toggleLeft("ambient")}>{@html icon("flame")}<span>Атмосфера</span></button>
+                {/if}
+                <button type="button" class="caption-chip ghost" onclick={() => toggleRight("chat")}>{@html icon("send")}<span>Диалог</span></button>
+              </div>
               <button
                 type="button"
                 class="comic-close"
@@ -995,9 +1034,9 @@
     </div>
     {/key}
 
-    <!-- Мобильный переключатель ассистентов и спутников -->
+    <!-- Мобильный переключатель ассистентов + пульт под большим пальцем -->
     {#if neighborProfiles.length}
-      <div class="orbital-mobile-roster">
+      <div class="orbital-mobile-roster thin-scroll">
         {#each neighborProfiles as p (p.id)}
           <button type="button" class="orbital-mini-chip" disabled={Boolean(busy)} onclick={() => switchProfile(p)}>
             <span class={"av sm c" + (p.color || 1)} class:av-img={Boolean(p.avatar)}>
@@ -1009,20 +1048,34 @@
       </div>
     {/if}
 
-    <div class="orbital-mobile-sats" role="tablist" aria-label="Панели вокруг ассистента">
-      <button type="button" role="tab" aria-selected={leftPanel === "ambient"} class="orbital-sat-btn" class:on={leftPanel === "ambient"} onclick={() => toggleLeft("ambient")}>
-        {@html icon("flame")}<span>Уют</span>
-        {#if ambActive}<span class="sdot ok"></span>{/if}
-      </button>
-      <button type="button" role="tab" aria-selected={leftPanel === "tools"} class="orbital-sat-btn" class:on={leftPanel === "tools"} onclick={() => toggleLeft("tools")}>
-        {@html icon("clock")}<span>Таймеры</span>
-      </button>
-      <button type="button" role="tab" aria-selected={rightPanel === "chat"} class="orbital-sat-btn" class:on={rightPanel === "chat"} onclick={() => toggleRight("chat")}>
-        {@html icon("send")}<span>Диалог</span>
-      </button>
-      <button type="button" role="tab" aria-selected={rightPanel === "scenes"} class="orbital-sat-btn" class:on={rightPanel === "scenes"} onclick={() => toggleRight("scenes")}>
-        {@html icon("sparkles")}<span>Сценарии</span>
-      </button>
+    <div class="orbital-mobile-deck">
+      <div class="orbital-mobile-sats" role="tablist" aria-label="Панели вокруг ассистента">
+        <button type="button" role="tab" aria-selected={leftPanel === "ambient"} class="orbital-sat-btn" class:on={leftPanel === "ambient"} onclick={() => toggleLeft("ambient")}>
+          {@html icon("flame")}<span>Уют</span>
+          {#if ambActive}<span class="sdot ok"></span>{/if}
+        </button>
+        <button type="button" role="tab" aria-selected={leftPanel === "tools"} class="orbital-sat-btn" class:on={leftPanel === "tools"} onclick={() => toggleLeft("tools")}>
+          {@html icon("clock")}<span>Таймеры</span>
+        </button>
+        <button type="button" role="tab" aria-selected={rightPanel === "chat"} class="orbital-sat-btn" class:on={rightPanel === "chat"} onclick={() => toggleRight("chat")}>
+          {@html icon("send")}<span>Диалог</span>
+        </button>
+        <button type="button" role="tab" aria-selected={rightPanel === "scenes"} class="orbital-sat-btn" class:on={rightPanel === "scenes"} onclick={() => toggleRight("scenes")}>
+          {@html icon("sparkles")}<span>Сценарии</span>
+        </button>
+      </div>
+      {#if !isPromptExpanded}
+        <div class="orbital-mobile-remote-row">
+          <button type="button" class="orbital-mobile-write" onclick={openPrompt} aria-label="Написать ассистенту">
+            {@html icon("send")}
+            <span>Написать {activeProfile?.name || "ассистенту"}</span>
+          </button>
+          <button type="button" class="orbital-mobile-voice" class:live={isTalking} disabled={busy === "talk"} onclick={toggleTalk} aria-label={isTalking ? "Остановить" : "Голос"}>
+            {@html icon(isTalking ? "stop" : "mic", isTalking ? "solid" : "")}
+            <span>{isTalking ? "Стоп" : "Голос"}</span>
+          </button>
+        </div>
+      {/if}
     </div>
     {/if}
 

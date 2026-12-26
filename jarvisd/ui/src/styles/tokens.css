@@ -159,14 +159,14 @@
 [data-theme="light"] {
   color-scheme: light;
 
-  --bg-window: #f1efe8;
-  --bg-stage: #faf9f5;
-  --bg-elevated: #ffffff;
-  --bg-elevated-2: #f4f2ec;
-  --glass-bg: rgba(250, 249, 245, 0.82);
+  --bg-window: #ebe8e0;
+  --bg-stage: #f4f1ea;
+  --bg-elevated: #fcfbf8;
+  --bg-elevated-2: #efeae0;
+  --glass-bg: rgba(252, 251, 248, 0.84);
   --glass-bg-dense: rgba(255, 255, 255, 0.96);
-  --glass-border: rgba(28, 25, 23, 0.11);
-  --glass-sep: rgba(28, 25, 23, 0.08);
+  --glass-border: rgba(28, 25, 23, 0.115);
+  --glass-sep: rgba(28, 25, 23, 0.085);
 
   --fg-primary: #1e1d1a;
   --fg-secondary: #47443e;
@@ -233,8 +233,8 @@
   --soft: var(--bg-elevated);
   --soft-line: var(--glass-border);
   --soft-hi: rgba(28, 25, 23, 0.06);
-  --card-shadow: 0 1px 2px rgba(28, 25, 23, 0.04), 0 6px 20px -14px rgba(28, 25, 23, 0.10);
-  --island-shadow: 0 10px 28px rgba(28, 25, 23, 0.10);
+  --card-shadow: 0 1px 2px rgba(28, 25, 23, 0.05), 0 10px 26px -14px rgba(28, 25, 23, 0.12);
+  --island-shadow: 0 12px 30px -8px rgba(28, 25, 23, 0.13);
 
   /* Restored legacy aliases (Light) */
   --o: var(--acc);

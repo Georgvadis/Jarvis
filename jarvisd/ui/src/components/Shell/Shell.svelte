@@ -207,7 +207,7 @@
 
 <Gate {access} {login} {retry} />
 
-<div id="app" class="app orbital-shell zen-chrome" class:hidden={!active} class:has-live={liveItems.length > 0} class:home-zen={page === "home"} class:top-revealed={topRevealed}>
+<div id="app" class="app orbital-shell zen-chrome" class:hidden={!active} class:has-live={liveItems.length > 0} class:home-zen={page === "home" && zenMode} class:top-revealed={topRevealed}>
   <!-- Плавающая верхняя орбитальная панель навигации (L0 frosted glass, без левого сайдбара) -->
   <div
     class="orbital-bar-wrap"
@@ -430,10 +430,12 @@
         {/if}
       </div>
       <button type="button" class="ib" aria-label="Поиск команд" onclick={() => { cmdOpen = true; }}>{@html icon("search")}</button>
-      <button type="button" class="mbar-btn" class:live={isTalking} disabled={mobileBusy} onclick={mobileControl}>
-        {@html icon(isTalking ? "stop" : "mic", isTalking ? "solid" : "")}
-        <span>{isTalking ? "Стоп" : "Слушать"}</span>
-      </button>
+      {#if page !== "home"}
+        <button type="button" class="mbar-btn" class:live={isTalking} disabled={mobileBusy} onclick={mobileControl}>
+          {@html icon(isTalking ? "stop" : "mic", isTalking ? "solid" : "")}
+          <span>{isTalking ? "Стоп" : "Слушать"}</span>
+        </button>
+      {/if}
     </div>
   </header>
 
@@ -441,7 +443,7 @@
     <main id="view" class="view stage-surface thin-scroll" use:observePills bind:this={view}>{@render children?.()}</main>
 
     {#if active && page !== "player"}
-      <SpeakerDock {orb} {liveItems} autoHide={page === "home" ? zenMode : true} activeProfileName={activeProfile?.name || "Jarvis"} />
+      <SpeakerDock {orb} {liveItems} autoHide={true} activeProfileName={activeProfile?.name || "Jarvis"} />
     {/if}
   </div>
 
@@ -463,7 +465,7 @@
   {/if}
 
   <nav class="btab" aria-label="Быстрая навигация">
-    <a href="/" class="btab-item" class:on={page === "home"}>{@html icon("flame")}<span>Гостиная</span></a>
+    <a href="/" class="btab-item" class:on={page === "home"}>{@html icon("flame")}<span>Очаг</span></a>
     <a href="/player" class="btab-item" class:on={page === "player"}>
       {@html icon("music")}<span>Медиа</span>
       {#if mediaActive}<span class="btab-dot"></span>{/if}
