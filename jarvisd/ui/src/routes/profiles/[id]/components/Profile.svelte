@@ -227,14 +227,14 @@
     <div class="gs-rig" class:frame-head={camFrame === "head"} class:frame-waist={camFrame === "waist"} class:frame-full={camFrame === "full"}>
       {#if preview3d?.enabled && !previewFailed}
         <div class="gs-model-wrap">
-          {#key `${profile.id}:${preview3d.url || ""}:${preview3d.updatedAt || 0}:${camFrame}`}
+          {#key `${profile.id}:${preview3d.url || ""}:${preview3d.updatedAt || 0}`}
             <AvatarModel3D
               {profile}
               orbState="idle"
-              size={380}
+              size={520}
               meta={{ ...preview3d, frame: camFrame }}
               roam={false}
-              fullStage={false}
+              fullStage={true}
               onerror={() => { previewFailed = true; }}
             />
           {/key}
@@ -248,13 +248,6 @@
           {/if}
         </div>
       {/if}
-
-      <div
-        class="gs-floor-ring"
-        class:active={ledEnabled}
-        style:--ring-color={ledHex || `rgb(${heroRgb})`}
-        aria-hidden="true"
-      ></div>
     </div>
 
     <div class="gs-cam-bar" role="group" aria-label="Ракурс камеры">
@@ -389,20 +382,30 @@
 
   .gs-rig {
     position: relative;
+    width: 100%;
+    height: 100%;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    transform-origin: center 24%;
     transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
     z-index: 4;
   }
   .gs-model-wrap {
-    width: min(420px, 44vw);
-    height: min(480px, 68vh);
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
     display: flex;
     align-items: center;
     justify-content: center;
+  }
+  .gs-model-wrap :global(.avatar3d-stage),
+  .gs-model-wrap :global(canvas) {
+    width: 100% !important;
+    height: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
   }
   .gs-portrait {
     position: relative;
@@ -435,36 +438,14 @@
     color: rgba(255, 252, 247, 0.92);
   }
 
-  .gs-floor-ring {
-    width: min(280px, 38vw);
-    height: 40px;
-    margin-top: 18px;
-    border-radius: 999px;
-    border: 1.5px solid var(--ring-color);
-    opacity: 0.14;
-    pointer-events: none;
-    transition: opacity 280ms ease, box-shadow 280ms ease, border-color 280ms ease;
-  }
-  .gs-floor-ring.active {
-    opacity: 0.72;
-    box-shadow:
-      0 0 28px color-mix(in srgb, var(--ring-color) 42%, transparent),
-      inset 0 0 16px color-mix(in srgb, var(--ring-color) 22%, transparent);
-    animation: gs-ring-breath 3.4s ease-in-out infinite;
-  }
-  @keyframes gs-ring-breath {
-    0%, 100% { transform: scale(1); opacity: 0.56; }
-    50% { transform: scale(1.07); opacity: 0.88; }
-  }
-
   .gs-cam-bar {
     position: absolute;
-    bottom: 60px;
+    bottom: 26px;
     left: 50%;
     transform: translateX(-50%);
     display: flex;
     align-items: center;
-    gap: 24px;
+    gap: 26px;
     z-index: 10;
   }
   .gs-cam-btn {
@@ -473,14 +454,20 @@
     background: transparent;
     padding: 4px 2px 6px;
     font-size: 11.5px;
+    font-weight: 500;
     letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--fg-muted);
+    outline: none;
     cursor: pointer;
     transition: color 160ms ease;
   }
   .gs-cam-btn:hover,
   .gs-cam-btn.on { color: var(--fg-primary); }
+  .gs-cam-btn:focus-visible {
+    color: var(--fg-primary);
+    box-shadow: 0 2px 0 rgb(var(--hero-rgb));
+  }
   .gs-cam-btn.on::after {
     content: "";
     position: absolute;
@@ -624,7 +611,67 @@
     overflow-y: auto;
     overflow-x: hidden;
     padding-right: 6px;
-    padding-bottom: 20px;
+    padding-bottom: 24px;
+  }
+
+  /* Modernize legacy nested boxes inside inspector into clean frameless hairline sections */
+  .gs-body :global(.card),
+  .gs-body :global(.sheet-banner),
+  .gs-body :global(.sheet-3d),
+  .gs-body :global(.sheet-grimoire),
+  .gs-body :global(.sheet-wake),
+  .gs-body :global(.sheet-rhythm),
+  .gs-body :global(.led-stage),
+  .gs-body :global(.led-tabs),
+  .gs-body :global(.led-palette),
+  .gs-body :global(.led-bright),
+  .gs-body :global(.ot-sat),
+  .gs-body :global(.ot-ribbon),
+  .gs-body :global(.ot-mix),
+  .gs-body :global(.ot-models),
+  .gs-body :global(.ot-mode-pills) {
+    background: transparent !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    padding-inline: 0 !important;
+  }
+  .gs-body :global(.sheet-banner),
+  .gs-body :global(.sheet-3d),
+  .gs-body :global(.sheet-grimoire),
+  .gs-body :global(.led-stage),
+  .gs-body :global(.led-palette),
+  .gs-body :global(.ot-sat) {
+    border-bottom: 1px solid var(--glass-sep) !important;
+    padding-bottom: 16px !important;
+    margin-bottom: 14px !important;
+  }
+  .gs-body :global(input[type="text"]),
+  .gs-body :global(input[type="url"]),
+  .gs-body :global(textarea) {
+    background: transparent !important;
+    border: 0 !important;
+    border-bottom: 1px solid var(--glass-border) !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    padding-inline: 0 !important;
+  }
+  .gs-body :global(input[type="text"]:focus),
+  .gs-body :global(input[type="url"]:focus),
+  .gs-body :global(textarea:focus) {
+    border-bottom-color: rgb(var(--hero-rgb)) !important;
+  }
+  .gs-body :global(.sheet-tone-chip),
+  .gs-body :global(.ot-pill),
+  .gs-body :global(.ot-model-btn) {
+    border-radius: 6px !important;
+    background: transparent !important;
+    border: 1px solid var(--glass-sep) !important;
+  }
+  .gs-body :global(.ot-pill.on),
+  .gs-body :global(.ot-model-btn.on) {
+    border-color: rgb(var(--hero-rgb)) !important;
+    background: rgba(var(--hero-rgb) / 0.14) !important;
   }
 
   .gs-footer {
@@ -668,8 +715,7 @@
     }
     .gs-stage { padding-top: 44px; }
     .gs-portrait { width: 138px; }
-    .gs-model-wrap { width: 220px; height: 220px; }
-    .gs-floor-ring { width: 160px; height: 28px; margin-top: -10px; }
+    .gs-model-wrap { position: absolute; inset: 0; width: 100%; height: 100%; }
     .gs-cam-bar { bottom: 10px; gap: 18px; }
     .gs-inspector {
       border-left: 0;
@@ -677,8 +723,5 @@
       padding: 14px 18px 14px;
     }
     .gs-title-row h1 { font-size: 20px; }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .gs-floor-ring.active { animation: none !important; }
   }
 </style>

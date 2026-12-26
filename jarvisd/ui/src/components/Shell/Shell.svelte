@@ -213,12 +213,12 @@
   <div class="stage-column">
     <main id="view" class="view stage-surface thin-scroll" use:observePills bind:this={view}>{@render children?.()}</main>
 
-    {#if active && page !== "player" && page !== "home"}
+    {#if active && page !== "player" && page !== "home" && !isAssistantsPage}
       <SpeakerDock {orb} {liveItems} autoHide={true} activeProfileName={activeProfile?.name || "Jarvis"} />
     {/if}
   </div>
 
-  {#if liveItems.length && page !== "home"}
+  {#if liveItems.length && page !== "home" && !isAssistantsPage}
     {@const topItem = liveItems[0]}
     <div class="live-mbar" aria-label="Активный режим">
       <span class="live-dot"></span>
